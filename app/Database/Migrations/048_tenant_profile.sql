@@ -1,0 +1,16 @@
+ALTER TABLE tenants
+    ADD COLUMN nome_fantasia VARCHAR(180) NULL AFTER name,
+    ADD COLUMN address VARCHAR(255) NULL AFTER logo,
+    ADD COLUMN address_number VARCHAR(20) NULL AFTER address,
+    ADD COLUMN address_complement VARCHAR(100) NULL AFTER address_number,
+    ADD COLUMN district VARCHAR(100) NULL AFTER address_complement,
+    ADD COLUMN city VARCHAR(100) NULL AFTER district,
+    ADD COLUMN state CHAR(2) NULL AFTER city,
+    ADD COLUMN zip_code VARCHAR(9) NULL AFTER state,
+    ADD COLUMN inscricao_estadual VARCHAR(30) NULL AFTER zip_code,
+    ADD COLUMN phone VARCHAR(30) NULL AFTER inscricao_estadual,
+    ADD COLUMN fax VARCHAR(30) NULL AFTER phone,
+    ADD COLUMN site VARCHAR(255) NULL AFTER fax,
+    ADD COLUMN email VARCHAR(180) NULL AFTER site,
+    ADD COLUMN logo_report VARCHAR(255) NULL AFTER logo,
+    ADD COLUMN accreditation_expires_at DATE NULL AFTER email;

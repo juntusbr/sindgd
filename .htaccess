@@ -1,0 +1,22 @@
+Options -Indexes
+ErrorDocument 404 /erro/404/
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Mantém arquivos públicos reais acessíveis sem passar pelo roteador.
+    RewriteRule ^public/ - [L]
+
+    # Entrega assets como /assets/css/style.css a partir de /public/assets.
+    RewriteCond %{DOCUMENT_ROOT}/public%{REQUEST_URI} -f [OR]
+    RewriteCond %{DOCUMENT_ROOT}/public%{REQUEST_URI} -d
+    RewriteRule ^(.+)$ public/$1 [L]
+
+    # Todas as rotas amigáveis passam pelo front controller.
+    RewriteRule ^$ public/index.php [L]
+    RewriteRule ^(.+)$ public/index.php [QSA,L]
+</IfModule>
+
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>

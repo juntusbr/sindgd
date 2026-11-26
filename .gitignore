@@ -1,4 +1,27 @@
+# Ambiente e dependências
 .env
 /vendor/
-/storage/logs/
-/storage/certs/
+
+# Dados de runtime (manter .htaccess que bloqueia acesso web)
+/storage/*
+!/storage/.htaccess
+/public/uploads/
+
+# Snapshots locais e base de migração
+/backup/
+/SCVA/
+
+# Ferramentas de IA / IDE local
+/.claude/
+/.agents/
+.codex
+/.idea/
+/.vscode/
+
+# Notas locais
+/md/
+
+# PHP / SO
+.phpunit.result.cache
+.DS_Store
+Thumbs.db

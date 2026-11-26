@@ -3,9 +3,22 @@
 declare(strict_types=1);
 
 $basePath = dirname(__DIR__, 4);
+define('BASE_PATH', $basePath);
+
+$envFile = $basePath . '/.env';
+if (is_file($envFile)) {
+    $env = parse_ini_file($envFile, false, INI_SCANNER_RAW);
+    if (is_array($env)) {
+        foreach ($env as $key => $value) {
+            if (getenv((string) $key) === false) {
+                putenv((string) $key . '=' . (string) $value);
+            }
+        }
+    }
+}
 require $basePath . '/vendor/autoload.php';
 
-session_start();
+\App\Core\Session::start();
 $user = $_SESSION['user'] ?? null;
 if ($user === null || ($user['role'] ?? '') !== 'super_admin') {
     header('Location: /auth/login/', true, 302);

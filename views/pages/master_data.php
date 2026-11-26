@@ -98,6 +98,13 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                             <div class="col">
                                 <input type="search" class="form-control" id="citiesSearch" placeholder="Buscar cidade ou UF…">
                             </div>
+                            <div class="col-auto">
+                                <select class="form-select" id="citiesActiveCompaniesFilter">
+                                    <option value="">Todas</option>
+                                    <option value="1">Com contribuintes ativos</option>
+                                    <option value="0">Sem contribuintes ativos</option>
+                                </select>
+                            </div>
                             <div class="col-auto text-secondary" id="citiesCount">0 registros</div>
                         </div>
                     </div>
@@ -130,6 +137,13 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                         <div class="row g-2 align-items-center">
                             <div class="col">
                                 <input type="search" class="form-control" id="activitiesSearch" placeholder="Buscar código ou descrição…">
+                            </div>
+                            <div class="col-auto">
+                                <select class="form-select" id="activitiesActiveCompaniesFilter">
+                                    <option value="">Todas</option>
+                                    <option value="1">Com contribuintes ativos</option>
+                                    <option value="0">Sem contribuintes ativos</option>
+                                </select>
                             </div>
                             <div class="col-auto text-secondary" id="activitiesCount">0 registros</div>
                         </div>
@@ -203,6 +217,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                                 <tr>
                                     <th>Sigla</th>
                                     <th>Nome</th>
+                                    <th>Ordem</th>
                                     <th>Status</th>
                                     <?php if ($canManage): ?><th class="w-1">Ações</th><?php endif; ?>
                                 </tr>
@@ -300,13 +315,11 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                             <thead>
                                 <tr>
                                     <th>Banco</th>
-                                    <th>Agência</th>
                                     <th>Conta</th>
-                                    <th>Tipo</th>
-                                    <th>Convênio</th>
-                                    <th data-sort="false">Finalidade interna</th>
+                                    <th data-sort="false" class="d-none-until-1000">Finalidade</th>
+                                    <th data-sort="false">Serviços</th>
                                     <th>Status</th>
-                                    <?php if ($canManage): ?><th class="w-1">Ações</th><?php endif; ?>
+                                    <th class="w-1">Ações</th>
                                 </tr>
                             </thead>
                             <tbody id="accountsBody"></tbody>
@@ -412,11 +425,11 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                                 <thead>
                                 <tr>
                                     <th>Descrição</th>
-                                    <th>Periodicidade</th>
-                                    <th>Conta</th>
-                                    <th>Regimes</th>
-                                    <th>Portes</th>
-                                    <th>Certificado</th>
+                                    <th class="d-none-until-1000">Periodicidade</th>
+                                    <th class="d-none-until-900">Conta</th>
+                                    <th class="d-none-until-1100">Regimes</th>
+                                    <th class="d-none-until-1200">Portes</th>
+                                    <th class="d-none-until-1300">Certificado</th>
                                     <th>Status</th>
                                     <th class="w-1">Ações</th>
                                 </tr>
@@ -529,7 +542,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
      MODAL: Porte
      ================================================================ -->
 <div class="modal modal-blur fade" id="sizeModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-sm">
+    <div class="modal-dialog modal-dialog-centered">
         <form class="modal-content" id="sizeForm" novalidate>
             <input type="hidden" id="sizeEditId">
             <div class="modal-header">
@@ -545,6 +558,11 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                     <div class="col-8">
                         <label class="form-label" for="sizeName">Nome <span class="text-danger">*</span></label>
                         <input class="form-control" id="sizeName" name="name" maxlength="100" required>
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label" for="sizeDisplayOrder">Ordem de impressão</label>
+                        <input class="form-control" id="sizeDisplayOrder" name="display_order" type="number" min="0" max="9999" step="1" value="500">
+                        <div class="form-hint">Menor número aparece primeiro na tabela do boleto.</div>
                     </div>
                 </div>
             </div>
@@ -647,6 +665,21 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
 </div>
 
 <!-- ================================================================
+     MODAL: Detalhes da Conta
+     ================================================================ -->
+<div class="modal modal-blur fade" id="accountDetailsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="accountDetailsTitle">Detalhes da Conta</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body" id="accountDetailsBody"></div>
+        </div>
+    </div>
+</div>
+
+<!-- ================================================================
      MODAL: Conta
      ================================================================ -->
 <div class="modal modal-blur fade" id="accountModal" tabindex="-1" aria-hidden="true">
@@ -688,6 +721,11 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                         <label class="form-label" for="accountAgreementCode">Convênio</label>
                         <input class="form-control" id="accountAgreementCode" name="agreement_code" maxlength="60">
                     </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="accountSicoobContract">Contrato Sicoob (API)</label>
+                        <input class="form-control" id="accountSicoobContract" name="sicoob_contract" placeholder="Ex.: 363793" maxlength="30">
+                        <div class="form-text">Contrato de cobrança API v3 (diferente do convênio CNAB).</div>
+                    </div>
                     <div class="col-12">
                         <div class="hr-text">Integração bancária</div>
                     </div>
@@ -700,8 +738,9 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                         <input class="form-control" id="accountWalletVariation" name="wallet_variation" maxlength="30">
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label" for="accountNextBatchNumber">Próximo lote</label>
+                        <label class="form-label" for="accountNextBatchNumber">Próxima remessa CNAB</label>
                         <input class="form-control" id="accountNextBatchNumber" type="number" min="1" step="1" value="1">
+                        <div class="form-hint">Sequencial da conta/convênio no banco.</div>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label" for="accountNextBoletoNumber">Próximo boleto</label>
@@ -723,6 +762,54 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                             <label class="form-check-label" for="accountBoletoRegistrationEnabled">Registrar boletos desta conta no banco</label>
                         </div>
                         <div class="form-hint">Desative apenas para contas internas que não devem gerar remessas CNAB de registro.</div>
+                    </div>
+                    <div class="col-12 d-none" id="accountSitcsSection">
+                        <div class="hr-text">Guias SITCS Caixa</div>
+                        <div class="row g-3">
+                            <div class="col-12">
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="accountSitcsEnabled">
+                                    <label class="form-check-label" for="accountSitcsEnabled">Usar esta conta para Guias SITCS</label>
+                                </div>
+                                <div class="form-hint">Fluxo de Contribuição Sindical Urbana Caixa 104 via CNAB240. O operador transmite o arquivo no Conexão SITCS/Portal da Entidade.</div>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label" for="accountSitcsEntityType">Tipo de entidade sindical</label>
+                                <select class="form-select" id="accountSitcsEntityType">
+                                    <option value="">Selecione</option>
+                                    <option value="1">1 — Sindicato</option>
+                                    <option value="2">2 — Federação</option>
+                                    <option value="3">3 — Confederação</option>
+                                    <option value="4">4 — MTE</option>
+                                    <option value="5">5 — Central Sindical</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label" for="accountSitcsUnionCode">Código sindical SITCS</label>
+                                <input class="form-control" id="accountSitcsUnionCode" maxlength="18" inputmode="numeric" placeholder="02447 ou 002127.02447-2">
+                                <div class="form-hint">No CNAB SITCS usamos os 5 dígitos finais do código sindical.</div>
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label" for="accountSitcsUnionDigit">Dígito</label>
+                                <input class="form-control" id="accountSitcsUnionDigit" maxlength="1" inputmode="numeric" placeholder="DV">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label" for="accountSitcsPaymentType">Pagamento divergente</label>
+                                <select class="form-select" id="accountSitcsPaymentType">
+                                    <option value="fixed">Não aceita valor divergente</option>
+                                    <option value="any">Aceita qualquer valor</option>
+                                    <option value="range">Aceita valor dentro de range</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6 d-none account-sitcs-range">
+                                <label class="form-label" for="accountSitcsMinAmount">Valor mínimo</label>
+                                <input class="form-control" id="accountSitcsMinAmount" type="number" min="0" step="0.01">
+                            </div>
+                            <div class="col-md-6 d-none account-sitcs-range">
+                                <label class="form-label" for="accountSitcsMaxAmount">Valor máximo</label>
+                                <input class="form-control" id="accountSitcsMaxAmount" type="number" min="0" step="0.01">
+                            </div>
+                        </div>
                     </div>
                     <div class="col-12">
                         <div class="hr-text">Bolepix</div>
@@ -849,6 +936,15 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                                 <select class="form-select" id="contributionTypeStrategy" required>
                                     <option value="progressive">Progressivo (Capital Social)</option>
                                     <option value="fixed_by_size">Fixo por Porte</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label" for="contributionTypeCategory">Categoria</label>
+                                <select class="form-select" id="contributionTypeCategory">
+                                    <option value="">Não classificada</option>
+                                    <option value="sindical">Sindical</option>
+                                    <option value="patronal">Patronal</option>
+                                    <option value="outro">Outro</option>
                                 </select>
                             </div>
                             <div class="col-md-3">
@@ -1022,7 +1118,6 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
             <div class="sindg-actions">
                 <button class="btn btn-sm btn-icon sindg-action-btn btn-outline-secondary" onclick="openEdit('${entity}', ${id})" title="Editar" data-bs-toggle="tooltip" aria-label="Editar">✎</button>
                 <button class="btn btn-sm btn-icon sindg-action-btn btn-outline-${Number(id) > 0 ? 'warning' : 'secondary'}" onclick="toggleSt('${entity}', ${id})" title="Alternar status" data-bs-toggle="tooltip" aria-label="Alternar status">⏸</button>
-                <button class="btn btn-sm btn-icon sindg-action-btn btn-outline-danger" onclick="confirmDelete('${entity}', ${id})" title="Excluir" data-bs-toggle="tooltip" aria-label="Excluir">×</button>
             </div>`;
     }
 
@@ -1056,9 +1151,9 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
         sizes:      { all: [], modal: null },
         banks:      { all: [], modal: null },
         branches:   { all: [], modal: null },
-        accounts:   { all: [], modal: null },
+        accounts:   { all: [], modal: null, detailsModal: null },
         holidays:   { all: [], modal: null },
-        contributionTypes: { all: [], modal: null, formData: { bank_accounts: [], regimes: [], company_sizes: [] } },
+        contributionTypes: { all: [], modal: null, detailsModal: null, detailsRows: [], detailsStrategy: '', formData: { bank_accounts: [], regimes: [], company_sizes: [] } },
     };
 
     // ------------------------------------------------------------------
@@ -1088,7 +1183,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
             <tr>
                 <td>${c.code_ibge ? htmlEsc(c.code_ibge) : '<span class="text-secondary">—</span>'}</td>
                 <td>${c.reference_zip_code ? htmlEsc(c.reference_zip_code) : '<span class="text-secondary">—</span>'}</td>
-                <td>${htmlEsc(c.name)}</td>
+                <td>${htmlEsc(c.name)} ${Number(c.is_legacy_import) === 1 ? `<span class="badge bg-secondary-lt" title="${htmlEsc(c.notes || 'Importado de sistema legado')}">legado</span>` : ''}<div class="text-muted small">${Number(c.active_companies_count || 0)} contribuinte(s) ativo(s)</div></td>
                 <td>${htmlEsc(c.uf)}</td>
                 <td>${statusBadge(c.status)}</td>
                 ${canManage ? `<td>${actionsBtns(c.id, 'cities')}</td>` : ''}
@@ -1096,9 +1191,18 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
         refreshActionTooltips(tbody);
     }
 
-    document.getElementById('citiesSearch').addEventListener('input', function () {
-        renderCities(applyFilter(state.cities.all, this.value, 'name', 'uf', 'code_ibge'));
-    });
+    function applyCitiesFilters() {
+        const query = document.getElementById('citiesSearch').value;
+        const activeCompanies = document.getElementById('citiesActiveCompaniesFilter').value;
+        let items = applyFilter(state.cities.all, query, 'name', 'uf', 'code_ibge');
+        if (activeCompanies !== '') {
+            items = items.filter((c) => String(Number(c.active_companies_count || 0) > 0 ? 1 : 0) === activeCompanies);
+        }
+        renderCities(items);
+    }
+
+    document.getElementById('citiesSearch').addEventListener('input', applyCitiesFilters);
+    document.getElementById('citiesActiveCompaniesFilter').addEventListener('change', applyCitiesFilters);
 
     // Formulário Cidade
     const cityForm    = document.getElementById('cityForm');
@@ -1169,16 +1273,26 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
         tbody.innerHTML = items.map(a => `
             <tr>
                 <td><code>${htmlEsc(a.cnae_code)}</code></td>
-                <td>${htmlEsc(a.description)}</td>
+                <td>${htmlEsc(a.description)} ${Number(a.is_legacy_import) === 1 ? `<span class="badge bg-secondary-lt" title="${htmlEsc(a.notes || 'Importado de sistema legado')}">legado</span>` : ''}<div class="text-muted small">${Number(a.active_companies_count || 0)} contribuinte(s) ativo(s)</div></td>
                 <td>${statusBadge(a.status)}</td>
                 ${canManage ? `<td>${actionsBtns(a.id, 'activities')}</td>` : ''}
             </tr>`).join('');
         refreshActionTooltips(tbody);
     }
 
-    document.getElementById('activitiesSearch').addEventListener('input', function () {
-        renderActivities(applyFilter(state.activities.all, this.value, 'cnae_code', 'description'));
-    });
+    function applyActivitiesFilters() {
+        const query = document.getElementById('activitiesSearch').value;
+        const activeCompanies = document.getElementById('activitiesActiveCompaniesFilter').value;
+        let items = applyFilter(state.activities.all, query, 'cnae_code', 'description');
+        if (activeCompanies !== '') {
+            items = items.filter((a) => String(Number(a.active_companies_count || 0) > 0 ? 1 : 0) === activeCompanies);
+        }
+        renderActivities(items);
+    }
+
+    document.getElementById('activitiesActiveCompaniesFilter').addEventListener('change', applyActivitiesFilters);
+
+    document.getElementById('activitiesSearch').addEventListener('input', applyActivitiesFilters);
 
     // Máscara + busca IBGE via SindGCnaeLookup
     if (window.SindGCnaeLookup) {
@@ -1311,13 +1425,14 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
         const tbody = document.getElementById('sizesBody');
         document.getElementById('sizesCount').textContent = items.length + ' registro' + (items.length !== 1 ? 's' : '');
         if (!items.length) {
-            tbody.innerHTML = '<tr><td colspan="4" class="text-center text-secondary py-3">Nenhum porte cadastrado.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="<?= $canManage ? 5 : 4 ?>" class="text-center text-secondary py-3">Nenhum porte cadastrado.</td></tr>';
             return;
         }
         tbody.innerHTML = items.map(s => `
             <tr>
                 <td><strong>${htmlEsc(s.acronym)}</strong></td>
                 <td>${htmlEsc(s.name)}</td>
+                <td class="text-muted">${Number(s.display_order ?? 500)}</td>
                 <td>${statusBadge(s.status)}</td>
                 ${canManage ? `<td>${actionsBtns(s.id, 'sizes')}</td>` : ''}
             </tr>`).join('');
@@ -1341,6 +1456,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
         const payload = {
             acronym: document.getElementById('sizeAcronym').value.trim().toUpperCase(),
             name:    document.getElementById('sizeName').value.trim(),
+            display_order: Number(document.getElementById('sizeDisplayOrder').value || 500),
         };
         const url    = id ? `/api/master-data/company-sizes/?id=${id}` : '/api/master-data/company-sizes/';
         const method = id ? 'PUT' : 'POST';
@@ -1565,25 +1681,30 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
         const tbody = document.getElementById('accountsBody');
         document.getElementById('accountsCount').textContent = items.length + ' registro' + (items.length !== 1 ? 's' : '');
         if (!items.length) {
-            tbody.innerHTML = '<tr><td colspan="8" class="text-center text-secondary py-3">Nenhuma conta cadastrada.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-secondary py-3">Nenhuma conta cadastrada.</td></tr>';
             return;
         }
-        tbody.innerHTML = items.map(a => `
-            <tr>
-                <td><code>${htmlEsc(a.bank_code_febraban)}</code> ${htmlEsc(a.bank_name)}</td>
-                <td>${htmlEsc(a.branch_code)}${a.branch_digit ? '-' + htmlEsc(a.branch_digit) : ''}</td>
-                <td>${htmlEsc(a.number)}${a.digit ? '-' + htmlEsc(a.digit) : ''}</td>
-                <td>${accountTypeLabel(a.account_type)}</td>
-                <td data-sort-value="${htmlEsc(a.agreement_code || '')}">
-                    <div>${a.agreement_code ? htmlEsc(a.agreement_code) : '<span class="text-secondary">—</span>'}</div>
-                    ${(a.wallet_code || a.wallet_variation) ? `<div class="text-secondary small">Carteira ${htmlEsc(a.wallet_code || '—')}${a.wallet_variation ? ' / Var. ' + htmlEsc(a.wallet_variation) : ''}</div>` : ''}
-                    ${Number(a.boleto_registration_enabled ?? 1) === 1 ? '' : '<div class="badge bg-yellow-lt text-yellow mt-1">Sem registro bancário</div>'}
-                    ${Number(a.bolepix_enabled ?? 0) === 1 ? '<div class="badge bg-teal-lt text-teal mt-1">Bolepix</div>' : ''}
-                </td>
-                <td>${htmlEsc(a.purpose)}</td>
-                <td>${statusBadge(a.status)}</td>
-                ${canManage ? `<td>${actionsBtns(a.id, 'accounts')}</td>` : ''}
-            </tr>`).join('');
+        tbody.innerHTML = items.map(a => {
+            const servBadges = [
+                Number(a.boleto_registration_enabled ?? 1) === 0 ? '<span class="badge bg-yellow-lt text-yellow">Sem registro</span>' : '',
+                Number(a.bolepix_enabled ?? 0) === 1 ? '<span class="badge bg-teal-lt text-teal">Bolepix</span>' : '',
+                Number(a.caixa_sitcs_enabled ?? 0) === 1 ? '<span class="badge bg-orange-lt text-orange">SITCS</span>' : '',
+                a.pix_key_type ? '<span class="badge bg-azure-lt text-azure">PIX</span>' : '',
+            ].filter(Boolean).join(' ');
+            const branch = `Ag.&nbsp;${htmlEsc(a.branch_code)}${a.branch_digit ? '-' + htmlEsc(a.branch_digit) : ''}`;
+            return `
+                <tr>
+                    <td><code class="me-1">${htmlEsc(a.bank_code_febraban)}</code>${htmlEsc(a.bank_name)}</td>
+                    <td>
+                        <div>${htmlEsc(a.number)}${a.digit ? '-' + htmlEsc(a.digit) : ''}</div>
+                        <div class="text-secondary small">${branch}</div>
+                    </td>
+                    <td class="d-none-until-1000">${htmlEsc(a.purpose)}</td>
+                    <td>${servBadges || '<span class="text-secondary">—</span>'}</td>
+                    <td>${statusBadge(a.status)}</td>
+                    <td>${accountActions(a)}</td>
+                </tr>`;
+        }).join('');
         refreshActionTooltips(tbody);
     }
 
@@ -1597,18 +1718,27 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
     const accountBankId  = document.getElementById('accountBankId');
 
     state.accounts.modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('accountModal'));
+    state.accounts.detailsModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('accountDetailsModal'));
 
-    accountBankId.addEventListener('change', () => syncBranchSelect());
+    accountBankId.addEventListener('change', () => {
+        syncBranchSelect();
+        toggleSitcsSection();
+    });
 
     accountForm.addEventListener('submit', (e) => {
         e.preventDefault();
         const id = accountEditId.value;
+        const sitcsUnion = normalizeSitcsUnionCode(
+            document.getElementById('accountSitcsUnionCode').value,
+            document.getElementById('accountSitcsUnionDigit').value
+        );
         const payload = {
             branch_id: Number(document.getElementById('accountBranchId').value || 0),
             number: document.getElementById('accountNumber').value.trim(),
             digit: document.getElementById('accountDigit').value.trim(),
             account_type: document.getElementById('accountType').value,
             agreement_code: document.getElementById('accountAgreementCode').value.trim(),
+            sicoob_contract: document.getElementById('accountSicoobContract').value.trim() || null,
             wallet_code: document.getElementById('accountWalletCode').value.trim(),
             wallet_variation: document.getElementById('accountWalletVariation').value.trim(),
             purpose: document.getElementById('accountPurpose').value.trim(),
@@ -1618,6 +1748,13 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
             pix_key_type: document.getElementById('accountPixKeyType').value,
             pix_key: normalizePixKeyInput(document.getElementById('accountPixKey').value, document.getElementById('accountPixKeyType').value),
             pix_expiration_seconds: document.getElementById('accountPixExpirationSeconds').value || '86400',
+            caixa_sitcs_enabled: document.getElementById('accountSitcsEnabled').checked ? 1 : 0,
+            caixa_sitcs_entity_type: document.getElementById('accountSitcsEntityType').value,
+            caixa_sitcs_union_code_5: sitcsUnion.code,
+            caixa_sitcs_union_digit: sitcsUnion.digit,
+            caixa_sitcs_payment_type: document.getElementById('accountSitcsPaymentType').value,
+            caixa_sitcs_min_amount: document.getElementById('accountSitcsMinAmount').value || null,
+            caixa_sitcs_max_amount: document.getElementById('accountSitcsMaxAmount').value || null,
             next_batch_number: document.getElementById('accountNextBatchNumber').value || '1',
             next_boleto_number: document.getElementById('accountNextBoletoNumber').value || '1',
         };
@@ -1637,7 +1774,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
             .finally(() => { accountSaveBtn.classList.remove('btn-loading'); accountSaveBtn.disabled = false; });
     });
 
-    ['accountNumber', 'accountDigit', 'accountAgreementCode', 'accountWalletCode', 'accountWalletVariation'].forEach((id) => {
+    ['accountNumber', 'accountDigit', 'accountAgreementCode', 'accountSicoobContract', 'accountWalletCode', 'accountWalletVariation'].forEach((id) => {
         const input = document.getElementById(id);
         input.addEventListener('input', (event) => {
             event.target.value = cleanBankInput(event.target.value);
@@ -1652,10 +1789,46 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
     document.getElementById('accountPixKey').addEventListener('input', (event) => {
         event.target.value = normalizePixKeyInput(event.target.value, document.getElementById('accountPixKeyType').value);
     });
+    document.getElementById('accountSitcsUnionCode').addEventListener('input', (event) => {
+        event.target.value = event.target.value.replace(/[^0-9.\-]/g, '').slice(0, 18);
+    });
+    document.getElementById('accountSitcsUnionCode').addEventListener('blur', syncSitcsUnionFieldsFromFullCode);
+    document.getElementById('accountSitcsUnionDigit').addEventListener('input', (event) => {
+        event.target.value = onlyDigits(event.target.value).slice(0, 1);
+    });
+    document.getElementById('accountSitcsPaymentType').addEventListener('change', toggleSitcsRangeFields);
     document.getElementById('accountType').addEventListener('change', toggleAccountTypeHint);
 
     function toggleAccountTypeHint() {
         document.getElementById('accountUnusedHint').classList.toggle('d-none', document.getElementById('accountType').value !== 'unused');
+    }
+
+    function selectedAccountBankCode() {
+        const bankId = Number(accountBankId.value || 0);
+        const bank = state.banks.all.find(item => Number(item.id) === bankId);
+        return String(bank?.code_febraban || '').padStart(3, '0');
+    }
+
+    function toggleSitcsSection() {
+        const isCaixa = selectedAccountBankCode() === '104';
+        const section = document.getElementById('accountSitcsSection');
+        section.classList.toggle('d-none', !isCaixa);
+        if (!isCaixa) {
+            document.getElementById('accountSitcsEnabled').checked = false;
+            document.getElementById('accountSitcsEntityType').value = '';
+            document.getElementById('accountSitcsUnionCode').value = '';
+            document.getElementById('accountSitcsUnionDigit').value = '';
+            document.getElementById('accountSitcsPaymentType').value = 'fixed';
+            document.getElementById('accountSitcsMinAmount').value = '';
+            document.getElementById('accountSitcsMaxAmount').value = '';
+        }
+        toggleSitcsRangeFields();
+    }
+
+    function toggleSitcsRangeFields() {
+        const showRange = document.getElementById('accountSitcsPaymentType').value === 'range'
+            && !document.getElementById('accountSitcsSection').classList.contains('d-none');
+        document.querySelectorAll('.account-sitcs-range').forEach((el) => el.classList.toggle('d-none', !showRange));
     }
 
     function syncBankSelects() {
@@ -1666,6 +1839,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
         document.getElementById('branchBankId').innerHTML = options;
         accountBankId.innerHTML = options;
         syncBranchSelect();
+        toggleSitcsSection();
     }
 
     function syncBranchSelect(selectedBranchId = '') {
@@ -1686,8 +1860,117 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
         return 'Conta corrente';
     }
 
+    function accountActions(a) {
+        const detailsButton = `<button class="btn btn-sm btn-icon sindg-action-btn btn-outline-primary" onclick="openAccountDetails(${a.id})" title="Detalhes" data-bs-toggle="tooltip" aria-label="Detalhes">?</button>`;
+        if (!canManage) {
+            return `<div class="sindg-actions">${detailsButton}</div>`;
+        }
+
+        return `<div class="sindg-actions">${detailsButton}${actionsBtns(a.id, 'accounts')}</div>`;
+    }
+
+    function pixKeyTypeLabel(type) {
+        return { cpf: 'CPF', cnpj: 'CNPJ', phone: 'Celular', email: 'E-mail', random: 'Chave Aleatória' }[type] || type || '—';
+    }
+
+    function sitcsEntityTypeLabel(type) {
+        return { '1': 'Sindicato', '2': 'Federação', '3': 'Confederação', '4': 'MTE', '5': 'Central Sindical' }[String(type)] || type || '—';
+    }
+
+    function sitcsPaymentTypeLabel(type) {
+        if (type === 'any') return 'Aceita qualquer valor';
+        if (type === 'range') return 'Aceita valor dentro de faixa';
+        return 'Não aceita valor divergente';
+    }
+
+    function fmtCurrency(value) {
+        return Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    }
+
+    function fmtExpiration(secs) {
+        const n = Number(secs || 86400);
+        if (n % 3600 === 0) return `${n / 3600}h`;
+        if (n % 60 === 0) return `${n / 60} min`;
+        return `${n}s`;
+    }
+
+    window.openAccountDetails = function (id) {
+        const item = state.accounts.all.find(account => Number(account.id) === Number(id));
+        if (!item) return;
+
+        const boletoRegEnabled = Number(item.boleto_registration_enabled ?? 1) === 1;
+        const bolepixEnabled   = Number(item.bolepix_enabled ?? 0) === 1;
+        const sitcsEnabled     = Number(item.caixa_sitcs_enabled ?? 0) === 1;
+        const hasPix           = !!(item.pix_key_type);
+        const accountTypeTxt   = item.account_type === 'investment' ? 'Aplicações' : (item.account_type === 'unused' ? 'Sem uso' : 'Conta corrente');
+
+        document.getElementById('accountDetailsTitle').textContent = `${item.bank_name || 'Conta'} — ${item.number}${item.digit ? '-' + item.digit : ''}`;
+        document.getElementById('accountDetailsBody').innerHTML = `
+            <div class="row g-3">
+                ${detailBlock('Banco', `${item.bank_code_febraban} — ${item.bank_name || ''}`)}
+                ${detailBlock('Agência', `${item.branch_code || '—'}${item.branch_digit ? '-' + item.branch_digit : ''}${item.branch_name ? ' — ' + item.branch_name : ''}`)}
+                ${detailBlock('Conta', `${item.number || '—'}${item.digit ? '-' + item.digit : ''}`)}
+                ${detailBlock('Tipo', accountTypeTxt)}
+                ${detailBlock('Finalidade interna', item.purpose)}
+                ${detailBlock('Status', Number(item.status) === 1 ? 'Ativo' : 'Inativo')}
+            </div>
+            <hr class="my-3">
+            <div class="text-secondary small fw-semibold mb-2 text-uppercase" style="letter-spacing:.05em">Boleto</div>
+            <div class="row g-3">
+                ${detailBlock('Convênio', item.agreement_code || '—')}
+                ${detailBlock('Carteira', (item.wallet_code || item.wallet_variation) ? `${item.wallet_code || '—'}${item.wallet_variation ? ' / Var. ' + item.wallet_variation : ''}` : '—')}
+                ${item.sicoob_contract ? detailBlock('Contrato Sicoob', item.sicoob_contract) : ''}
+                ${detailBlock('Taxa por boleto', fmtCurrency(item.boleto_fee))}
+                ${detailBlock('Registro bancário', boletoRegEnabled ? 'Habilitado' : 'Sem registro bancário')}
+                ${detailBlock('Bolepix', bolepixEnabled ? 'Habilitado' : 'Não habilitado')}
+                ${detailBlock('Seq. remessa (lote)', String(item.next_batch_number || 1))}
+                ${detailBlock('Próx. nosso número', String(item.next_boleto_number || 1))}
+            </div>
+            ${hasPix ? `
+            <hr class="my-3">
+            <div class="text-secondary small fw-semibold mb-2 text-uppercase" style="letter-spacing:.05em">PIX</div>
+            <div class="row g-3">
+                ${detailBlock('Tipo de chave', pixKeyTypeLabel(item.pix_key_type))}
+                ${detailBlock('Chave PIX', item.pix_key || '—')}
+                ${detailBlock('Expiração do QR Code', fmtExpiration(item.pix_expiration_seconds))}
+            </div>` : ''}
+            ${sitcsEnabled ? `
+            <hr class="my-3">
+            <div class="text-secondary small fw-semibold mb-2 text-uppercase" style="letter-spacing:.05em">Guias SITCS (Caixa)</div>
+            <div class="row g-3">
+                ${detailBlock('Tipo de entidade', sitcsEntityTypeLabel(item.caixa_sitcs_entity_type))}
+                ${detailBlock('Código sindical', item.caixa_sitcs_union_code_5 ? `${item.caixa_sitcs_union_code_5}${item.caixa_sitcs_union_digit ? '-' + item.caixa_sitcs_union_digit : ''}` : '—')}
+                ${detailBlock('Pagamento divergente', sitcsPaymentTypeLabel(item.caixa_sitcs_payment_type))}
+                ${item.caixa_sitcs_payment_type === 'range' ? detailBlock('Faixa de valores', `${fmtCurrency(item.caixa_sitcs_min_amount)} a ${fmtCurrency(item.caixa_sitcs_max_amount)}`) : ''}
+            </div>` : ''}
+        `;
+        state.accounts.detailsModal.show();
+    };
+
     function onlyDigits(value) {
         return String(value ?? '').replace(/\D/g, '');
+    }
+
+    function normalizeSitcsUnionCode(codeValue, digitValue = '') {
+        const codeDigits = onlyDigits(codeValue);
+        const explicitDigit = onlyDigits(digitValue).slice(0, 1);
+        const code = codeDigits.length > 5
+            ? codeDigits.slice(-6, -1)
+            : codeDigits.slice(0, 5);
+        const digit = explicitDigit || (codeDigits.length > 5 ? codeDigits.slice(-1) : '');
+
+        return { code, digit };
+    }
+
+    function syncSitcsUnionFieldsFromFullCode() {
+        const codeField = document.getElementById('accountSitcsUnionCode');
+        const digitField = document.getElementById('accountSitcsUnionDigit');
+        const normalized = normalizeSitcsUnionCode(codeField.value, digitField.value);
+
+        codeField.value = normalized.code;
+        if (normalized.digit) {
+            digitField.value = normalized.digit;
+        }
     }
 
     function cleanBankInput(value) {
@@ -1977,11 +2260,11 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                     <div class="fw-semibold">${htmlEsc(type.description)}</div>
                     <div class="text-muted small">Multa ${Number(type.fine_percent || 0).toLocaleString('pt-BR', {maximumFractionDigits: 6})}% / Juros ${Number(type.monthly_interest_percent || 0).toLocaleString('pt-BR', {maximumFractionDigits: 6})}% a.m.</div>
                 </td>
-                <td>${htmlEsc(periodicityLabel(type.periodicity))}</td>
-                <td>${htmlEsc(contributionTypeAccountLabel(type))}</td>
-                <td>${htmlEsc(restrictionLabel(type.regimes, 'regime'))}</td>
-                <td>${htmlEsc(restrictionLabel(type.company_sizes, 'porte'))}</td>
-                <td>${Number(type.is_required_for_certificate) === 1 ? 'Obrigatório' : 'Não'}</td>
+                <td class="d-none-until-1000">${htmlEsc(periodicityLabel(type.periodicity))}</td>
+                <td class="d-none-until-900">${htmlEsc(contributionTypeAccountLabel(type))}</td>
+                <td class="d-none-until-1100">${htmlEsc(restrictionLabel(type.regimes, 'regime'))}</td>
+                <td class="d-none-until-1200">${htmlEsc(restrictionLabel(type.company_sizes, 'porte'))}</td>
+                <td class="d-none-until-1300">${Number(type.is_required_for_certificate) === 1 ? 'Obrigatório' : 'Não'}</td>
                 <td>${statusBadge(type.status)}</td>
                 <td>${contributionTypeActions(type.id)}</td>
             </tr>`).join('');
@@ -2001,7 +2284,6 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                 <button class="btn btn-sm btn-icon sindg-action-btn btn-outline-success" onclick="applyContributionTypeToCompanies(${id})" title="Aplicar aos contribuintes elegíveis" data-bs-toggle="tooltip" aria-label="Aplicar aos contribuintes elegíveis">✓</button>
                 <button class="btn btn-sm btn-icon sindg-action-btn btn-outline-secondary" onclick="removeContributionTypeFromCompanies(${id})" title="Remover dos contribuintes" data-bs-toggle="tooltip" aria-label="Remover dos contribuintes">−</button>
                 <button class="btn btn-sm btn-icon sindg-action-btn btn-outline-warning" onclick="toggleSt('contributionTypes', ${id})" title="Alternar status" data-bs-toggle="tooltip" aria-label="Alternar status">⏸</button>
-                <button class="btn btn-sm btn-icon sindg-action-btn btn-outline-danger" onclick="confirmDelete('contributionTypes', ${id})" title="Excluir" data-bs-toggle="tooltip" aria-label="Excluir">×</button>
             </div>`;
     }
 
@@ -2079,6 +2361,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                 instruction_3: document.getElementById('contributionTypeInstruction3').value.trim() || null,
                 instruction_4: document.getElementById('contributionTypeInstruction4').value.trim() || null,
                 is_required_for_certificate: Number(document.getElementById('contributionTypeCertificate').value || 0),
+                category: document.getElementById('contributionTypeCategory').value || null,
                 regime_ids: selectedIds(document.getElementById('contributionTypeRegimeIds')),
                 company_size_ids: selectedIds(document.getElementById('contributionTypeCompanySizeIds')),
                 apply_to_companies: !id && document.getElementById('contributionTypeApplyToEligible').checked ? 'eligible' : 'none',
@@ -2195,6 +2478,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
         document.getElementById('contributionTypeInstruction2').value = '';
         document.getElementById('contributionTypeInstruction3').value = '';
         document.getElementById('contributionTypeInstruction4').value = '';
+        document.getElementById('contributionTypeCategory').value = '';
         document.getElementById('contributionTypeApplyToEligible').checked = false;
         document.getElementById('contributionTypeBulkApplyWrap').classList.toggle('d-none', Boolean(item));
 
@@ -2210,6 +2494,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
             document.getElementById('contributionTypeInstruction3').value = item.instruction_3 || '';
             document.getElementById('contributionTypeInstruction4').value = item.instruction_4 || '';
             document.getElementById('contributionTypeCertificate').value = String(Number(item.is_required_for_certificate));
+            document.getElementById('contributionTypeCategory').value = item.category || '';
         }
 
         window.goToCtWizStep(1);
@@ -2296,6 +2581,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                 ${detailBlock('Conta bancária', contributionTypeAccountLabel(item))}
                 ${detailBlock('Periodicidade', periodicityLabel(item.periodicity))}
                 ${detailBlock('Estratégia de cálculo', item.calculation_strategy === 'fixed_by_size' ? 'Fixo por porte' : 'Progressivo por capital social')}
+                ${detailBlock('Categoria', item.category === 'sindical' ? 'Sindical' : item.category === 'patronal' ? 'Patronal' : item.category === 'outro' ? 'Outro' : 'Não classificada')}
                 ${detailBlock('Certificado/REPIS', Number(item.is_required_for_certificate) === 1 ? 'Obrigatório para certificado' : 'Não obrigatório')}
                 ${detailBlock('Status', Number(item.status) === 1 ? 'Ativo' : 'Inativo')}
                 ${detailBlock('Multa por atraso', `${Number(item.fine_percent || 0).toLocaleString('pt-BR', {maximumFractionDigits: 6})}%`)}
@@ -2311,7 +2597,16 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                     </div>
                 </div>
             </div>`;
+        // Guardado pra filterCctDetailsRows() reconstruir a tabela sem precisar buscar o item
+        // de novo — o modal pode acumular muitas linhas com o tempo (1 tipo recebe linhas
+        // novas a cada exercício), por isso a tabela usa o helper de paginação client-side.
+        state.contributionTypes.detailsRows = item.rates_summary || [];
+        state.contributionTypes.detailsStrategy = item.calculation_strategy;
         enhanceContributionTypeDetailsFilters();
+        const cctDetailsTable = document.getElementById('ctDetailsCctTable');
+        if (cctDetailsTable && window.SindGTablePager) {
+            window.SindGTablePager.init(cctDetailsTable, {pageSize: 10});
+        }
         state.contributionTypes.detailsModal.show();
     };
 
@@ -2376,7 +2671,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                                     </div>
                                 </div>
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-vcenter mb-0">
+                                    <table class="table table-sm table-vcenter mb-0" id="ctDetailsCctTable" data-page-size="10" data-sindg-sort="false">
                                         <thead>
                                             <tr>
                                                 <th>Exercício</th>
@@ -2440,11 +2735,23 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
     window.filterCctDetailsRows = function () {
         const year = document.getElementById('ctDetailsCctYearFilter')?.value || '';
         const status = document.getElementById('ctDetailsCctStatusFilter')?.value || '';
-        document.querySelectorAll('#ctDetailsCctRows tr').forEach((row) => {
-            const matchYear = !year || row.dataset.year === year;
-            const matchStatus = !status || row.dataset.status === status;
-            row.classList.toggle('d-none', !(matchYear && matchStatus));
+        const allRows = state.contributionTypes.detailsRows || [];
+        const strategy = state.contributionTypes.detailsStrategy;
+        const filtered = allRows.filter((row) => {
+            const matchYear = !year || String(row.exercise_year || '') === year;
+            const matchStatus = !status || String(Number(row.status) === 1 ? 1 : 0) === status;
+            return matchYear && matchStatus;
         });
+
+        // Reconstrói as linhas (em vez de só esconder via d-none) — o MutationObserver do
+        // SindGTablePager detecta a troca de linhas no tbody e repagina automaticamente.
+        const tbody = document.getElementById('ctDetailsCctRows');
+        tbody.innerHTML = filtered.length
+            ? filtered.map((row) => cctCoverageRow(row, strategy)).join('')
+            : '<tr><td colspan="7" class="text-center text-secondary py-3">Nenhuma linha para este filtro.</td></tr>';
+
+        const pager = window.SindGTablePager?.init(document.getElementById('ctDetailsCctTable'));
+        pager?.setPage(1);
     };
 
     function cctRateScope(row) {
@@ -2553,6 +2860,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
         } else if (entity === 'sizes') {
             sizeEditId.value = '';
             sizeForm.reset();
+            document.getElementById('sizeDisplayOrder').value = '500';
             document.getElementById('sizeModalTitle').textContent = 'Novo Porte';
             state.sizes.modal.show();
         } else if (entity === 'banks') {
@@ -2575,11 +2883,19 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
             document.getElementById('accountPixKeyType').value = '';
             document.getElementById('accountPixKey').value = '';
             document.getElementById('accountPixExpirationSeconds').value = '86400';
+            document.getElementById('accountSitcsEnabled').checked = false;
+            document.getElementById('accountSitcsEntityType').value = '';
+            document.getElementById('accountSitcsUnionCode').value = '';
+            document.getElementById('accountSitcsUnionDigit').value = '';
+            document.getElementById('accountSitcsPaymentType').value = 'fixed';
+            document.getElementById('accountSitcsMinAmount').value = '';
+            document.getElementById('accountSitcsMaxAmount').value = '';
             document.getElementById('accountNextBatchNumber').value = '1';
             document.getElementById('accountNextBoletoNumber').value = '1';
             toggleAccountTypeHint();
             syncBankSelects();
             syncBranchSelect();
+            toggleSitcsSection();
             document.getElementById('accountModalTitle').textContent = 'Nova Conta';
             state.accounts.modal.show();
         } else if (entity === 'holidays') {
@@ -2629,6 +2945,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
             sizeEditId.value = item.id;
             document.getElementById('sizeAcronym').value = item.acronym;
             document.getElementById('sizeName').value    = item.name;
+            document.getElementById('sizeDisplayOrder').value = item.display_order ?? 500;
             document.getElementById('sizeModalTitle').textContent = 'Editar Porte';
             state.sizes.modal.show();
         } else if (entity === 'banks') {
@@ -2666,6 +2983,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
             document.getElementById('accountDigit').value = item.digit || '';
             document.getElementById('accountType').value = item.account_type;
             document.getElementById('accountAgreementCode').value = item.agreement_code || '';
+            document.getElementById('accountSicoobContract').value = item.sicoob_contract || '';
             document.getElementById('accountWalletCode').value = item.wallet_code || '';
             document.getElementById('accountWalletVariation').value = item.wallet_variation || '';
             document.getElementById('accountPurpose').value = item.purpose;
@@ -2675,9 +2993,17 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
             document.getElementById('accountPixKeyType').value = item.pix_key_type || '';
             document.getElementById('accountPixKey').value = item.pix_key || '';
             document.getElementById('accountPixExpirationSeconds').value = item.pix_expiration_seconds || '86400';
+            document.getElementById('accountSitcsEnabled').checked = Number(item.caixa_sitcs_enabled ?? 0) === 1;
+            document.getElementById('accountSitcsEntityType').value = item.caixa_sitcs_entity_type || '';
+            document.getElementById('accountSitcsUnionCode').value = item.caixa_sitcs_union_code_5 || '';
+            document.getElementById('accountSitcsUnionDigit').value = item.caixa_sitcs_union_digit || '';
+            document.getElementById('accountSitcsPaymentType').value = item.caixa_sitcs_payment_type || 'fixed';
+            document.getElementById('accountSitcsMinAmount').value = item.caixa_sitcs_min_amount || '';
+            document.getElementById('accountSitcsMaxAmount').value = item.caixa_sitcs_max_amount || '';
             document.getElementById('accountNextBatchNumber').value = item.next_batch_number || '1';
             document.getElementById('accountNextBoletoNumber').value = item.next_boleto_number || '1';
             toggleAccountTypeHint();
+            toggleSitcsSection();
             document.getElementById('accountModalTitle').textContent = 'Editar Conta';
             state.accounts.modal.show();
         } else if (entity === 'holidays') {
@@ -2752,7 +3078,7 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
 
     window.confirmDelete = function (entity, id) {
         pendingDelete = { entity, id };
-        deleteModalMsg.textContent = 'Deseja realmente excluir este registro? Esta ação não pode ser desfeita.';
+        deleteModalMsg.textContent = 'Deseja realmente excluir este feriado? Esta ação não pode ser desfeita.';
         deleteModal.show();
     };
 

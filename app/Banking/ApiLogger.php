@@ -111,7 +111,7 @@ final class ApiLogger
                 @touch($logFile);
                 @chmod($logFile, 0664);
             }
-            if (!is_writable($logFile) && !is_writable($logDir)) {
+            if (!is_file($logFile) || !is_writable($logFile)) {
                 return;
             }
 
@@ -132,7 +132,7 @@ final class ApiLogger
                 $err
             );
 
-            file_put_contents($logFile, $line, FILE_APPEND | LOCK_EX);
+            @file_put_contents($logFile, $line, FILE_APPEND | LOCK_EX);
         } catch (Throwable) {
             // log de arquivo é best-effort; nunca propaga exceção
         }

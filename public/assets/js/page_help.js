@@ -102,6 +102,16 @@
                     ],
                 },
                 {
+                    label: 'Certificados',
+                    sections: [
+                        ['Modelo padrão', 'Sem parceria global, o certificado digital é responsabilidade do sindicato/tenant e deve ser configurado na conta bancária quando o banco exigir mTLS.'],
+                        ['Parceria SHZ', 'Quando houver parceria homologada com o provider, a SHZ pode cadastrar um certificado global do provider. Esse certificado é usado primeiro pelas integrações compatíveis.'],
+                        ['Fallback do tenant', 'Mesmo com parceria SHZ, o certificado do sindicato continua aceito como fallback. Se o certificado global não existir, expirar ou não estiver disponível, o fluxo volta ao certificado cadastrado pelo tenant.'],
+                        ['Sicoob', 'No modelo sem parceria, o Sicoob usa OAuth2 client credentials com Client ID e certificado A1 ICP-Brasil do cooperado. Com parceria, o certificado do cliente pode deixar de ser exigido conforme liberação formal do Sicoob.'],
+                        ['Segurança', 'Certificados são armazenados fora do webroot e nunca devem ser baixados pela UI. O Master vê apenas status, validade e observações operacionais.'],
+                    ],
+                },
+                {
                     label: 'Templates',
                     sections: [
                         ['Template global', 'Define a estrutura visual do boleto. Tenants escolhem templates ativos e editam identidade/textos institucionais, mas não alteram o PHP estrutural.'],
@@ -112,14 +122,44 @@
                 },
             ],
         },
+        '/admin/shz/privacy-notices': {
+            title: 'Ajuda: LGPD Global',
+            tabs: [
+                {
+                    label: 'Modelo',
+                    sections: [
+                        ['Objetivo', 'Mantém o aviso público de privacidade usado por padrão em /privacidade/{subdomínio}/ e /privacidade/?tenant={subdomínio}.'],
+                        ['Global primeiro', 'O modelo global é aplicado a todos os sindicatos. Ele deve conter texto institucional genérico do SindG/SHZ e placeholders para dados de cada tenant.'],
+                        ['Exceção por sindicato', 'Crie exceção apenas quando um sindicato exigir texto próprio validado juridicamente. Sem exceção, o sindicato herda automaticamente o global.'],
+                        ['CNPJ público', 'A página pública exibe o CNPJ institucional formatado, não dados de usuários, contribuintes, boletos, credenciais ou logs internos.'],
+                    ],
+                },
+                {
+                    label: 'Placeholders',
+                    sections: [
+                        ['Dados dinâmicos', 'Use {tenant_name}, {tenant_document}, {tenant_city_uf}, {tenant_contact_email}, {tenant_site}, {privacy_url} e {updated_at}.'],
+                        ['Canal de atendimento', '{tenant_contact_email} usa e-mail de contribuições como prioridade e, se vazio, o e-mail institucional do sindicato.'],
+                        ['Segurança', 'Scripts e atributos de evento são removidos do HTML antes de salvar/renderizar. Use apenas estrutura simples: títulos, parágrafos, listas, links e destaques.'],
+                    ],
+                },
+                {
+                    label: 'Rotas',
+                    sections: [
+                        ['Fallback estável', 'Enquanto o Apache não reescrever rotas bonitas para o index.php, use /privacidade/?tenant={subdomínio}.'],
+                        ['Rota bonita', '/privacidade/{subdomínio}/ já existe na aplicação, mas depende da configuração de rewrite do servidor para funcionar diretamente em produção.'],
+                    ],
+                },
+            ],
+        },
         '/app/auditoria': {
             title: 'Ajuda: Auditoria',
             tabs: [
                 {
                     label: 'Objetivo',
                     sections: [
-                        ['Trilha do sindicato', 'A Auditoria mostra eventos gravados para o tenant atual, como criação, edição, exclusão, geração de boletos, exportações, envios e ações administrativas.'],
-                        ['Governança', 'A página existe para responder quem fez, quando fez e em qual entidade ocorreu a ação. Ela não substitui logs técnicos do servidor nem monitoramento de entrega de e-mail.'],
+                        ['Finalidade', 'Auditoria é a área de conformidade que guarda a trilha das ações relevantes do sindicato. Ela serve para comprovar quem fez, quando fez, em qual registro e por qual tipo de operação.'],
+                        ['Trilha do sindicato', 'A página mostra eventos gravados para o tenant atual, como criação, edição, exclusão, geração de boletos, exportações, envios e ações administrativas.'],
+                        ['Governança', 'Use esta tela para conferência, prestação de contas, suporte e apuração interna. Ela não substitui logs técnicos do servidor nem monitoramento de entrega de e-mail.'],
                         ['Escopo', 'Admin Sindicato pode consultar e exportar quando o módulo estiver contratado. Operador pode consultar quando tiver permissão de visualização, mas exportação depende de permissão própria.'],
                     ],
                 },
@@ -156,7 +196,7 @@
                 {
                     label: 'Automações',
                     sections: [
-                        ['CNPJ', 'Ao digitar CNPJ numérico válido, a BrasilAPI pode sugerir identificação, capital social, endereço, telefone, e-mail, CNAE principal e porte. Esses dados são auxiliares e não substituem a validação interna do SindG.'],
+                        ['CNPJ', 'Ao digitar CNPJ numérico válido, o SindG consulta primeiro a BrasilAPI e usa o CNPJJá público quando faltar algum dado essencial. O CNPJJá limita a 5 consultas por minuto por IP e pode ter até 45 dias de defasagem; a BrasilAPI não publica cota fixa e pode responder HTTP 429. As sugestões não substituem o comprovante atual da Receita.'],
                         ['CEP e cidade base', 'CEP pode preencher endereço e resolver cidade/UF. Quando a cidade é encontrada na base territorial, ela fica travada visualmente para preservar coerência, com alteração manual explícita quando necessário.'],
                         ['Cadastros ausentes', 'Se CNAE, porte ou cidade retornarem fora da base local, o sistema pergunta antes de cadastrar. Após confirmar, a lista é atualizada e o item fica selecionado sem recarregar a página.'],
                         ['Dados manuais', 'IE e NIRE continuam manuais. Campos preenchidos manualmente não devem ser sobrescritos indevidamente por uma consulta externa.'],
@@ -169,7 +209,7 @@
                         ['Editar', 'Abre o wizard preenchido. Cancelar não salva alterações; Salvar atualiza a tabela sem recarregar a página.'],
                         ['Contribuições', 'Abre o histórico financeiro do contribuinte. A tela consulta boletos, mostra resumo e permite abrir a página de Boletos já filtrada pelo contribuinte.'],
                         ['Certificados', 'É ação informativa. Certificados pertencem a sistema externo e permanecem como item de roadmap.'],
-                        ['Ativar/Inativar e Excluir', 'Inativar exige data e motivo. Ativar reabre o contribuinte. Excluir respeita bloqueios de integridade e não deve apagar histórico financeiro indevidamente.'],
+                        ['Ativar/Inativar e Arquivar', 'Inativar exige data e motivo. Ativar reabre o contribuinte. Arquivar usa exclusão lógica e preserva histórico financeiro.'],
                     ],
                 },
             ],
@@ -219,7 +259,7 @@
                 {
                     label: 'Automações',
                     sections: [
-                        ['CNPJ', 'Quando o tipo for CNPJ e o documento for válido, a consulta pode sugerir razão social, nome fantasia e endereço. Contatos do escritório continuam manuais.'],
+                        ['CNPJ', 'Quando o documento for um CNPJ válido, BrasilAPI e CNPJJá podem sugerir razão social, fantasia, endereço e o primeiro contato vazio. O CNPJJá público limita a 5 consultas por minuto por IP e pode ter até 45 dias de defasagem; valores já digitados nunca são substituídos.'],
                         ['CEP', 'CEP preenche endereço, cidade e UF quando disponível. Escritório não precisa pertencer à base territorial do sindicato para ser cadastrado.'],
                         ['Contatos', 'A aba de contatos permite registrar pessoas, e-mails, telefones, função, contato principal e status ativo. Apenas contatos ativos entram nas regras de e-mail do escritório, conforme preferência configurada em Institucional.'],
                         ['Carteira', 'Carteira é a lista de contribuintes atendidos pelo escritório. Ela é resultado dos vínculos nos contribuintes, não uma edição em massa dentro do escritório.'],
@@ -231,7 +271,7 @@
                         ['Detalhes', 'Abre uma visão somente leitura com identificação, localização, contatos, métricas e carteira de contribuintes vinculados.'],
                         ['Editar', 'Abre o cadastro preenchido. Alterar contatos ou endereço não deve apagar a carteira de contribuintes.'],
                         ['Ativar/Inativar', 'Altera o uso operacional do escritório. Inativar não remove histórico nem desvincula contribuintes automaticamente.'],
-                        ['Excluir', 'Exclusão só deve ser permitida quando não houver contribuintes vinculados ou dependências críticas. Caso contrário, o sistema deve orientar inativação.'],
+                        ['Arquivar', 'Arquivar escritório usa exclusão lógica e só é permitido quando não houver contribuintes ativos vinculados. Caso contrário, o sistema deve orientar inativação ou transferência da carteira.'],
                     ],
                 },
             ],
@@ -244,7 +284,7 @@
                     sections: [
                         ['Objetivo', 'Manter os cadastros de referência usados pelo sindicato em Contribuintes, CCT, Boletos, Arrecadação, Relatórios e Mala Direta.'],
                         ['Abas', 'A página reúne Cidades, CNAEs, Regimes, Portes, Bancos, Agências, Contas, Feriados e Tipos de Contribuição. Use a busca de cada aba para localizar registros antes de criar duplicidades.'],
-                        ['Ações comuns', 'Novo abre modal limpo; Editar preserva dados não alterados; Alternar status ativa/inativa sem apagar histórico; Excluir sempre respeita dependências.'],
+                        ['Ações comuns', 'Novo abre modal limpo; Editar preserva dados não alterados; Alternar status ativa/inativa sem apagar histórico; Inativar preserva vínculos e evita exclusão física.'],
                         ['Registros inativos', 'Itens inativos continuam no histórico, mas não devem aparecer em novos vínculos operacionais quando isso puder gerar erro de cálculo, boleto ou validação.'],
                     ],
                 },
@@ -254,7 +294,7 @@
                         ['Cidades', 'Definem a base territorial e são usadas em Contribuintes, Feriados, Relatórios e Mala Direta. Código IBGE e CEP de referência ajudam integrações e saneamento.'],
                         ['CNAEs', 'Representam atividades econômicas. Alimentam CNAE principal, CNAEs secundários, filtros gerenciais, REPIS e relatórios por atividade.'],
                         ['Regimes', 'Definem o regime/enquadramento jurídico do contribuinte e podem restringir Tipos de Contribuição.'],
-                        ['Portes', 'Definem o porte do contribuinte. São usados em filtros, REPIS, CCT e tabelas de contribuição fixas por porte.'],
+                        ['Portes', 'Definem o porte do contribuinte. São usados em filtros, REPIS, CCT e tabelas de contribuição fixas por porte. O campo Ordem de impressão define a sequência no boleto, por exemplo MEI, ME, EPP e DEMAIS.'],
                     ],
                 },
                 {
@@ -297,25 +337,25 @@
                     label: 'Objetivo',
                     sections: [
                         ['Função da página', 'Aqui ficam as regras de valor da arrecadação: faixas, portes, alíquotas, parcelas, vencimentos e descrições impressas no boleto.'],
-                        ['Separação de responsabilidades', 'Tipos de Contribuição define o produto arrecadatório, conta bancária, enquadramento e instruções. CCT define quanto cobrar em cada exercício/versão.'],
-                        ['Tabela completa', 'Uma tabela CCT completa é o conjunto de linhas com o mesmo tipo de contribuição, exercício e versão. Para tipos fixos, cada porte que deve aparecer no boleto precisa ter sua própria linha nessa mesma tabela.'],
-                        ['Versão completa', 'Ao criar uma versão maior, trate a versão nova como uma tabela completa. Se faltarem portes ou faixas nessa versão, esses contribuintes podem ficar sem valor para novas emissões.'],
+                        ['Separação de responsabilidades', 'Tipos de Contribuição define o produto arrecadatório, conta bancária, enquadramento e instruções. CCT define quanto cobrar em cada exercício.'],
+                        ['Tabela completa', 'Uma tabela CCT completa é o conjunto de linhas com o mesmo tipo de contribuição e exercício. Para tipos fixos, cada porte que deve aparecer no boleto precisa ter sua própria linha nessa mesma tabela. A ordem exibida no boleto vem de Cadastros Base > Portes.'],
+                        ['Tabela usada na emissão', 'Alterar uma linha já usada em boleto atualiza a tabela das próximas emissões e preserva o boleto já emitido, com o valor original e a faixa da emissão.'],
                     ],
                 },
                 {
                     label: 'Cadastro',
                     sections: [
                         ['Linha CCT', 'Cada cadastro representa uma linha da tabela. Para tipos fixos por porte, cadastre uma linha para cada porte que deve aparecer no boleto.'],
-                        ['Fixo por porte', 'O campo Porte é obrigatório. O valor/parcela representa o valor daquele porte no exercício e versão informados.'],
+                        ['Fixo por porte', 'O campo Porte é obrigatório. O valor/parcela representa o valor daquele porte no exercício informado.'],
                         ['Progressivo por capital', 'Use faixa inicial/final, alíquota, mínimo, máximo e parcela para montar a progressão por capital social.'],
                         ['Descrição impressa', 'O campo Descrição impressa da linha é o texto exibido na tabela do boleto, como a faixa de faturamento do porte.'],
-                        ['Duplicidade', 'O sistema bloqueia outra linha com o mesmo tipo, exercício, versão e porte/faixa sobreposta. Para mudar valor, crie uma nova versão.'],
+                        ['Duplicidade', 'O sistema bloqueia faixa nova que invada outra faixa ativa do mesmo tipo, exercício e porte. A mensagem cita a outra faixa (início, fim e linha). Uma vizinha válida começa em fim + R$ 0,01. Se início e fim não mudarem, a faixa que já cruza pode ser salva, com aviso de que a fronteira continua cruzada.'],
                     ],
                 },
                 {
                     label: 'Filtros',
                     sections: [
-                        ['Busca e filtros', 'Use busca por tipo, porte ou descrição, além de filtros por tipo, exercício, versão, status, uso e alertas.'],
+                        ['Busca e filtros', 'Use busca por tipo, porte ou descrição, além de filtros por tipo, exercício, uso e alertas.'],
                         ['Exercício', 'O campo de exercício aceita digitação/busca para evitar listas longas.'],
                         ['Uso', 'Em uso indica linha vinculada a boletos. Livre indica linha ainda sem vínculo financeiro histórico.'],
                         ['Alertas', 'Mostra tabelas progressivas com gaps ou incompletas. A validação é consultiva nesta fase.'],
@@ -324,65 +364,75 @@
                 {
                     label: 'Segurança',
                     sections: [
-                        ['Linha em uso', 'Quando uma linha já gerou boleto, ela vira histórico financeiro-jurídico. A edição e exclusão física devem ser bloqueadas.'],
-                        ['Versionamento', 'Para alterar valor de uma tabela já usada, crie uma versão maior. Ao salvar uma linha de versão nova, versões menores do mesmo tipo/exercício são inativadas automaticamente e o evento fica registrado na auditoria.'],
-                        ['Gaps e sobreposição', 'Gaps entre faixas geram alerta sem bloquear salvamento. Sobreposição de faixas continua sendo bloqueada.'],
-                        ['Reflexo no boleto', 'Boletos já emitidos preservam a linha CCT usada na geração. Novos boletos usam a maior versão ativa do tipo/exercício. A tabela impressa usa as linhas do mesmo tipo, exercício e versão do boleto.'],
+                        ['Linha em uso', 'Quando uma linha já gerou boleto, o valor emitido permanece no boleto. Salvar atualiza a tabela das próximas emissões. Excluir a linha continua bloqueado enquanto houver boleto.'],
+                        ['Sobreposição', 'Gaps entre faixas geram alerta sem bloquear salvamento. Intervalo novo que cruza outra faixa ativa é recusado, e a mensagem cita a outra faixa. Início e fim iguais aos já gravados não são recusados por um cruzamento antigo.'],
+                        ['Reflexo no boleto', 'Boletos já emitidos mostram a faixa e a tabela gravadas na emissão, mesmo que a tabela vigente tenha mudado. O valor cobrado continua o valor original do boleto. Novos boletos usam a tabela ativa do tipo e do exercício.'],
                     ],
                 },
             ],
         },
         '/app/boletos': {
-            title: 'Ajuda: Boletos',
+            title: 'Ajuda: Boletos e Guias',
             tabs: [
                 {
-                    label: 'Gestão',
+                    label: 'Visão geral',
                     sections: [
-                        ['Objetivo', 'Gerar títulos, consultar status financeiro, imprimir segunda via, registrar baixa manual auditada e sincronizar com a API bancária.'],
-                        ['Filtros', 'Use status, exercício, tipo de contribuição, escritório e contribuinte para limitar a lista. Escritório filtra a carteira do contador; contribuinte e escritório podem ser combinados.'],
-                        ['Ações filtradas', 'Impressão em lote, envio por e-mail em lote e cancelamento em lote usam os filtros atuais da lista. Se o filtro Escritório estiver ativo, entram apenas boletos de contribuintes daquela carteira. Boletos pagos ou cancelados não entram em impressão/envio de cobrança.'],
-                        ['Limite de envio', 'Envio em lote de boletos é imediato e respeita o limite configurado em Institucional > E-mail e SMTP. Para volumes maiores, refine os filtros e envie em etapas. O provedor SMTP pode impor limites próprios por hora ou dia.'],
-                        ['Geração', 'Ao gerar sem contribuinte específico, entram apenas contribuintes ativos vinculados ao tipo em Gerar contribuições, respeitando o escritório selecionado quando houver. O valor vem da CCT aplicável.'],
-                        ['Exercício elegível', 'No modal de geração, o campo Exercício mostra somente anos com CCT ativa para o Tipo de Contribuição escolhido. Sem CCT ativa, a geração fica bloqueada até cadastrar a tabela.'],
-                        ['Diagnóstico de geração', 'Use para conferir, por tipo e exercício, quantos contribuintes associados já possuem boleto, quantos ainda estão sem boleto e quais estão sem valor CCT aplicável. A consulta não gera boletos nem altera cadastros.'],
+                        ['Separação da tela', 'A aba Boletos Patronal concentra boletos comuns e API bancária. A aba Boletos Sindical concentra guias SITCS/GRCSU da Caixa. Essa separação evita misturar boleto comum com guia sindical.'],
+                        ['Tipos de contribuição', 'No filtro de Boletos Patronal aparecem apenas tipos que não são SITCS. No filtro de Boletos Sindical aparecem apenas tipos vinculados a conta Caixa com SITCS habilitado.'],
+                        ['Lotes internos', 'O filtro de lote mostra apenas lotes que ainda possuem boletos ou guias vinculados. Lotes órfãos de teste ou sem registros ativos não devem aparecer.'],
+                        ['Diagnóstico de geração', 'Use para conferir, por tipo e exercício, quantos contribuintes já possuem cobrança, quantos ainda não possuem e quais estão sem valor CCT aplicável. A consulta não gera cobranças nem altera cadastros.'],
+                    ],
+                },
+                {
+                    label: 'Boletos',
+                    sections: [
+                        ['Geração', 'Gerar patronal cria boletos para contribuintes ativos vinculados ao tipo de contribuição, respeitando CCT ativa, exercício, vencimento, escritório e contribuintes selecionados. Sem CCT ativa para o exercício, a geração fica bloqueada.'],
+                        ['Filtros', 'Status, exercício, tipo, contribuinte, escritório, lote interno e dia gerado afetam a lista, impressão em lote, envio por e-mail e cancelamento em lote. Escritório filtra a carteira do contador.'],
+                        ['Segunda via', 'Disponível para boletos em aberto ou parciais. O preview recalcula encargos para a data de referência sem gravar esses valores no boleto.'],
+                        ['API bancária', 'Boletos registrados via API podem sincronizar status, alterar vencimento e receber Bolepix quando a conta estiver configurada. Alteração de vencimento só atualiza localmente se o banco aceitar.'],
+                        ['Sincronizar pagamentos', 'Consulta boletos API em aberto/parciais e aplica pagamentos confirmados pelo banco. Erros bancários devem aparecer como mensagem operacional, sem expor token, stack trace ou payload bruto.'],
+                    ],
+                },
+                {
+                    label: 'Boletos Sindical',
+                    sections: [
+                        ['Guia sindical', 'Boletos Sindical usam template GRCSU, inclusive guias legadas. O código de barras segue a regra SIGCB Caixa, mas o visual de impressão é de guia.'],
+                        ['Filtros', 'A aba Guias permite filtrar por status, tipo SITCS, exercício, lote interno, escritório e contribuinte. O tipo só lista contribuições configuradas para SITCS.'],
+                        ['Nosso número e código de barras', 'Boletos Sindical com nosso número e valor válido devem possuir código de barras e linha digitável. Guias legadas canceladas ou zeradas podem permanecer sem código por não serem pagáveis.'],
+                        ['Remessas', 'Remessas geram arquivo CNAB240 para o Portal da Entidade/SITCS usando o próximo sequencial da conta Caixa selecionada. Entram apenas guias elegíveis em aberto e ainda não enviadas.'],
+                        ['Confirmação SITCS', 'Após transmitir a remessa, importe o arquivo de confirmação .RET, .RET.bin ou .REM.bin para registrar aceites e rejeições de pré-crítica. Esse retorno não é o mesmo que pagamento.'],
+                        ['Retorno D+1', 'No dia útil seguinte, importe o retorno de liquidação do SITCS para baixar pagamentos confirmados pela Caixa. Quando o arquivo trouxer valor bruto e líquido, o sistema mostra o valor pago pelo contribuinte, o valor do sindicato e o repasse SITCS separado de tarifa bancária. Divergências ficam para conciliação.'],
                     ],
                 },
                 {
                     label: 'Ações',
                     sections: [
-                        ['Imprimir / 2ª via', 'Disponível para boletos em aberto ou parciais. Recalcula encargos para a data de referência sem gravar o preview.'],
-                        ['Impressão em lote', 'Os filtros definem o universo inicial, mas a impressão só usa boletos em aberto ou parciais. A opção Ordenar impressão por muda apenas a sequência do relatório, não cria filtro novo e não interfere no envio por e-mail.'],
-                        ['Baixa manual', 'Persiste pagamento, multa, juros e dias de atraso com auditoria. Use apenas como exceção operacional.'],
-                        ['Cancelar/Reabrir', 'Cancelamento exige justificativa e respeita status, registro bancário e remessas. Reabertura também deve ser auditada.'],
-                        ['Alterar vencimento', 'Disponível para boleto aberto registrado via API. A alteração é enviada ao banco e só atualiza localmente em caso de sucesso.'],
-                    ],
-                },
-                {
-                    label: 'Banco',
-                    sections: [
-                        ['API bancária', 'Registro, sincronização, alteração de vencimento, Bolepix e webhooks usam provedores bancários configurados para a conta.'],
-                        ['Bolepix', 'Quando a conta permite, o boleto pode trazer QR Code Pix/copia-e-cola. Pagamento Pix deve ser conciliado pelo txid/webhook quando disponível.'],
-                        ['Erros amigáveis', 'Falhas de BB, Sicoob ou Caixa devem aparecer como orientação operacional, sem cURL cru, JSON do banco, token ou stack trace.'],
+                        ['Baixa manual', 'Registra pagamento auditado pelo operador. O modo Atualizado usa o total calculado; Sem correções / acordo quita pelo valor informado para pagamentos por chave Pix, legado ou autorização interna.'],
+                        ['Desconsiderar baixa', 'Só vale para baixas manuais em boletos ou guias com status Pago ou Parcial. Pagamentos por API, retorno bancário ou conciliação são fatos bancários e não devem ser desconsiderados pela ação manual.'],
+                        ['Restaurar baixa', 'Restaura uma baixa desconsiderada para o status anterior, preservando a auditoria da desconsideração e da restauração.'],
+                        ['Cancelar', 'Cancela cobrança em aberto com justificativa. Para boleto API, cancelamento ou baixa bancária precisa respeitar o provedor; o sistema não deve forjar um status local incompatível com o banco.'],
+                        ['Reabrir', 'Reabre cobranças canceladas somente quando isso é seguro localmente. Cobranças registradas via API não devem ser reabertas apenas no SindG.'],
                     ],
                 },
                 {
                     label: 'E-mail',
                     sections: [
-                        ['Escopo', 'O envio de boletos por e-mail usa o SMTP configurado em Institucional. O SindG registra a tentativa de envio e os erros conhecidos, mas não monitora entrega na caixa de entrada, abertura, leitura, spam ou bounce posterior.'],
-                        ['Status "Enviado"', 'Significa que o e-mail foi montado, o destinatário foi resolvido, o link público foi gerado e o servidor SMTP aceitou a mensagem. Isso não garante que o destinatário recebeu, abriu ou leu o e-mail.'],
-                        ['Status "Erro"', 'Indica falha na tentativa de envio, como SMTP desabilitado, credencial inválida, timeout, servidor indisponível, destinatário inválido no momento do envio ou falha interna ao gerar o link.'],
-                        ['Ignorados no lote', 'Boletos sem e-mail resolvido, fora da regra do lote ou acima do limite operacional não são enviados e não viram erro. Eles aparecem como ignorados para saneamento cadastral.'],
-                        ['Consolidar por escritório', 'Quando o destinatário dos boletos é o escritório, o lote pode consolidar vários boletos do mesmo escritório em um único e-mail. O e-mail traz uma tabela com um link público individual para cada boleto. Cópias para contribuinte, quando habilitadas, continuam individuais.'],
-                        ['Histórico', 'Mostra data/hora, protocolo, contribuinte, destinatário mascarado, assunto, status e erro amigável quando houver. E-mails completos não devem aparecer por LGPD.'],
+                        ['Envio', 'O envio usa o SMTP configurado em Institucional. O SindG registra tentativa, destinatário resolvido, assunto, status e erro amigável quando houver.'],
+                        ['Enviado não é lido', 'Status Enviado significa que o SMTP aceitou a mensagem. Isso não garante entrega na caixa de entrada, leitura, abertura, spam ou bounce posterior.'],
+                        ['Envio filtrado', 'Usa os filtros atuais da aba Boletos. O limite por lote vem de Institucional > E-mail/SMTP; para volumes grandes, refine os filtros e envie em etapas.'],
+                        ['Consolidar por escritório', 'Quando o destinatário é o escritório, o lote pode consolidar boletos do mesmo escritório em um único e-mail com links individuais. Cópias para contribuinte, quando habilitadas, continuam individuais.'],
+                        ['Ignorados', 'Boletos sem e-mail resolvido, fora da regra do lote ou acima do limite operacional aparecem como ignorados para saneamento cadastral, não como erro de envio.'],
+                        ['Impressão sem e-mail', 'Em Ferramentas, marque "Somente sem e-mail elegível para envio" para imprimir quem não entra no envio por e-mail (mesma política do template em Institucional). Combine com filtro de escritório.'],
+                        ['Impressão em lotes', 'O botão "Imprimir lote filtrado" abre um plano: total de boletos, lotes de até 100, botão Imprimir por lote e Marcar impresso (persiste por conjunto de filtros). Limpar marcações reinicia o controle para a mesma combinação de filtros.'],
                     ],
                 },
                 {
-                    label: 'CNAB',
+                    label: 'Segurança',
                     sections: [
-                        ['Contingência', 'A aba CNAB é fallback para bancos sem API ou quando a API estiver indisponível. Não substitui o fluxo API já homologado.'],
-                        ['Remessas', 'Geram arquivo para boletos elegíveis em aberto, da mesma conta, sem nosso número e sem remessa anterior.'],
-                        ['Retornos', 'Aplicam baixa segura quando o boleto é identificado. Divergências ficam para conciliação manual.'],
-                        ['Instruções', 'Baixa/cancelamento bancário por arquivo não muda o boleto local até confirmação por retorno.'],
+                        ['Auditoria', 'Geração, baixa manual, cancelamento, desconsideração, restauração, remessa, retorno, conciliação, exportação e envio de e-mail devem manter trilha auditável.'],
+                        ['Banco como fonte', 'Pagamentos confirmados por API, retorno ou conciliação bancária são fatos externos. O operador pode revisar divergências, mas não deve apagar o fato bancário com baixa manual inversa.'],
+                        ['Dados sensíveis', 'Mensagens de erro, histórico de e-mail e retornos bancários devem evitar expor documentos completos, tokens, certificados, payloads bancários crus ou stack traces.'],
+                        ['Permissões', 'Visualização, geração/cancelamento, baixa manual, remessa, retorno, conciliação, instruções e e-mail dependem de permissões específicas do usuário e features contratadas pelo tenant.'],
                     ],
                 },
             ],
@@ -438,8 +488,9 @@
                 {
                     label: 'Objetivo',
                     sections: [
-                        ['Gatekeeper', 'Valida elegibilidade REPIS como controle interno. O SindG não emite certificado; ele calcula apto/inapto para apoiar o sistema externo.'],
-                        ['Critérios', 'A validação cruza contribuinte ativo, base territorial/econômica, porte elegível e contribuições obrigatórias pagas no exercício.'],
+                        ['Finalidade', 'REPIS é a área de conformidade que verifica se o contribuinte atende às regras internas para regularidade/REPIS no exercício selecionado.'],
+                        ['Gatekeeper', 'O SindG atua como validador de elegibilidade. Ele não emite certificado REPIS; ele calcula apto/inapto para apoiar o sistema externo responsável pela emissão.'],
+                        ['Critérios', 'A validação cruza contribuinte ativo, base territorial/econômica, porte elegível, status cadastral e contribuições obrigatórias pagas no exercício.'],
                         ['Resumo', 'Cards mostram total, aptos, inaptos, não validados e overrides para leitura rápida do exercício.'],
                     ],
                 },
@@ -471,7 +522,11 @@
                         ['Objetivo', 'Centralizar consultas gerenciais e exportações financeiras e cadastrais, deixando Arrecadação como painel operacional do dia a dia.'],
                         ['Financeiro', 'Extrato, contribuições pagas, contribuições em aberto, inadimplência e resumos usam boletos como fonte de verdade.'],
                         ['Cadastral', 'Relatórios de contribuintes, escritórios e cadastros base respeitam filtros e isolamento por tenant.'],
+                        ['Gerar sob demanda', 'A página não carrega o relatório automaticamente ao abrir. Escolha os filtros e clique em Gerar para evitar consultas pesadas desnecessárias. Durante consultas longas, o sistema mostra um carregamento global e bloqueia o botão até concluir.'],
+                        ['Indicadores', 'A faixa de valores fica recolhida em Indicadores do relatório. Abra quando precisar conferir totais e KPIs calculados com os filtros atuais.'],
                         ['Saídas', 'Imprimir abre relatório HTML em nova aba. Exportar CSV é auditado e limitado a usuários com permissão específica. Os botões ficam na faixa “Ações com os filtros atuais” porque usam o relatório e filtros selecionados.'],
+                        ['Impressão em blocos', 'Resultados com mais de 10.000 registros são divididos em blocos numerados. A ordenação e os resumos consideram o conjunto completo, não apenas o bloco aberto.'],
+                        ['Valor líquido', 'Nos relatórios de pagamentos, corresponde ao valor pago pelo contribuinte menos a tarifa bancária e o repasse SITCS. Desconto e juros já estão refletidos no pagamento registrado.'],
                     ],
                 },
                 {
@@ -505,18 +560,18 @@
             ],
         },
         '/app/mala-direta': {
-            title: 'Ajuda: Mala Direta',
+            title: 'Ajuda: Etiquetas',
             tabs: [
                 {
                     label: 'Destinatários',
                     sections: [
-                        ['Objetivo', 'Selecionar contribuintes elegíveis para comunicação física ou digital do sindicato.'],
-                        ['Elegibilidade', 'Entram apenas contribuintes ativos com mala direta habilitada no cadastro. Escritórios podem ser destinatários digitais conforme a política configurada em Institucional, mas a base filtrada continua sendo a dos contribuintes.'],
-                        ['Filtros principais', 'Modelo de impressão, cidade, CNAE, escritório e contribuinte ficam visíveis para segmentação rápida da Mala Direta.'],
-                        ['Filtros avançados', 'Regime, porte, REPIS, exercício/tipo pago, datas de pagamento, datas de cadastro, endereço pendente e pagantes no período ficam em área retrátil para não ocupar a tela inteira.'],
-                        ['Filtros acumulados', 'Todos os filtros, visíveis ou avançados, são cumulativos e valem para CSV, etiquetas e campanhas digitais.'],
-                        ['Ações com filtros', 'Os botões Exportar CSV, Imprimir etiquetas e Criar campanha ficam abaixo dos filtros para reforçar que usam exatamente a segmentação atual da lista.'],
-                        ['Endereço', 'Registros com endereço incompleto aparecem com pendência para saneamento, mas a geração não é bloqueada.'],
+                        ['Objetivo', 'Selecionar contribuintes elegíveis para geração de etiquetas postais ou exportação CSV.'],
+                        ['Elegibilidade', 'Entram apenas contribuintes ativos com mala direta habilitada no cadastro.'],
+                        ['Destino das etiquetas', 'O filtro "Destino" define se as etiquetas usam o endereço do próprio contribuinte ou do escritório de contabilidade vinculado. No modo escritório, a lista é deduplificada por escritório — uma etiqueta por escritório, independente de quantos contribuintes ele atende.'],
+                        ['Filtros principais', 'Modelo de impressão, destino, cidade, CNAE, escritório e contribuinte ficam visíveis para segmentação rápida.'],
+                        ['Filtros avançados', 'Regime, porte, REPIS, exercício/tipo pago, datas de pagamento, datas de cadastro, endereço pendente e pagantes no período ficam em área retrátil.'],
+                        ['Filtros acumulados', 'Todos os filtros são cumulativos e valem tanto para CSV quanto para a impressão de etiquetas.'],
+                        ['Endereço', 'Registros com endereço incompleto aparecem sinalizados. A geração não é bloqueada, mas etiquetas incompletas devem ser revisadas antes de imprimir.'],
                     ],
                 },
                 {
@@ -524,33 +579,87 @@
                     sections: [
                         ['CSV', 'Exporta destinatários filtrados em UTF-8 com separador ponto e vírgula, respeitando permissão e tenant.'],
                         ['Modelos', 'Modelos de etiqueta permitem folha adesiva, envelope ou malote, com colunas, linhas, margens, fonte, remetente e texto adicional configuráveis.'],
-                        ['Impressão', 'Imprimir etiquetas abre HTML em nova aba e usa o modelo selecionado/padrão do tenant.'],
-                        ['Pendências', 'Endereço incompleto deve aparecer sinalizado na impressão para orientar saneamento.'],
-                    ],
-                },
-                {
-                    label: 'E-mail',
-                    sections: [
-                        ['Fluxo em duas etapas', 'O envio de e-mail na Mala Direta é assíncrono e segue duas etapas: (1) criar uma campanha — que seleciona um template, aplica os filtros ativos e enfileira os destinatários; (2) clicar em "Processar fila" para disparar os e-mails enfileirados em lotes de até 20 por vez.'],
-                        ['Templates de e-mail', 'Templates são modelos reaproveitáveis. Eles definem assunto, estrutura visual HTML, versão texto simples e variáveis substituídas por destinatário: {mensagem}, {contribuinte}, {sindicato}, {opt_out_url}. Um template precisa estar ativo para aparecer na criação de campanha.'],
-                        ['Mensagem da campanha', 'O operador não precisa editar o template a cada comunicado. Na criação da campanha, preencha "Mensagem da campanha"; esse texto único entra no ponto {mensagem} do template selecionado. Use {mensagem} uma única vez no template; se repetir, o mesmo texto será repetido.'],
-                        ['HTML x texto simples', 'HTML é a versão formatada que a maioria dos clientes de e-mail exibe. Texto simples é fallback para clientes que bloqueiam HTML ou para acessibilidade. O SindG gera os envios usando os dois quando o template tiver ambos.'],
-                        ['Campanhas', 'Criar uma campanha não envia nada imediatamente — apenas popula a fila. Antes de criar, o modal mostra quantos destinatários receberão e quantos serão ignorados, com listas separadas e paginadas em "Ver detalhes" e "Ver motivos". Se já existir campanha igual pendente com mesmo template, filtros e mensagem, o sistema bloqueia a duplicação.'],
-                        ['"Processar fila"', 'O botão "Processar fila" na tela dispara o processamento manual. Requer SMTP configurado em Institucional com "Liberar para enviar" e "Permitir uso pela Mala Direta" marcados. Cada disparo processa até 20 itens pendentes; filas maiores devem ser processadas em etapas ou por worker.'],
-                        ['Limites SMTP', 'O SindG controla o tamanho do processamento, mas o limite real de volume por hora/dia depende do provedor SMTP contratado pelo sindicato. Esses limites externos não garantem entrega em caixa postal.'],
-                        ['Ignorados', 'Destinatários sem e-mail válido, com opt-out/sem consentimento ou fora da política escolhida não entram na fila. Eles aparecem como ignorados para saneamento cadastral, não como falha de envio.'],
-                        ['Diferença de boletos', 'E-mails de Mala Direta são campanhas de comunicação (não transacionais). Boletos têm canal próprio — enviados individualmente ou em lote direto da tela de Boletos, sem passar pela fila da Mala Direta.'],
-                        ['Destinatário', 'A preferência de destinatário das campanhas (contribuinte ou escritório de contabilidade) é configurada em Institucional → E-mail e SMTP → card "Mala Direta — Destinatário". Quando "escritório" e o escritório não tem e-mail, usa o do contribuinte como fallback. Boletos têm preferência independente.'],
-                        ['Opt-out', 'Todo e-mail de campanha inclui link de descadastro. Após o clique, o endereço é marcado como opted_out e não recebe novos disparos. O e-mail fica mascarado/hash nos logs por LGPD.'],
-                        ['SMTP', 'Usa a conta SMTP configurada em Institucional → E-mail e SMTP. Exige as duas flags: "Liberar para enviar" (transacional) e "Permitir uso pela Mala Direta" (campanhas em massa).'],
+                        ['Impressão', 'Imprimir etiquetas abre HTML em nova aba usando o modelo selecionado (ou o padrão do tenant quando nenhum for escolhido).'],
+                        ['Modo escritório', 'No destino escritório, etiquetas sem endereço cadastrado no escritório são omitidas da impressão. O CSV inclui as colunas do escritório no lugar das do contribuinte.'],
+                        ['Pendências', 'Endereço incompleto aparece sinalizado na impressão para orientar o saneamento cadastral.'],
                     ],
                 },
                 {
                     label: 'Segurança',
                     sections: [
-                        ['Permissões', 'Visualizar, exportar/imprimir e enviar e-mails podem ter permissões diferentes. Botões restritos devem ficar ocultos ou bloqueados.'],
-                        ['LGPD', 'E-mails em logs e filas devem aparecer mascarados. Exportações precisam respeitar finalidade e autorização.'],
-                        ['Limite', 'POP/IMAP/caixa de entrada não fazem parte do SindG; respostas devem ser tratadas no provedor de e-mail do sindicato.'],
+                        ['Permissões', 'Visualizar e exportar/imprimir podem ter permissões diferentes. Botões restritos ficam ocultos ou bloqueados conforme o perfil do usuário.'],
+                        ['LGPD', 'Exportações precisam respeitar finalidade e autorização. Documentos e e-mails aparecem mascarados para usuários sem permissão de exportação.'],
+                    ],
+                },
+            ],
+        },
+        '/app/malling': {
+            title: 'Ajuda: Malling',
+            tabs: [
+                {
+                    label: 'Destinatários',
+                    sections: [
+                        ['Objetivo', 'Selecionar contribuintes elegíveis para campanhas de e-mail do sindicato.'],
+                        ['Elegibilidade', 'Entram apenas contribuintes ativos com mala direta habilitada no cadastro.'],
+                        ['Destino', 'O filtro "Destino" define se a campanha usa o e-mail do contribuinte ou do escritório de contabilidade. No modo escritório a lista é deduplificada por escritório — um e-mail por escritório, independente de quantos contribuintes ele atende.'],
+                        ['Apenas com e-mail', 'O filtro "Apenas com e-mail" restringe a lista a registros que já têm e-mail cadastrado no destino selecionado, reduzindo o volume de ignorados na campanha.'],
+                        ['Filtros principais', 'Destino, template de e-mail, cidade, CNAE, escritório e contribuinte ficam visíveis para segmentação rápida.'],
+                        ['Filtros avançados', 'Regime, porte, REPIS, exercício/tipo pago, datas de pagamento, datas de cadastro, endereço pendente e pagantes no período ficam em área retrátil.'],
+                        ['Filtros acumulados', 'Todos os filtros são cumulativos e valem para a criação da campanha e para o preview de destinatários.'],
+                    ],
+                },
+                {
+                    label: 'Campanhas',
+                    sections: [
+                        ['Fluxo em duas etapas', 'O envio é assíncrono: (1) criar a campanha — seleciona template, aplica os filtros ativos e enfileira os destinatários; (2) clicar em "Processar fila" para disparar em lotes de até 20 por vez.'],
+                        ['Template de e-mail', 'Templates definem assunto, HTML, versão texto e variáveis por destinatário: {mensagem}, {contribuinte}, {sindicato}, {opt_out_url}. Selecionar um template no filtro pré-preenche a escolha ao abrir "Criar campanha".'],
+                        ['Mensagem da campanha', 'Preencha "Mensagem da campanha" para inserir um texto variável no ponto {mensagem} do template — sem precisar editar o template a cada comunicado.'],
+                        ['Preview antes de criar', 'O modal mostra quantos destinatários receberão, quantos serão ignorados e os motivos, antes de confirmar a criação.'],
+                        ['Campanhas duplicadas', 'Se já existir campanha pendente com mesmo template, filtros e mensagem, o sistema bloqueia a duplicação.'],
+                        ['"Processar fila"', 'Dispara o processamento manual. Cada acionamento processa até 20 itens; filas maiores exigem múltiplos disparos ou um worker agendado.'],
+                        ['Ignorados', 'Destinatários sem e-mail válido, com opt-out ou fora da política configurada ficam na lista de ignorados — não são falha de envio, são pendências cadastrais.'],
+                        ['Opt-out', 'Cada e-mail inclui link de descadastro. Após o clique, o endereço não recebe novas campanhas e fica registrado como hash por LGPD.'],
+                    ],
+                },
+                {
+                    label: 'Configurações',
+                    sections: [
+                        ['SMTP', 'O status do SMTP aparece no topo da página (ativo/inativo/malling não habilitado). Configure em Institucional → E-mail e SMTP. Exige "Liberar para enviar" e "Permitir uso pela Mala Direta" marcados.'],
+                        ['Destinatário', 'A política de destinatário (contribuinte ou escritório, e-mail principal ou todos) é configurada em Institucional → E-mail e SMTP → "Mala Direta — Destinatário". Aparece resumida no topo da página de Malling.'],
+                        ['Limites SMTP', 'O SindG controla o tamanho do lote, mas o limite real de volume por hora/dia depende do provedor SMTP contratado. Esses limites externos não garantem entrega em caixa postal.'],
+                        ['Diferença de boletos', 'E-mails de Malling são campanhas de comunicação, não transacionais. Boletos têm canal próprio na tela de Boletos.'],
+                    ],
+                },
+                {
+                    label: 'Segurança',
+                    sections: [
+                        ['Permissões', 'Malling exige permissão específica. Usuários sem ela não veem o item na sidebar.'],
+                        ['LGPD', 'E-mails em logs e filas aparecem mascarados. Exportações respeitam finalidade e autorização.'],
+                        ['Limite', 'POP/IMAP e caixa de entrada não fazem parte do SindG; respostas devem ser tratadas no provedor de e-mail do sindicato.'],
+                    ],
+                },
+            ],
+        },
+        '/app/importacao-csv': {
+            title: 'Ajuda: Importação CSV',
+            tabs: [
+                {
+                    label: 'Importação',
+                    sections: [
+                        ['Modelos', 'Baixe o modelo do tipo que deseja importar. Contribuintes e escritórios usam modelo completo; campos sem dado podem ficar em branco.'],
+                        ['Modo saneamento', 'CNPJs inválidos ou zerados podem entrar com aviso quando forem únicos. Duplicidades e ausência total de CNPJ continuam bloqueadas para evitar conflito no banco.'],
+                        ['Prévia', 'A prévia mostra inserções, atualizações, rejeições e avisos. Contribuintes novos precisam de Tipo de Contribuição no CSV ou seleção em lote.'],
+                        ['Atualizações', 'Atualizações de contribuintes sem a coluna Tipos de Contribuição mantêm os vínculos já cadastrados. Seleção em lote substitui os vínculos das linhas importadas.'],
+                        ['Limites', 'Cada arquivo pode ter até 10.000 linhas e 15 MB. Arquivos XLS/XLSX multiaba não são processados nesta tela.'],
+                        ['Inativar ausentes', 'Use apenas quando o arquivo for a base completa daquele cadastro. Cadastros não presentes no CSV serão marcados como inativos.'],
+                    ],
+                },
+                {
+                    label: 'Exportação',
+                    sections: [
+                        ['Colunas', 'Selecione exatamente as colunas necessárias para baixar CSVs destinados a sistemas externos ou saneamento cadastral.'],
+                        ['Presets', 'Salve combinações de colunas por tenant, como Carga completa, Sistema externo, Mala direta ou Saneamento cadastral.'],
+                        ['Compatibilidade', 'Exportações acompanham os fluxos reimportáveis: contribuintes, escritórios, legado/certificados, cidades, CNAEs, tipos de contribuição e CCT.'],
                     ],
                 },
             ],
@@ -563,6 +672,7 @@
                     sections: [
                         ['Objetivo', 'Manter dados institucionais do sindicato usados na interface, relatórios, boletos e comunicações.'],
                         ['Controle do sindicato', 'Nome, nome fantasia, IE, código sindical, endereço, contatos, site, e-mail institucional, e-mail de contribuições e logos são dados editáveis por perfil autorizado.'],
+                        ['Código sindical', 'Formato XXX.YYY.ZZZ.SSSSS-S: XXX é a Central Sindical (zeros para patronal), YYY a Confederação, ZZZ a Federação e SSSSS-S o número do Sindicato com dígito verificador. O campo aplica a máscara automaticamente ao digitar.'],
                         ['Controle SHZ', 'CNPJ, subdomínio operacional e vigência do acesso são governança SHZ/contrato e ficam somente leitura para o sindicato.'],
                         ['Identidade visual', 'Logo do sistema, relatórios e boletos são do sindicato. Logo bancária da ficha de compensação é global SHZ por FEBRABAN.'],
                     ],
@@ -616,7 +726,7 @@
             sections: [
                 ['Objetivo', 'Gerenciar tenants/sindicatos atendidos pela SHZ e acessar o modo suporte quando permitido.'],
                 ['Isolamento', 'Usuários SHZ são globais e não pertencem a tenant. Dados operacionais continuam pertencendo ao sindicato.'],
-                ['Ações', 'Detalhes abre configurações do sindicato. Acessar Painel inicia suporte/impersonate com auditoria.'],
+                ['Ações', 'Detalhes abre configurações do sindicato. Modo suporte exige chamado e finalidade, pode pedir senha e 2FA novamente após 15 minutos e dura no máximo 60 minutos.'],
                 ['Segurança', 'Suspensão de tenant afeta acesso operacional do sindicato, mas não bloqueia o painel SHZ.'],
             ],
         },
@@ -634,6 +744,7 @@
         if (clean.startsWith('/app/repis/')) return '/app/repis';
         if (clean.startsWith('/app/relatorios/')) return '/app/relatorios';
         if (clean.startsWith('/app/mala-direta/')) return '/app/mala-direta';
+        if (clean.startsWith('/app/malling/')) return '/app/malling';
         if (clean.startsWith('/app/institucional/')) return '/app/institucional';
         if (clean.startsWith('/app/users/')) return '/app/users';
         if (clean === '/admin/shz/tenants') return '/admin/shz/sindicatos';

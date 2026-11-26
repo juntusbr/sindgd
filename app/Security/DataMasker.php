@@ -6,6 +6,15 @@ namespace App\Security;
 
 final class DataMasker
 {
+    private const SECRET_EXACT_KEYS = [
+        'code',
+        'otp',
+        'one_time_code',
+        'one_time_password',
+        'verification_code',
+        '2fa_code',
+    ];
+
     private const SECRET_KEY_PARTS = [
         'password',
         'senha',
@@ -21,6 +30,7 @@ final class DataMasker
         'access_token',
         'refresh_token',
         'webhook_secret',
+        'hmac',
     ];
 
     private const DOCUMENT_KEY_PARTS = [
@@ -47,7 +57,10 @@ final class DataMasker
         foreach ($values as $key => $value) {
             $keyText = strtolower((string) $key);
 
-            if (self::keyContains($keyText, self::SECRET_KEY_PARTS)) {
+            if (
+                in_array($keyText, self::SECRET_EXACT_KEYS, true)
+                || self::keyContains($keyText, self::SECRET_KEY_PARTS)
+            ) {
                 $masked[$key] = '********';
                 continue;
             }
@@ -126,22 +139,22 @@ final class DataMasker
             return $value;
         }
 
-        $digits = preg_replace('/\D/', '', $value) ?? '';
-        if ($digits === '') {
+        $normalized = strtoupper(preg_replace('/[^A-Z0-9]+/', '', $value) ?? '');
+        if ($normalized === '') {
             return '***';
         }
 
-        if (strlen($digits) === 11) {
-            return substr($digits, 0, 3) . '.***.***-' . substr($digits, -2);
+        if (preg_match('/^\d{11}$/', $normalized)) {
+            return substr($normalized, 0, 3) . '.***.***-' . substr($normalized, -2);
         }
 
-        if (strlen($digits) === 14) {
-            return substr($digits, 0, 2) . '.***.***/****-' . substr($digits, -2);
+        if (preg_match('/^[A-Z0-9]{12}\d{2}$/', $normalized)) {
+            return substr($normalized, 0, 2) . '.***.***/****-' . substr($normalized, -2);
         }
 
-        return strlen($digits) <= 4
+        return strlen($normalized) <= 4
             ? '***'
-            : str_repeat('*', max(0, strlen($digits) - 4)) . substr($digits, -4);
+            : str_repeat('*', max(0, strlen($normalized) - 4)) . substr($normalized, -4);
     }
 
     public static function maskEmail(?string $value): ?string

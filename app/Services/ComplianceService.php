@@ -142,7 +142,9 @@ final class ComplianceService
                 AND regimes.tenant_id = companies.tenant_id
              LEFT JOIN company_sizes ON company_sizes.id = companies.company_size_id
                 AND company_sizes.tenant_id = companies.tenant_id
-             WHERE companies.id = :id AND companies.tenant_id = :tenant_id
+             WHERE companies.id = :id
+                AND companies.tenant_id = :tenant_id
+                AND companies.deleted_at IS NULL
              LIMIT 1'
         );
         $statement->execute(['id' => $companyId, 'tenant_id' => $tenantId]);
@@ -192,6 +194,7 @@ final class ComplianceService
                 AND company_id = :company_id
                 AND contribution_type_id = :type_id
                 AND exercise_year = :exercise_year
+                AND deleted_at IS NULL
                 AND status = "paid"
              ORDER BY paid_at DESC, id DESC
              LIMIT 1'
@@ -225,6 +228,7 @@ final class ComplianceService
                 AND company_id = :company_id
                 AND contribution_type_id = :type_id
                 AND exercise_year = :exercise_year
+                AND deleted_at IS NULL
              ORDER BY id DESC
              LIMIT 1'
         );

@@ -1,0 +1,49 @@
+[HEADER]
+MsgId=EX-003XIDLTBCU0
+OrigMsgId=
+Dir=Out
+Type=MSG
+Priority=Normal
+Sensitivity=Normal
+Importance=Normal
+Originator=
+Subject=TCS.E1E63G.S2TCS.260702REM
+Time=02/07/2026 15:11:31
+SaveTime=02/07/2026 15:11:31
+Size=0
+BodyCount=1
+Status=Read
+NotifSent=None
+NotifTime=30/12/1899
+
+[TO]
+1=C=BR;A=SM-EDI;S=CAIXA;G=CENTRAL
+
+[TO.1]
+Name=
+DN=1
+NDN=1
+RN=1
+NRN=1
+Notif=RN
+DeliveryTime=02/07/2026 15:11:31
+ReadTime=02/07/2026 15:14:18
+NDReason=
+Extra=
+
+[ServerIds]
+1=BR.SM-EDI.20260702151131000810412548
+
+[BODY.1]
+Type=14
+Name=003XIDLTBCU0.1
+Display=C:\Caixa\SITCS\Remessa\sindg_remessa_caixa_sitcs_cnab240_13_000062_20260702_181033.rem
+External=C:\Caixa\SITCS\Remessa\sindg_remessa_caixa_sitcs_cnab240_13_000062_20260702_181033.rem
+Time=02/07/2026 15:11:31
+FileTime=02/07/2026 15:10:42
+NSAFebraban=300006
+Size=1452
+Zipped=0
+Encrypted=0
+InitialHash=a2f4bb8affe05dc948495fe86114d5c79d8a7b7cc410b7fa2f5d754bf35eba6189ffc8cd7e62877b5d4562f9804e3443e7c9edbdb4527cc3205cad9f653c3eb3
+FinalHash=a2f4bb8affe05dc948495fe86114d5c79d8a7b7cc410b7fa2f5d754bf35eba6189ffc8cd7e62877b5d4562f9804e3443e7c9edbdb4527cc3205cad9f653c3eb3

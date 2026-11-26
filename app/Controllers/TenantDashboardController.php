@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Repositories\TenantUiPreferencesRepository;
 use App\Security\Permissions;
 
 final class TenantDashboardController extends Controller
@@ -129,6 +130,7 @@ final class TenantDashboardController extends Controller
             'user' => $user,
             'panel' => 'tenant',
             'theme' => 'light',
+            'uiPreferences' => (new TenantUiPreferencesRepository())->settings($this->tenantId($user)),
         ]);
     }
 

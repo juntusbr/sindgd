@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Core\Session;
 use App\Security\Permissions;
 use App\Security\Roles;
 
@@ -30,6 +31,7 @@ $isImpersonating = $isSuperAdmin && !empty($_SESSION['is_impersonating']);
 $showShzMenu = $isSuperAdmin && !$isImpersonating && $hasPermission(Permissions::PANEL_SHZ_ACCESS);
 $showTenantMenu = ($isTenantProfile || $isImpersonating) && $hasPermission(Permissions::PANEL_TENANT_ACCESS);
 $impersonatedTenantName = (string) ($_SESSION['impersonation']['tenant_name'] ?? ($user['tenant_name'] ?? 'Tenant'));
+$supportExpiresAt = (int) ($_SESSION['impersonation']['expires_at'] ?? 0);
 $brand = $isShzPanel ? 'SHZ Master' : 'SindG-SHZ';
 $panelClass = $isShzPanel ? 'panel-shz' : 'panel-tenant';
 $roleLabel = match ($user['role'] ?? '') {
@@ -47,6 +49,11 @@ if ($userInitials === '') {
 }
 $baseUrl = defined('BASE_URL') ? (string) BASE_URL : '';
 $url = static fn (string $path): string => $baseUrl . $path;
+$asset = static function (string $path) use ($baseUrl): string {
+    $file = dirname(__DIR__, 2) . '/public' . $path;
+    $version = is_file($file) ? (string) filemtime($file) : '1';
+    return $baseUrl . $path . '?v=' . rawurlencode($version);
+};
 $currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $tablerIcon = static function (string $icon): string {
     return match ($icon) {
@@ -67,6 +74,9 @@ $tablerIcon = static function (string $icon): string {
         'currency-dollar' => '<svg xmlns="http://www.w3.org/2000/svg" class="icon icon-1" width="20" height="20" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"></path><path d="M16.7 8a3 3 0 0 0 -2.7 -2h-4a3 3 0 0 0 0 6h4a3 3 0 0 1 0 6h-4a3 3 0 0 1 -2.7 -2"></path><path d="M12 3v3m0 12v3"></path></svg>',
         'tool' => '<svg xmlns="http://www.w3.org/2000/svg" class="icon icon-1" width="20" height="20" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"></path><path d="M7 10h3v-3l-3.5 -3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1 -3 3l-6 -6a6 6 0 0 1 -8 -8l3.5 3.5"></path></svg>',
         'building-bank' => '<svg xmlns="http://www.w3.org/2000/svg" class="icon icon-1" width="20" height="20" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"></path><path d="M3 21l18 0"></path><path d="M3 10l18 0"></path><path d="M5 6l7 -3l7 3"></path><path d="M4 10l0 11"></path><path d="M20 10l0 11"></path><path d="M8 14l0 3"></path><path d="M12 14l0 3"></path><path d="M16 14l0 3"></path></svg>',
+        'chart-bar' => '<svg xmlns="http://www.w3.org/2000/svg" class="icon icon-1" width="20" height="20" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"></path><path d="M3 12m0 1a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z"></path><path d="M9 8m0 1a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v8a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z"></path><path d="M15 4m0 1a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z"></path><path d="M4 20l14 0"></path></svg>',
+        'tag' => '<svg xmlns="http://www.w3.org/2000/svg" class="icon icon-1" width="20" height="20" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"></path><path d="M11 3l9 9a1.5 1.5 0 0 1 0 2l-6 6a1.5 1.5 0 0 1 -2 0l-9 -9v-4a2 2 0 0 1 2 -2h6z"></path><path d="M9 7l.01 0"></path></svg>',
+        'send' => '<svg xmlns="http://www.w3.org/2000/svg" class="icon icon-1" width="20" height="20" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"></path><path d="M10 14l11 -11"></path><path d="M21 3l-6.5 17.5l-4 -4l-4 -4z"></path></svg>',
         default => '<svg xmlns="http://www.w3.org/2000/svg" class="icon icon-1" width="20" height="20" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle></svg>',
     };
 };
@@ -80,7 +90,9 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="<?= htmlspecialchars(Session::csrfToken()) ?>">
     <title><?= htmlspecialchars($title) ?> - SindG-SHZ</title>
+    <link rel="icon" href="<?= htmlspecialchars($asset('/favicon.svg')) ?>" type="image/svg+xml">
     <script>
         (function () {
             const savedTheme = localStorage.getItem('sindg_theme');
@@ -90,7 +102,7 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
         })();
     </script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/core@1.0.0-beta20/dist/css/tabler.min.css">
-    <link rel="stylesheet" href="/assets/css/style.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars($asset('/assets/css/style.css')) ?>">
 </head>
 <body class="<?= htmlspecialchars($panelClass) ?>">
 <div class="toast-container position-fixed top-0 end-0 p-3">
@@ -106,6 +118,9 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
 <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tabler/core@1.0.0-beta20/dist/js/tabler.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/csrf_fetch.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/recent_auth.js')) ?>" defer></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/credential_reset.js')) ?>" defer></script>
 <script>
     window.showToast = function (message) {
         const toastElement = document.getElementById('appToast');
@@ -118,33 +133,155 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
         bootstrap.Toast.getOrCreateInstance(toastElement).show();
     };
 </script>
-<script src="/assets/js/cep_lookup.js"></script>
-<script src="/assets/js/cnpj_lookup.js"></script>
-<script src="/assets/js/cnae_lookup.js"></script>
-<script src="/assets/js/bank_lookup.js"></script>
-<script src="/assets/js/searchable_select.js"></script>
-<script src="/assets/js/boleto_generator.js"></script>
-<script src="/assets/js/copy_helper.js"></script>
-<script src="/assets/js/action_buttons.js"></script>
-<script src="/assets/js/table_pager.js"></script>
-<script src="/assets/js/page_help.js"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/cep_lookup.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/cnpj_lookup.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/cnae_lookup.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/bank_lookup.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/searchable_select.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/boleto_generator.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/copy_helper.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/action_buttons.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/table_pager.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/button_loading.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/loading_helper.js')) ?>"></script>
+<script src="<?= htmlspecialchars($asset('/assets/js/page_help.js')) ?>"></script>
+<?php if ($showShzMenu): ?>
+    <script src="<?= htmlspecialchars($asset('/assets/js/support_mode.js')) ?>" defer></script>
+<?php endif; ?>
 
 <div class="page">
     <?php if ($isImpersonating): ?>
         <div class="support-mode-banner sticky-top">
             <div class="container-xl d-flex align-items-center justify-content-between gap-2 py-2">
-                <div>MODO SUPORTE: Acessando dados de <?= htmlspecialchars($impersonatedTenantName) ?></div>
+                <div>
+                    <strong>MODO SUPORTE:</strong>
+                    acessando <?= htmlspecialchars($impersonatedTenantName) ?>
+                    <?php if ($supportExpiresAt > 0): ?>
+                        até <?= htmlspecialchars(date('H:i', $supportExpiresAt)) ?>.
+                    <?php endif; ?>
+                    <span class="small">Ao expirar, você volta ao painel SHZ sem encerrar seu login.</span>
+                </div>
                 <button type="button" class="btn btn-sm btn-light" id="stopImpersonationButton">Sair do Suporte</button>
             </div>
         </div>
     <?php endif; ?>
-    <aside class="navbar navbar-vertical navbar-expand-lg panel-sidebar">
+    <?php if ($showShzMenu): ?>
+        <div class="modal modal-blur fade" id="supportModeModal" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <form class="modal-content" id="supportModeForm">
+                    <div class="modal-header">
+                        <h5 class="modal-title">Iniciar modo suporte</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="alert alert-info" role="status">
+                            Este acesso permite prestar suporte completo no sindicato selecionado. Ele dura no máximo
+                            <strong>60 minutos</strong> e não renova com o uso. Chamado, finalidade, início e término ficam auditados.
+                        </div>
+                        <p class="text-muted small" id="supportModeTenantLabel"></p>
+                        <div class="mb-3">
+                            <label class="form-label" for="supportModeTicket">Número ou referência do chamado</label>
+                            <input class="form-control" id="supportModeTicket" maxlength="64" minlength="3" required
+                                   autocomplete="off" placeholder="Ex.: SUP-1234">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="supportModePurpose">Finalidade do acesso</label>
+                            <textarea class="form-control" id="supportModePurpose" rows="3" maxlength="500" minlength="10"
+                                      required placeholder="Descreva o atendimento que será realizado"></textarea>
+                        </div>
+                        <div class="d-none" id="supportModePasswordStep">
+                            <div class="alert alert-warning py-2">
+                                Sua autenticação completa tem mais de 15 minutos. Para proteger uma operação sensível,
+                                confirme sua senha e o código enviado ao seu e-mail. Isso não reduz as 6 horas do login normal.
+                            </div>
+                            <label class="form-label" for="supportModePassword">Sua senha atual</label>
+                            <input class="form-control" id="supportModePassword" type="password" maxlength="72"
+                                   autocomplete="current-password">
+                        </div>
+                        <div class="d-none" id="supportModeCodeStep">
+                            <div class="alert alert-success py-2" id="supportModeCodeMessage">
+                                Senha confirmada. Digite o código de 6 dígitos enviado ao seu e-mail.
+                            </div>
+                            <label class="form-label" for="supportModeCode">Código de segundo fator</label>
+                            <input class="form-control text-center" id="supportModeCode" inputmode="numeric"
+                                   autocomplete="one-time-code" pattern="\d{6}" maxlength="6" placeholder="000000">
+                        </div>
+                        <div class="alert alert-danger d-none mb-0 mt-3" id="supportModeError" role="alert"></div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="submit" class="btn btn-primary" id="supportModeSubmit">Continuar com segurança</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    <?php endif; ?>
+    <div class="modal modal-blur fade" id="recentAuthenticationModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form class="modal-content" id="recentAuthenticationForm">
+                <div class="modal-header">
+                    <h5 class="modal-title">Confirme que é você</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-warning">
+                        <div class="fw-semibold">Proteção adicional para operação sensível</div>
+                        <div class="small" id="recentAuthenticationReason"></div>
+                        <div class="small mt-1">Essa confirmação libera operações sensíveis por 15 minutos e não reduz nem encerra as 6 horas do seu login normal.</div>
+                    </div>
+                    <div id="recentAuthenticationPasswordStep">
+                        <label class="form-label" for="recentAuthenticationPassword">Sua senha atual</label>
+                        <input class="form-control" id="recentAuthenticationPassword" type="password" maxlength="72"
+                               autocomplete="current-password" required>
+                    </div>
+                    <div class="d-none" id="recentAuthenticationCodeStep">
+                        <div class="alert alert-info py-2" id="recentAuthenticationCodeMessage">
+                            Digite o código de 6 dígitos enviado ao seu e-mail.
+                        </div>
+                        <label class="form-label" for="recentAuthenticationCode">Código de segundo fator</label>
+                        <input class="form-control text-center" id="recentAuthenticationCode" inputmode="numeric"
+                               autocomplete="one-time-code" pattern="\d{6}" maxlength="6" placeholder="000000">
+                    </div>
+                    <div class="alert alert-danger d-none mb-0 mt-3" id="recentAuthenticationError" role="alert"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary" id="recentAuthenticationSubmit">Confirmar senha</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <div class="modal modal-blur fade" id="credentialResetConfirmationModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form class="modal-content" id="credentialResetConfirmationForm">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="credentialResetConfirmationTitle">Confirmar redefinição de credencial</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-2" id="credentialResetConfirmationTarget"></p>
+                    <div class="alert alert-warning" id="credentialResetConfirmationImpact"></div>
+                    <div class="alert alert-info mb-0">
+                        Esta é uma operação sensível. Se sua autenticação completa tiver mais de 15 minutos,
+                        o sistema pedirá sua senha e o código de segundo fator. Essa confirmação não reduz nem encerra
+                        as 6 horas do login normal.
+                    </div>
+                    <div class="alert alert-danger d-none mb-0 mt-3" id="credentialResetConfirmationError" role="alert"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-warning" id="credentialResetConfirmationSubmit">Confirmar e enviar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <aside class="navbar navbar-vertical navbar-expand-md panel-sidebar">
         <div class="container-fluid">
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu" aria-controls="sidebar-menu" aria-expanded="false" aria-label="Abrir navegação">
                 <span class="navbar-toggler-icon"></span>
             </button>
             <h1 class="navbar-brand navbar-brand-autodark">
-                <a class="sindg-brand-logo" href="<?= htmlspecialchars($isShzPanel ? $url('/admin/shz/') : $url('/app/dashboard/')) ?>" aria-label="<?= htmlspecialchars($brand) ?>">
+                <a class="sindg-brand-logo" href="<?= htmlspecialchars($isShzPanel ? $url('/admin/shz/') : $url('/app/home/')) ?>" aria-label="<?= htmlspecialchars($brand) ?>">
                     <img class="sindg-brand-logo-light" src="/assets/img/brand/sindg-shz-logo-light.svg" alt="" width="220" height="48">
                     <img class="sindg-brand-logo-dark" src="/assets/img/brand/sindg-shz-logo-dark.svg" alt="" width="220" height="48">
                     <span class="visually-hidden"><?= htmlspecialchars($brand) ?></span>
@@ -158,7 +295,10 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                             || $isRoute('/admin/shz/tenants')
                             || $isRoute('/admin/shz/sindicatos')
                             || str_starts_with($currentPath, '/admin/shz/sindicato/');
-                        $isShzPlataforma = $isRoute('/admin/shz/provider-settings');
+                        $isShzPlataforma = $isRoute('/admin/shz/provider-settings')
+                            || $isRoute('/admin/shz/privacy-notices')
+                            || $isRoute('/admin/shz/email')
+                            || $isRoute('/admin/shz/security');
                         $showShzGestao = $hasPermission(Permissions::USERS_VIEW) || $hasPermission(Permissions::SHZ_TENANTS_VIEW);
                         $showShzPlataforma = $isSuperAdmin || $hasPermission(Permissions::SHZ_SERVER_VIEW) || $hasPermission(Permissions::SHZ_LICENSES_VIEW);
                         ?>
@@ -214,6 +354,24 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                                                     <span class="nav-link-title">Integrações Bancárias</span>
                                                 </a>
                                             </li>
+                                            <li class="nav-item">
+                                                <a class="nav-link<?= $isRoute('/admin/shz/privacy-notices') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/admin/shz/privacy-notices/')) ?>">
+                                                    <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('shield-lock') ?></span>
+                                                    <span class="nav-link-title">LGPD Global</span>
+                                                </a>
+                                            </li>
+                                            <li class="nav-item">
+                                                <a class="nav-link<?= $isRoute('/admin/shz/email') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/admin/shz/email/')) ?>">
+                                                    <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('mail') ?></span>
+                                                    <span class="nav-link-title">E-mail (SMTP)</span>
+                                                </a>
+                                            </li>
+                                            <li class="nav-item">
+                                                <a class="nav-link<?= $isRoute('/admin/shz/security') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/admin/shz/security/')) ?>">
+                                                    <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('shield-check') ?></span>
+                                                    <span class="nav-link-title">Segurança anti-bot</span>
+                                                </a>
+                                            </li>
                                         <?php endif; ?>
                                         <?php if ($hasPermission(Permissions::SHZ_SERVER_VIEW)): ?>
                                             <li class="nav-item">
@@ -239,22 +397,48 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
 
                     <?php if ($showTenantMenu): ?>
                         <?php
-                        $isCadastros     = $isRoute('/app/contribuintes') || $isRoute('/app/escritorios') || $isRoute('/app/master-data') || $isRoute('/app/importacao-csv');
-                        $isFinanceiro    = $isRoute('/app/cct') || $isRoute('/app/boletos') || $isRoute('/app/arrecadacao') || $isRoute('/app/relatorios');
+                        $isCadastros     = $isRoute('/app/contribuintes') || $isRoute('/app/escritorios') || $isRoute('/app/master-data') || $isRoute('/app/importacao-csv') || $isRoute('/app/prospeccao-rf');
+                        $isFinanceiro    = $isRoute('/app/cct') || $isRoute('/app/boletos') || $isRoute('/app/arrecadacao');
                         $isConformidade  = $isRoute('/app/repis') || $isRoute('/app/audit') || $isRoute('/app/auditoria');
-                        $isComunicacao   = $isRoute('/app/mala-direta');
+                        $isComunicacao   = $isRoute('/app/mala-direta') || $isRoute('/app/malling');
                         $isConfiguracoes = $isRoute('/app/institucional') || $isRoute('/app/configuracoes');
                         $canAccessBankingSettings = $isImpersonating || $hasPermission(Permissions::TENANT_CONFIGURACOES_API_BANKING);
-                        $showConfiguracoes = $hasPermission(Permissions::TENANT_SETTINGS_VIEW) || $hasPermission(Permissions::USERS_VIEW) || $canAccessBankingSettings;
+                        $canAccessSindgCertificatesSettings = $isImpersonating || $hasPermission(Permissions::TENANT_CONFIGURACOES_API_SINDG_CERTIFICATES);
+                        $showConfiguracoes = $hasPermission(Permissions::TENANT_SETTINGS_VIEW) || $hasPermission(Permissions::USERS_VIEW) || $canAccessBankingSettings || $canAccessSindgCertificatesSettings;
                         ?>
+
+                        <!-- Home -->
+                        <li class="nav-item">
+                            <a class="nav-link<?= $isRoute('/app/home') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/home/')) ?>">
+                                <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('home') ?></span>
+                                <span class="nav-link-title">Home</span>
+                            </a>
+                        </li>
 
                         <!-- Dashboard -->
                         <li class="nav-item">
                             <a class="nav-link<?= $isRoute('/app/dashboard') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/dashboard/')) ?>">
-                                <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('home') ?></span>
+                                <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('chart-bar') ?></span>
                                 <span class="nav-link-title">Dashboard</span>
                             </a>
                         </li>
+
+                        <!-- Relatórios -->
+                        <?php if ($hasPermission(Permissions::TENANT_FEATURE_RELATORIOS) && $hasPermission(Permissions::TENANT_RELATORIOS_VIEW)): ?>
+                            <li class="nav-item">
+                                <?php if ($hasFeature('relatorios')): ?>
+                                    <a class="nav-link<?= $isRoute('/app/relatorios') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/relatorios/')) ?>">
+                                        <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('report') ?></span>
+                                        <span class="nav-link-title">Relatórios</span>
+                                    </a>
+                                <?php else: ?>
+                                    <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="nao_contratado">
+                                        <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('report') ?></span>
+                                        <span class="nav-link-title d-flex align-items-center gap-2">Relatórios <span class="badge bg-secondary-lt text-secondary">Não Contratado</span></span>
+                                    </a>
+                                <?php endif; ?>
+                            </li>
+                        <?php endif; ?>
 
                         <!-- Grupo: Cadastros -->
                         <li class="nav-item">
@@ -270,6 +454,12 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                                                 <a class="nav-link<?= $isRoute('/app/contribuintes') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/contribuintes/')) ?>">
                                                     <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('building') ?></span>
                                                     <span class="nav-link-title">Contribuintes</span>
+                                                </a>
+                                            </li>
+                                            <li class="nav-item">
+                                                <a class="nav-link<?= $isRoute('/app/prospeccao-rf') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/prospeccao-rf/')) ?>">
+                                                    <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('report') ?></span>
+                                                    <span class="nav-link-title">Prospecção RF</span>
                                                 </a>
                                             </li>
                                         <?php else: ?>
@@ -357,14 +547,14 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                                             <li class="nav-item">
                                                 <a class="nav-link<?= $isRoute('/app/boletos') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/boletos/')) ?>">
                                                     <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('receipt') ?></span>
-                                                    <span class="nav-link-title">Boletos</span>
+                                                    <span class="nav-link-title">Boletos e Guias</span>
                                                 </a>
                                             </li>
                                         <?php else: ?>
                                             <li class="nav-item">
                                                 <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="nao_contratado">
                                                     <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('receipt') ?></span>
-                                                    <span class="nav-link-title d-flex align-items-center gap-2">Boletos <span class="badge bg-secondary-lt text-secondary">Não Contratado</span></span>
+                                                    <span class="nav-link-title d-flex align-items-center gap-2">Boletos e Guias <span class="badge bg-secondary-lt text-secondary">Não Contratado</span></span>
                                                 </a>
                                             </li>
                                         <?php endif; ?>
@@ -386,30 +576,13 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                                             </a>
                                         </li>
                                     <?php endif; ?>
-                                    <?php if ($hasPermission(Permissions::TENANT_FEATURE_RELATORIOS) && $hasPermission(Permissions::TENANT_RELATORIOS_VIEW)): ?>
-                                        <?php if ($hasFeature('relatorios')): ?>
-                                            <li class="nav-item">
-                                                <a class="nav-link<?= $isRoute('/app/relatorios') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/relatorios/')) ?>">
-                                                    <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('report') ?></span>
-                                                    <span class="nav-link-title">Relatórios</span>
-                                                </a>
-                                            </li>
-                                        <?php else: ?>
-                                            <li class="nav-item">
-                                                <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="nao_contratado">
-                                                    <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('report') ?></span>
-                                                    <span class="nav-link-title d-flex align-items-center gap-2">Relatórios <span class="badge bg-secondary-lt text-secondary">Não Contratado</span></span>
-                                                </a>
-                                            </li>
-                                        <?php endif; ?>
-                                    <?php endif; ?>
                                 </ul>
                             </div>
                         </li>
 
                         <!-- Grupo: Conformidade -->
                         <li class="nav-item">
-                            <a class="nav-link<?= !$isConformidade ? ' collapsed' : '' ?>" href="#sidebar-conformidade" data-bs-toggle="collapse" role="button" aria-expanded="<?= $isConformidade ? 'true' : 'false' ?>" aria-controls="sidebar-conformidade">
+                            <a class="nav-link<?= !$isConformidade ? ' collapsed' : '' ?>" href="#sidebar-conformidade" data-bs-toggle="collapse" role="button" aria-expanded="<?= $isConformidade ? 'true' : 'false' ?>" aria-controls="sidebar-conformidade" title="Controles de regularidade, evidências e rastreabilidade do sindicato.">
                                 <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('certificate') ?></span>
                                 <span class="nav-link-title">Conformidade</span>
                             </a>
@@ -418,14 +591,14 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                                     <?php if ($hasPermission(Permissions::TENANT_FEATURE_REPIS) && $hasPermission(Permissions::TENANT_REPIS_VIEW)): ?>
                                         <?php if ($hasFeature('repis')): ?>
                                             <li class="nav-item">
-                                                <a class="nav-link<?= $isRoute('/app/repis') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/repis/')) ?>">
+                                                <a class="nav-link<?= $isRoute('/app/repis') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/repis/')) ?>" title="Valida elegibilidade REPIS e regularidade dos contribuintes no exercício.">
                                                     <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('certificate') ?></span>
                                                     <span class="nav-link-title">REPIS</span>
                                                 </a>
                                             </li>
                                         <?php else: ?>
                                             <li class="nav-item">
-                                                <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="nao_contratado">
+                                                <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="nao_contratado" title="Valida elegibilidade REPIS e regularidade dos contribuintes no exercício.">
                                                     <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('certificate') ?></span>
                                                     <span class="nav-link-title d-flex align-items-center gap-2">REPIS <span class="badge bg-secondary-lt text-secondary">Não Contratado</span></span>
                                                 </a>
@@ -433,14 +606,14 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                                         <?php endif; ?>
                                     <?php elseif ($hasFeature('repis')): ?>
                                         <li class="nav-item">
-                                            <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="homologacao">
+                                            <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="homologacao" title="Valida elegibilidade REPIS e regularidade dos contribuintes no exercício.">
                                                 <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('certificate') ?></span>
                                                 <span class="nav-link-title d-flex align-items-center gap-2">REPIS <span class="badge bg-primary-lt text-primary">Em Breve</span></span>
                                             </a>
                                         </li>
                                     <?php else: ?>
                                         <li class="nav-item">
-                                            <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="nao_contratado">
+                                            <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="nao_contratado" title="Valida elegibilidade REPIS e regularidade dos contribuintes no exercício.">
                                                 <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('certificate') ?></span>
                                                 <span class="nav-link-title d-flex align-items-center gap-2">REPIS <span class="badge bg-secondary-lt text-secondary">Não Contratado</span></span>
                                             </a>
@@ -449,14 +622,14 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                                     <?php if ($hasPermission(Permissions::TENANT_FEATURE_AUDIT)): ?>
                                         <?php if ($hasFeature('audit')): ?>
                                             <li class="nav-item">
-                                                <a class="nav-link<?= ($isRoute('/app/audit') || $isRoute('/app/auditoria')) ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/audit/')) ?>">
+                                                <a class="nav-link<?= ($isRoute('/app/audit') || $isRoute('/app/auditoria')) ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/audit/')) ?>" title="Consulta a trilha de ações auditáveis, filtros e exportação.">
                                                     <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('history') ?></span>
                                                     <span class="nav-link-title">Auditoria</span>
                                                 </a>
                                             </li>
                                         <?php else: ?>
                                             <li class="nav-item">
-                                                <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="nao_contratado">
+                                                <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="nao_contratado" title="Consulta a trilha de ações auditáveis, filtros e exportação.">
                                                     <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('history') ?></span>
                                                     <span class="nav-link-title d-flex align-items-center gap-2">Auditoria <span class="badge bg-secondary-lt text-secondary">Não Contratado</span></span>
                                                 </a>
@@ -480,10 +653,18 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                                         <?php if ($hasFeature('mailing')): ?>
                                             <li class="nav-item">
                                                 <a class="nav-link<?= $isRoute('/app/mala-direta') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/mala-direta/')) ?>">
-                                                    <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('mail') ?></span>
-                                                    <span class="nav-link-title">Mala Direta</span>
+                                                    <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('tag') ?></span>
+                                                    <span class="nav-link-title">Etiquetas</span>
                                                 </a>
                                             </li>
+                                            <?php if ($hasPermission(Permissions::TENANT_MAILING_EMAIL)): ?>
+                                            <li class="nav-item">
+                                                <a class="nav-link<?= $isRoute('/app/malling') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/malling/')) ?>">
+                                                    <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('send') ?></span>
+                                                    <span class="nav-link-title">Malling</span>
+                                                </a>
+                                            </li>
+                                            <?php endif; ?>
                                         <?php else: ?>
                                             <li class="nav-item">
                                                 <a class="nav-link nav-link-disabled js-roadmap-link" href="#" data-roadmap-state="nao_contratado">
@@ -515,11 +696,11 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                                             </a>
                                         </li>
                                     <?php endif; ?>
-                                    <?php if ($canAccessBankingSettings): ?>
+                                    <?php if ($canAccessBankingSettings || $canAccessSindgCertificatesSettings): ?>
                                         <li class="nav-item">
                                             <a class="nav-link<?= $isRoute('/app/configuracoes') ? ' active' : '' ?>" href="<?= htmlspecialchars($url('/app/configuracoes/')) ?>">
-                                                <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('building-bank') ?></span>
-                                                <span class="nav-link-title">Contas Bancárias</span>
+                                                <span class="nav-link-icon d-md-none d-lg-inline-block"><?= $tablerIcon('tool') ?></span>
+                                                <span class="nav-link-title">Integrações</span>
                                             </a>
                                         </li>
                                     <?php endif; ?>
@@ -561,10 +742,18 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                             <div class="text-muted header-dropdown-meta"><?= htmlspecialchars($roleLabel) ?></div>
                         </div>
                         <div class="dropdown-divider"></div>
-                        <a class="dropdown-item text-danger d-flex align-items-center gap-2" href="<?= htmlspecialchars($url('/logout/')) ?>">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M14 8v-2a2 2 0 0 0 -2 -2h-7a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2 -2v-2"/><path d="M9 12h12l-3 -3m0 6l3 -3"/></svg>
-                            Sair
+                        <a class="dropdown-item d-flex align-items-center gap-2" href="<?= htmlspecialchars($url('/app/perfil/')) ?>">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"/><path d="M16 12v1.5a2.5 2.5 0 0 0 5 0v-1.5a9 9 0 1 0 -5.5 8.28"/></svg>
+                            Meu Perfil
                         </a>
+                        <div class="dropdown-divider"></div>
+                        <form method="post" action="<?= htmlspecialchars($url('/logout/')) ?>" class="m-0">
+                            <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(Session::csrfToken()) ?>">
+                            <button class="dropdown-item text-danger d-flex align-items-center gap-2" type="submit">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M14 8v-2a2 2 0 0 0 -2 -2h-7a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2 -2v-2"/><path d="M9 12h12l-3 -3m0 6l3 -3"/></svg>
+                                Sair
+                            </button>
+                        </form>
                     </div>
                 </div>
             </div>
@@ -629,15 +818,23 @@ $roadmapHomologationMessage = 'Módulo em homologação: Este recurso estará di
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({}),
             })
-                .then((response) => response.json())
-                .then((payload) => {
+                .then(async (response) => ({
+                    status: response.status,
+                    payload: await response.json(),
+                }))
+                .then(({status, payload}) => {
+                    if (status === 401) {
+                        window.location.href = payload.data?.redirect || '/login/';
+                        return;
+                    }
+
                     if (!payload.success) {
                         showToast(payload.message || 'Não foi possível encerrar o modo suporte.');
                         return;
                     }
 
                     window.location.href = payload.data?.redirect || '/admin/shz/';
-            })
+                })
                 .catch(() => showToast('Não foi possível encerrar o modo suporte.'));
         });
     })();

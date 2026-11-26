@@ -352,9 +352,9 @@ try {
     ok("Vencimento alterado para {$newDue}");
 } catch (BankingApiException $e) {
     $msg = $e->getMessage();
-    // BB pode rejeitar alteração em boletos muito recentes; registrar como pendência operacional.
-    if (str_contains($msg, '30') || str_contains($msg, 'recente') || $e->getCode() === 400) {
-        pending("Possível restrição de tempo/regra sandbox (BB ≥30min): {$msg}");
+    // BB pode rejeitar alteração em boletos muito recentes (janela de ~30min).
+    if (str_contains($msg, '30') || str_contains($msg, 'recente') || str_contains($msg, 'processando') || str_contains($msg, 'processado') || $e->getCode() === 400) {
+        pending("BB ainda está processando este boleto (janela sandbox ~30min). Repetir com --nosso-numero {$nossoNumero} após aguardar: {$msg}");
     } elseif ($step2SandboxLimited && (str_contains($msg, 'NOSSO NUMERO') || str_contains($msg, 'NAO CADASTRADO'))) {
         sandboxLimit("Boleto local não existe em SIGCB (passo 2 sandbox-limit); alteração esperada falhar. Use --nosso-numero com um boleto já registrado.");
     } else {
@@ -376,8 +376,8 @@ try {
     $msg = $e->getMessage();
     if (isSicoobSandboxPlaceholder($msg)) {
         sandboxLimit('Sandbox Sicoob retornou payload placeholder em cancelBoleto; comunicação chegou ao endpoint, mas o ambiente não executou a operação real.');
-    } elseif (str_contains($msg, '30') || str_contains($msg, 'recente') || $e->getCode() === 400) {
-        pending("Possível restrição de tempo/regra sandbox (BB ≥30min): {$msg}");
+    } elseif (str_contains($msg, '30') || str_contains($msg, 'recente') || str_contains($msg, 'processando') || str_contains($msg, 'processado') || $e->getCode() === 400) {
+        pending("BB ainda está processando este boleto (janela sandbox ~30min). Repetir com --nosso-numero {$nossoNumero} após aguardar: {$msg}");
     } elseif ($step2SandboxLimited && (str_contains($msg, 'NOSSO NUMERO') || str_contains($msg, 'NAO CADASTRADO'))) {
         sandboxLimit("Boleto local não existe em SIGCB (passo 2 sandbox-limit); baixa esperada falhar. Use --nosso-numero com um boleto já registrado.");
     } else {

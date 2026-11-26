@@ -9,11 +9,30 @@ use App\Banking\BankProviderRegistry;
 use App\Banking\ProviderFactory;
 use App\Core\Database;
 use App\Core\Logger;
+use App\Core\Router;
+use App\Repositories\BoletoEmailRepository;
+use App\Repositories\BoletoFormDataRepository;
+use App\Repositories\BoletoGenerationRepository;
+use App\Repositories\BoletoListRepository;
+use App\Repositories\BoletoLookupRepository;
+use App\Repositories\BoletoPrintBatchRepository;
+use App\Repositories\TenantSmtpRepository;
 use App\Security\DataMasker;
 use App\Security\Permissions;
+use App\Services\BoletoEmailRecipientService;
+use App\Services\BoletoEmailSendService;
+use App\Services\BankingEligibilityService;
+use App\Services\BoletoApiRegistrationJobService;
+use App\Services\BoletoBankRegistrationService;
+use App\Services\BoletoGenerationService;
+use App\Services\BoletoPaymentService;
 use App\Services\CalculationService;
 use App\Services\CalendarService;
-use App\Services\SmtpMailerService;
+use App\Services\BoletoStatusPollService;
+use App\Services\CaixaSitcsBarcodeService;
+use App\Services\CnabCaixaSitcs240PreCriticaService;
+use App\Services\CompanyBankingReadinessService;
+use App\Support\BankHistoryAmountParser;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use OpenApi\Attributes as OA;
@@ -23,19 +42,21 @@ use Throwable;
 final class BoletoController extends Controller
 {
     private const DEFAULT_EMAIL_BATCH_LIMIT = 300;
+    private const TOOL_PRINT_LIMIT = 100;
+    private const TOOL_PRINT_SCAN_LIMIT = 2000;
 
-    private const STATUSES = ['open', 'paid', 'partial', 'cancelled'];
+    private const STATUSES = ['open', 'paid', 'partial', 'cancelled', 'voided'];
 
     #[OA\Get(
         path: '/api/boletos',
         operationId: 'boletosList',
         summary: 'Listar boletos do tenant',
-        description: 'Retorna até 300 boletos, ordenados por id DESC. Aplique filtros para resultados precisos.',
+        description: 'Lista boletos paginados, ordenados por id DESC. Aplique filtros para resultados precisos.',
         tags: ['Boletos'],
         security: [['session' => []]],
         parameters: [
             new OA\Parameter(name: 'status',              in: 'query', required: false,
-                schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled'])),
+                schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled', 'voided'])),
             new OA\Parameter(name: 'exercise_year',       in: 'query', required: false,
                 schema: new OA\Schema(type: 'integer', example: 2024)),
             new OA\Parameter(name: 'contribution_type_id', in: 'query', required: false,
@@ -72,92 +93,20 @@ final class BoletoController extends Controller
             return;
         }
 
-                $tenantId = $this->tenantId($user);
+        $tenantId = $this->tenantId($user);
         $filters = $this->listFilters();
-        $sql = 'SELECT boletos.id, boletos.protocol, boletos.nosso_numero, boletos.exercise_year,
-                    boletos.due_date, boletos.amount_original, boletos.amount_paid,
-                    boletos.fine_amount, boletos.interest_amount, boletos.total_due_amount,
-                    boletos.days_late, boletos.charges_calculated_at,
-                    boletos.paid_at, boletos.payment_source, boletos.payment_notes,
-                    boletos.bank_registration_method, boletos.bank_account_id,
-                    boletos.pix_txid, boletos.pix_qr_code, boletos.pix_copy_paste,
-                    boletos.pix_location_id, boletos.pix_status, boletos.pix_paid_at,
-                    boletos.pix_end_to_end_id,
-                    boletos.status, boletos.created_at,
-                    companies.razao_social, companies.cnpj, companies.email_1, companies.email_2, companies.email_3,
-                    COALESCE(
-                        (SELECT ac.email FROM accountant_contacts ac
-                         WHERE ac.accountant_id = companies.id_contador
-                           AND ac.tenant_id = companies.tenant_id
-                           AND ac.status = 1
-                         ORDER BY ac.is_primary DESC, ac.id ASC LIMIT 1),
-                        accountants.email
-                    ) AS accountant_email,
-                    accountants.email AS accountant_general_email,
-                    (SELECT GROUP_CONCAT(ac.email ORDER BY ac.is_primary DESC, ac.id ASC SEPARATOR ",")
-                     FROM accountant_contacts ac
-                     WHERE ac.accountant_id = companies.id_contador
-                       AND ac.tenant_id = companies.tenant_id
-                       AND ac.status = 1
-                       AND ac.email IS NOT NULL
-                       AND ac.email <> "") AS accountant_contact_emails,
-                    contribution_types.description AS contribution_type_description,
-                    contribution_types.is_required_for_certificate,
-                    contribution_rates.version AS rate_version,
-                    bank_accounts.number AS bank_account_number,
-                    bank_accounts.digit AS bank_account_digit,
-                    bank_accounts.purpose AS bank_account_purpose,
-                    bank_branches.code AS branch_code,
-                    banks.code_febraban AS bank_code_febraban,
-                    banks.name AS bank_name
-                FROM boletos
-                INNER JOIN companies ON companies.id = boletos.company_id
-                    AND companies.tenant_id = boletos.tenant_id
-                LEFT JOIN accountants ON accountants.id = companies.id_contador
-                    AND accountants.tenant_id = companies.tenant_id
-                INNER JOIN contribution_types ON contribution_types.id = boletos.contribution_type_id
-                    AND contribution_types.tenant_id = boletos.tenant_id
-                LEFT JOIN contribution_rates ON contribution_rates.id = boletos.contribution_rate_id
-                    AND contribution_rates.tenant_id = boletos.tenant_id
-                INNER JOIN bank_accounts ON bank_accounts.id = boletos.bank_account_id
-                    AND bank_accounts.tenant_id = boletos.tenant_id
-                INNER JOIN bank_branches ON bank_branches.id = bank_accounts.branch_id
-                    AND bank_branches.tenant_id = boletos.tenant_id
-                INNER JOIN banks ON banks.id = bank_branches.bank_id
-                    AND banks.tenant_id = boletos.tenant_id
-                WHERE boletos.tenant_id = :tenant_id';
-        $params = ['tenant_id' => $tenantId];
+        $page = max(1, (int) ($_GET['page'] ?? 1));
+        $perPage = max(25, min(200, (int) ($_GET['per_page'] ?? 50)));
+        $result = (new BoletoListRepository())->paginatedList($tenantId, $filters, $page, $perPage);
 
-        if ($filters['status'] !== '') {
-            $sql .= ' AND boletos.status = :status';
-            $params['status'] = $filters['status'];
-        }
-
-        if ($filters['exercise_year'] > 0) {
-            $sql .= ' AND boletos.exercise_year = :exercise_year';
-            $params['exercise_year'] = $filters['exercise_year'];
-        }
-
-        if ($filters['contribution_type_id'] > 0) {
-            $sql .= ' AND boletos.contribution_type_id = :contribution_type_id';
-            $params['contribution_type_id'] = $filters['contribution_type_id'];
-        }
-
-        if ($filters['company_id'] > 0) {
-            $sql .= ' AND boletos.company_id = :company_id';
-            $params['company_id'] = $filters['company_id'];
-        }
-
-        if ($filters['accountant_id'] > 0) {
-            $sql .= ' AND companies.id_contador = :accountant_id';
-            $params['accountant_id'] = $filters['accountant_id'];
-        }
-
-        $sql .= ' ORDER BY boletos.id DESC LIMIT 300';
-        $statement = Database::getInstance()->getConnection()->prepare($sql);
-        $statement->execute($params);
-
-        $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Boletos carregados.');
+        \App\Core\Router::json([
+            'success' => true,
+            'data' => $result['rows'],
+            'meta' => [
+                'pagination' => $result['pagination'],
+            ],
+            'message' => 'Boletos carregados.',
+        ]);
     }
 
     #[OA\Get(
@@ -204,17 +153,23 @@ final class BoletoController extends Controller
         }
 
         $tenantId = $this->tenantId($user);
+        $formData = new BoletoFormDataRepository();
         $this->respond(true, [
-            'companies' => $this->activeCompanies($tenantId),
-            'accountants' => $this->activeAccountants($tenantId),
-            'contribution_types' => $this->activeContributionTypes($tenantId),
-            'contribution_type_years' => $this->contributionTypeYears($tenantId),
+            'companies' => $formData->activeCompanies($tenantId),
+            'accountants' => $formData->activeAccountants($tenantId),
+            'contribution_types' => $formData->activeContributionTypes($tenantId),
+            'contribution_type_years' => $formData->contributionTypeYears($tenantId),
+            'default_filter_years' => $formData->defaultFilterYears($tenantId),
+            'filter_years' => $formData->filterYears($tenantId),
             'years' => range((int) date('Y') - 2, (int) date('Y') + 2),
+            'billing_batches_guias' => $formData->billingBatchesGuias($tenantId),
+            'billing_batches_gestao' => $formData->billingBatchesGestao($tenantId),
             'statuses' => [
                 ['value' => 'open', 'label' => 'Em aberto'],
                 ['value' => 'paid', 'label' => 'Pago'],
                 ['value' => 'partial', 'label' => 'Parcial'],
                 ['value' => 'cancelled', 'label' => 'Cancelado'],
+                ['value' => 'voided', 'label' => 'Desconsiderado'],
             ],
         ], 'Dados do formulário carregados.');
     }
@@ -282,7 +237,17 @@ final class BoletoController extends Controller
         $tenantId = $this->tenantId($user);
         $typeId = (int) ($_GET['contribution_type_id'] ?? 0);
         $exerciseYear = (int) ($_GET['exercise_year'] ?? 0);
+        $dueDateForValidation = trim((string) ($_GET['due_date'] ?? ''));
         $accountantId = (int) ($_GET['accountant_id'] ?? 0);
+        $statusFilter = (string) ($_GET['status'] ?? '');
+        if (!in_array($statusFilter, ['generated', 'api_error', 'banking_invalid', 'missing', 'no_rate'], true)) {
+            $statusFilter = '';
+        }
+        $registrationMode = in_array(($_GET['registration_mode'] ?? ''), ['api', 'cnab'], true)
+            ? (string) $_GET['registration_mode'] : 'api';
+        $fetchAll = isset($_GET['all']) && (string) $_GET['all'] === '1';
+        $page = max(1, (int) ($_GET['page'] ?? 1));
+        $perPage = max(10, min(500, (int) ($_GET['per_page'] ?? 50)));
 
         if ($typeId <= 0 || !$this->validYear($exerciseYear)) {
             $this->respond(false, [], 'Informe tipo de contribuição e exercício para diagnosticar a geração.', 422);
@@ -298,16 +263,35 @@ final class BoletoController extends Controller
 
         try {
             $pdo = Database::getInstance()->getConnection();
+            $repo = new BoletoGenerationRepository();
             $companies = $this->companiesForGenerationDiagnostics($tenantId, $typeId, $accountantId);
+            $requiresBankingValidation = $registrationMode === 'api'
+                && $this->requiresSicoobPayerValidation($tenantId, $type);
+            $account = $this->fetchCnabAccount((int) ($type['bank_account_id'] ?? 0), $tenantId);
+            $requiresSitcsValidation = $account !== null
+                && (int) ($account['caixa_sitcs_enabled'] ?? 0) === 1
+                && BankProviderRegistry::normalizeFebraban((string) ($account['bank_code_febraban'] ?? '')) === BankProviderRegistry::FEBRABAN_CAIXA;
+            $effectiveDiagnosticDueDate = $dueDateForValidation !== '' ? $dueDateForValidation : sprintf('%04d-12-31', $exerciseYear);
+            $bankingReadiness = new CompanyBankingReadinessService();
+            $bankingEligibility = new BankingEligibilityService();
             $existingByCompany = $this->existingBoletosByCompany($tenantId, $typeId, $exerciseYear, array_map(
                 static fn (array $company): int => (int) $company['id'],
                 $companies
             ));
+
+            $failedBoletoIds = array_values(array_filter(array_map(
+                static fn (array $e): int => (int) ($e['api_failed_boleto_id'] ?? 0),
+                $existingByCompany
+            )));
+            $apiErrors = $failedBoletoIds !== [] ? $repo->lastApiErrorsByBoletoIds($failedBoletoIds, $tenantId) : [];
+
             $calculator = new CalculationService();
             $rows = [];
             $summary = [
                 'associated' => count($companies),
                 'generated' => 0,
+                'api_error' => 0,
+                'banking_invalid' => 0,
                 'missing' => 0,
                 'no_rate' => 0,
                 'total_value_pending' => 0.0,
@@ -323,9 +307,37 @@ final class BoletoController extends Controller
                 $reason = 'Contribuinte associado e com valor CCT aplicável, mas sem boleto gerado.';
 
                 if ($existing !== null) {
-                    $status = 'generated';
-                    $reason = 'Boleto já existe para este tipo e exercício.';
-                    $summary['generated']++;
+                    $failedId = (int) ($existing['api_failed_boleto_id'] ?? 0);
+                    if ($failedId > 0) {
+                        $status = 'api_error';
+                        $errorMsg = $apiErrors[$failedId] ?? 'Erro desconhecido.';
+                        $reason = 'Boleto gerado, mas falhou o registro bancário: ' . $errorMsg;
+                        $summary['api_error']++;
+                    } else {
+                        $status = 'generated';
+                        $reason = 'Boleto gerado e registrado com sucesso.';
+                        $summary['generated']++;
+                    }
+                } elseif ($requiresBankingValidation) {
+                    $bankingIssues = $bankingReadiness->validateSicoobBoletoPayer($company);
+                    if ($bankingIssues !== []) {
+                        $status = 'banking_invalid';
+                        $reason = 'Cadastro invalido para registro Sicoob: ' . $bankingReadiness->issueText($bankingIssues) . '.';
+                        $summary['banking_invalid']++;
+                    } else {
+                        $calculation = $calculator->calculate($companyId, $typeId, $exerciseYear, $pdo, $tenantId);
+
+                        if ($calculation === null) {
+                            $status = 'no_rate';
+                            $reason = $this->generationDiagnosticNoRateReason($type, $company);
+                            $summary['no_rate']++;
+                        } else {
+                            $amount = (float) $calculation['amount'];
+                            $rateVersion = (int) ($calculation['rate']['version'] ?? 0);
+                            $summary['missing']++;
+                            $summary['total_value_pending'] += $amount;
+                        }
+                    }
                 } else {
                     $calculation = $calculator->calculate($companyId, $typeId, $exerciseYear, $pdo, $tenantId);
 
@@ -333,6 +345,28 @@ final class BoletoController extends Controller
                         $status = 'no_rate';
                         $reason = $this->generationDiagnosticNoRateReason($type, $company);
                         $summary['no_rate']++;
+                    } elseif ($requiresSitcsValidation && $account !== null) {
+                        $sitcsIssues = $bankingEligibility->validate(
+                            BankingEligibilityService::PROVIDER_CAIXA_SITCS,
+                            $company,
+                            $account,
+                            $exerciseYear,
+                            $effectiveDiagnosticDueDate,
+                            $calculation
+                        );
+                        if ($sitcsIssues !== []) {
+                            $status = 'banking_invalid';
+                            $reason = 'Cadastro inválido para Caixa SITCS: ' . implode('; ', array_map(
+                                static fn (array $issue): string => (string) ($issue['label'] ?? $issue['code'] ?? 'Pendência cadastral'),
+                                $sitcsIssues
+                            )) . '.';
+                            $summary['banking_invalid']++;
+                        } else {
+                            $amount = (float) $calculation['amount'];
+                            $rateVersion = (int) ($calculation['rate']['version'] ?? 0);
+                            $summary['missing']++;
+                            $summary['total_value_pending'] += $amount;
+                        }
                     } else {
                         $amount = (float) $calculation['amount'];
                         $rateVersion = (int) ($calculation['rate']['version'] ?? 0);
@@ -344,7 +378,7 @@ final class BoletoController extends Controller
                 $rows[] = [
                     'company_id' => $companyId,
                     'razao_social' => (string) ($company['razao_social'] ?? ''),
-                    'cnpj' => DataMasker::maskDocument((string) ($company['cnpj'] ?? '')),
+                    'cnpj' => (string) ($company['cnpj'] ?? ''),
                     'accountant_name' => (string) ($company['accountant_name'] ?? ''),
                     'city_name' => (string) ($company['city_name'] ?? ''),
                     'city_uf' => (string) ($company['city_uf'] ?? ''),
@@ -353,6 +387,8 @@ final class BoletoController extends Controller
                     'reason' => $reason,
                     'amount' => $amount,
                     'rate_version' => $rateVersion,
+                    'rate_range_start' => ($calculation !== null && ($calculation['rate']['range_start'] ?? null) !== null) ? (float) $calculation['rate']['range_start'] : null,
+                    'rate_range_end' => ($calculation !== null && ($calculation['rate']['range_end'] ?? null) !== null) ? (float) $calculation['rate']['range_end'] : null,
                     'existing_count' => (int) ($existing['count'] ?? 0),
                     'existing_protocols' => (string) ($existing['protocols'] ?? ''),
                     'existing_statuses' => (string) ($existing['statuses'] ?? ''),
@@ -365,17 +401,43 @@ final class BoletoController extends Controller
                 ? round(((int) $summary['generated'] / (int) $summary['associated']) * 100, 2)
                 : 0.0;
 
-            $this->respond(true, [
-                'summary' => $summary,
-                'rows' => $rows,
-                'type' => [
-                    'id' => (int) $type['id'],
-                    'description' => (string) $type['description'],
-                    'calculation_strategy' => (string) ($type['calculation_strategy'] ?? ''),
+            // O resumo acima é sempre sobre o total geral, mesmo com filtro de status aplicado —
+            // só a lista de linhas exibidas é filtrada e paginada.
+            $filteredRows = $statusFilter !== ''
+                ? array_values(array_filter($rows, static fn (array $row): bool => $row['status'] === $statusFilter))
+                : $rows;
+            $total = count($filteredRows);
+            $pagedRows = $fetchAll ? $filteredRows : array_slice($filteredRows, ($page - 1) * $perPage, $perPage);
+
+            Router::json([
+                'success' => true,
+                'data' => [
+                    'summary' => $summary,
+                    'rows' => $pagedRows,
+                    'type' => [
+                        'id' => (int) $type['id'],
+                        'description' => (string) $type['description'],
+                        'calculation_strategy' => (string) ($type['calculation_strategy'] ?? ''),
+                        'instruction_1' => (string) ($type['instruction_1'] ?? ''),
+                        'instruction_2' => (string) ($type['instruction_2'] ?? ''),
+                        'instruction_3' => (string) ($type['instruction_3'] ?? ''),
+                        'instruction_4' => (string) ($type['instruction_4'] ?? ''),
+                        'fine_percent' => (float) ($type['fine_percent'] ?? 0),
+                        'monthly_interest_percent' => (float) ($type['monthly_interest_percent'] ?? 0),
+                    ],
+                    'exercise_year' => $exerciseYear,
+                    'accountant_id' => $accountantId,
                 ],
-                'exercise_year' => $exerciseYear,
-                'accountant_id' => $accountantId,
-            ], 'Diagnóstico de geração carregado.');
+                'meta' => [
+                    'pagination' => [
+                        'page' => $page,
+                        'per_page' => $perPage,
+                        'total' => $total,
+                        'total_pages' => max(1, (int) ceil($total / $perPage)),
+                    ],
+                ],
+                'message' => 'Diagnóstico de geração carregado.',
+            ]);
         } catch (Throwable $exception) {
             Logger::write('Erro ao diagnosticar geração de boletos', 'ERROR', [
                 'tenant_id' => $tenantId,
@@ -391,19 +453,21 @@ final class BoletoController extends Controller
         path: '/api/boletos/generate',
         operationId: 'boletosGenerate',
         summary: 'Gerar lote de boletos',
-        description: 'Gera boletos para contribuintes ativos associados ao tipo de contribuição informado. Se a conta bancária suportar API, registra os boletos online imediatamente.',
+        description: 'Gera boletos para contribuintes ativos associados ao tipo de contribuição informado. `registration_mode=api` exige credenciais bancárias ativas antes de criar o lote. `registration_mode=cnab` gera boletos internos para remessa manual/contingência quando houver provider CNAB válido.',
         tags: ['Boletos'],
         security: [['session' => []]],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['contribution_type_id', 'exercise_year', 'due_date'],
+                required: ['contribution_type_id', 'exercise_year', 'due_date', 'registration_mode'],
                 properties: [
                     new OA\Property(property: 'contribution_type_id', type: 'integer', example: 1,
                         description: 'Tipo de contribuição ativo com tabela CCT cadastrada.'),
                     new OA\Property(property: 'exercise_year', type: 'integer', example: 2024),
                     new OA\Property(property: 'due_date', type: 'string', format: 'date', example: '2024-03-31',
                         description: 'Vencimento desejado — ajustado automaticamente para dia útil.'),
+                    new OA\Property(property: 'registration_mode', type: 'string', enum: ['api', 'cnab'], example: 'api',
+                        description: 'API registra online e exige credenciais. CNAB gera boletos internos para remessa manual/contingência.'),
                     new OA\Property(property: 'company_ids', type: 'array', items: new OA\Items(type: 'integer'),
                         description: 'IDs dos contribuintes. Vazio = todos os associados ao tipo.'),
                     new OA\Property(property: 'accountant_id', type: 'integer', nullable: true,
@@ -456,6 +520,9 @@ final class BoletoController extends Controller
         $dueDate = trim((string) ($payload['due_date'] ?? ''));
         $companyIds = $this->normalizeIntList($payload['company_ids'] ?? []);
         $accountantId = (int) ($payload['accountant_id'] ?? 0);
+        $registrationMode = in_array(($payload['registration_mode'] ?? ''), ['api', 'cnab'], true)
+            ? (string) $payload['registration_mode']
+            : 'api';
 
         if (!$this->validYear($exerciseYear) || !$this->validDate($dueDate)) {
             $this->respond(false, [], 'Exercício e vencimento são obrigatórios.', 422);
@@ -474,6 +541,12 @@ final class BoletoController extends Controller
             return;
         }
 
+        $bankingReadinessError = $this->validateBankingReadinessForGeneration($tenantId, $type, $registrationMode);
+        if ($bankingReadinessError !== null) {
+            $this->respond(false, [], $bankingReadinessError, 422);
+            return;
+        }
+
         $companies = $this->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantId);
 
         if ($companies === []) {
@@ -481,128 +554,135 @@ final class BoletoController extends Controller
             return;
         }
 
-        $calendar = new CalendarService();
-        $batchCityId = $this->singleCityId($companies);
-        $batchDueDate = $this->effectiveDueDate($calendar, $dueDate, $batchCityId, $tenantId);
         $pdo = Database::getInstance()->getConnection();
-        $pdo->beginTransaction();
-        $generated = [];
-        $skipped = [];
-        $batchId = 0;
-        $total = 0.00;
+        $account = $this->fetchCnabAccount((int) ($type['bank_account_id'] ?? 0), $tenantId);
+        $eligibility = new BankingEligibilityService();
+        $pendingInvalidCompanies = [];
+        $isSicoobApiGeneration = $registrationMode === 'api' && $this->requiresSicoobPayerValidation($tenantId, $type);
+        $isSitcsGeneration = $registrationMode === 'cnab'
+            && $account !== null
+            && (int) ($account['caixa_sitcs_enabled'] ?? 0) === 1
+            && BankProviderRegistry::normalizeFebraban((string) ($account['bank_code_febraban'] ?? '')) === BankProviderRegistry::FEBRABAN_CAIXA;
+
+        if ($isSicoobApiGeneration) {
+            $companiesToRegister = $this->companiesRequiringBankRegistrationValidation(
+                $tenantId,
+                $type,
+                $contributionTypeId,
+                $exerciseYear,
+                $companies
+            );
+            $issuesByCompany = [];
+            foreach ($companiesToRegister as $company) {
+                $issuesByCompany[(int) $company['id']] = $eligibility->validate(BankingEligibilityService::PROVIDER_SICOOB_API, $company);
+            }
+            $eligibility->syncQualityFlags($pdo, $tenantId, BankingEligibilityService::PROVIDER_SICOOB_API, $companiesToRegister, $issuesByCompany);
+            $invalidCompanies = $this->formatEligibilityInvalidCompanies($eligibility->invalidCompanies($companiesToRegister, $issuesByCompany));
+            if ($invalidCompanies !== []) {
+                $invalidIds = array_fill_keys(array_column($invalidCompanies, 'company_id'), true);
+                $validCount = count(array_filter(
+                    $companies,
+                    static fn (array $c): bool => !isset($invalidIds[(int) ($c['id'] ?? 0)])
+                ));
+
+                if ($validCount <= 0) {
+                    $this->respond(false, [
+                        'invalid_companies' => $invalidCompanies,
+                        'invalid_count' => count($invalidCompanies),
+                        'valid_count' => 0,
+                    ], sprintf(
+                        '%d contribuinte(s) com cadastro inválido para registro Sicoob. Nenhum pode ser gerado agora.',
+                        count($invalidCompanies)
+                    ), 422);
+                    return;
+                }
+
+                if (empty($payload['ack_sitcs_exclusions'])) {
+                    $this->respond(false, [
+                        'invalid_companies' => $invalidCompanies,
+                        'invalid_count' => count($invalidCompanies),
+                        'valid_count' => $validCount,
+                        'requires_confirmation' => true,
+                    ], sprintf(
+                        '%d contribuinte(s) ficarão fora da geração por cadastro inválido no Sicoob. Você pode gerar somente os %d válido(s).',
+                        count($invalidCompanies),
+                        $validCount
+                    ), 409);
+                    return;
+                }
+
+                $companies = array_values(array_filter(
+                    $companies,
+                    static fn (array $company): bool => !isset($invalidIds[(int) ($company['id'] ?? 0)])
+                ));
+            }
+        }
+
+        if ($isSitcsGeneration && $account !== null) {
+            $sitcsPrecheck = $this->sitcsGenerationEligibility(
+                $tenantId,
+                $type,
+                $account,
+                $contributionTypeId,
+                $exerciseYear,
+                $dueDate,
+                $companies
+            );
+            $pendingInvalidCompanies = $sitcsPrecheck['invalid_companies'];
+
+            if ($pendingInvalidCompanies !== []) {
+                if ((int) $sitcsPrecheck['valid_count'] <= 0) {
+                    $this->respond(false, [
+                        'invalid_companies' => $pendingInvalidCompanies,
+                        'invalid_count' => count($pendingInvalidCompanies),
+                        'valid_count' => 0,
+                    ], 'Nenhuma guia SITCS pôde ser gerada. Corrija os cadastros indicados antes de tentar novamente.', 422);
+                    return;
+                }
+
+                if (empty($payload['ack_sitcs_exclusions'])) {
+                    $this->respond(false, [
+                        'invalid_companies' => $pendingInvalidCompanies,
+                        'invalid_count' => count($pendingInvalidCompanies),
+                        'valid_count' => (int) $sitcsPrecheck['valid_count'],
+                        'requires_confirmation' => true,
+                    ], sprintf(
+                        '%d contribuinte(s) ficarão fora da geração SITCS por pendências cadastrais. Você pode gerar somente os %d válido(s).',
+                        count($pendingInvalidCompanies),
+                        (int) $sitcsPrecheck['valid_count']
+                    ), 409);
+                    return;
+                }
+
+                $validIds = array_fill_keys($sitcsPrecheck['valid_company_ids'], true);
+                $companies = array_values(array_filter(
+                    $companies,
+                    static fn (array $company): bool => isset($validIds[(int) ($company['id'] ?? 0)])
+                ));
+            }
+        }
 
         try {
-            $batchStatement = $pdo->prepare(
-                'INSERT INTO billing_batches
-                    (tenant_id, contribution_type_id, exercise_year, due_date, created_by)
-                 VALUES
-                    (:tenant_id, :contribution_type_id, :exercise_year, :due_date, :created_by)'
+            $localBatch = (new BoletoGenerationService())->generateLocalBatch(
+                $tenantId,
+                $type,
+                $contributionTypeId,
+                $exerciseYear,
+                $dueDate,
+                $companies,
+                (int) ($user['id'] ?? 0) ?: null
             );
-            $batchStatement->execute([
-                'tenant_id' => $tenantId,
-                'contribution_type_id' => $contributionTypeId,
-                'exercise_year' => $exerciseYear,
-                'due_date' => $batchDueDate,
-                'created_by' => (int) ($user['id'] ?? 0) ?: null,
-            ]);
-            $batchId = (int) $pdo->lastInsertId();
-
-            $insert = $pdo->prepare(
-                'INSERT INTO boletos
-                    (tenant_id, billing_batch_id, company_id, contribution_type_id,
-                     contribution_rate_id, bank_account_id, exercise_year, protocol,
-                     due_date, amount_original, fine_amount, interest_amount, total_due_amount,
-                     days_late, status)
-                 VALUES
-                    (:tenant_id, :billing_batch_id, :company_id, :contribution_type_id,
-                     :contribution_rate_id, :bank_account_id, :exercise_year, :protocol,
-                     :due_date, :amount_original, 0.00, 0.00, :total_due_amount, 0, "open")'
-            );
-
-            $calculator = new CalculationService();
-
-            foreach ($companies as $company) {
-                $companyDueDate = $this->effectiveDueDate(
-                    $calendar,
-                    $dueDate,
-                    isset($company['city_id']) ? (int) $company['city_id'] : null,
-                    $tenantId
-                );
-                $result = $calculator->calculate((int) $company['id'], $contributionTypeId, $exerciseYear, $pdo, $tenantId);
-
-                if ($result === null) {
-                    $skipped[] = [
-                        'company_id' => (int) $company['id'],
-                        'reason' => 'Sem tabela de valores ativa para este contribuinte.',
-                    ];
-                    continue;
-                }
-
-                $rate = $result['rate'];
-                $amount = $result['amount'];
-
-                if ($this->hasExistingBoleto($tenantId, (int) $company['id'], $contributionTypeId, $exerciseYear, (int) $rate['id'])) {
-                    $skipped[] = [
-                        'company_id' => (int) $company['id'],
-                        'reason' => 'Boleto já gerado para este tipo, exercício e versão.',
-                    ];
-                    continue;
-                }
-                $protocol = $this->newProtocol($tenantId, $exerciseYear);
-                $insert->execute([
-                    'tenant_id' => $tenantId,
-                    'billing_batch_id' => $batchId,
-                    'company_id' => (int) $company['id'],
-                    'contribution_type_id' => $contributionTypeId,
-                    'contribution_rate_id' => (int) $rate['id'],
-                    'bank_account_id' => (int) $type['bank_account_id'],
-                    'exercise_year' => $exerciseYear,
-                    'protocol' => $protocol,
-                    'due_date' => $companyDueDate,
-                    'amount_original' => $amount,
-                    'total_due_amount' => $amount,
-                ]);
-
-                $boletoId = (int) $pdo->lastInsertId();
-                $generated[] = [
-                    'id' => $boletoId,
-                    'company_id' => (int) $company['id'],
-                    'protocol' => $protocol,
-                    'amount_original' => $amount,
-                    'due_date' => $companyDueDate,
-                    'razao_social' => (string) ($company['razao_social'] ?? ''),
-                    'cnpj' => (string) ($company['cnpj'] ?? ''),
-                    'address' => (string) ($company['address'] ?? ''),
-                    'number' => (string) ($company['number'] ?? ''),
-                    'district' => (string) ($company['district'] ?? ''),
-                    'zip_code' => (string) ($company['zip_code'] ?? ''),
-                    'city_name' => (string) ($company['city_name'] ?? ''),
-                    'city_uf' => (string) ($company['city_uf'] ?? ''),
-                    'email_1' => (string) ($company['email_1'] ?? ''),
-                ];
-                $total += $amount;
-            }
+            $batchId = (int) $localBatch['batch_id'];
+            $generated = $localBatch['generated'];
+            $skipped = $localBatch['skipped'];
+            $total = (float) $localBatch['total'];
+            $batchDueDate = (string) $localBatch['batch_due_date'];
 
             if ($generated === []) {
-                $pdo->rollBack();
                 $this->respond(false, ['skipped' => $skipped], 'Nenhum boleto foi gerado.', 422);
                 return;
             }
-
-            $pdo->prepare(
-                'UPDATE billing_batches
-                 SET total_boletos = :total_boletos, total_amount = :total_amount
-                 WHERE id = :id AND tenant_id = :tenant_id'
-            )->execute([
-                'total_boletos' => count($generated),
-                'total_amount' => round($total, 2),
-                'id' => $batchId,
-                'tenant_id' => $tenantId,
-            ]);
-
-            $pdo->commit();
         } catch (Throwable $exception) {
-            $pdo->rollBack();
             Logger::write('Erro ao gerar boletos', 'ERROR', [
                 'tenant_id' => $tenantId,
                 'contribution_type_id' => $contributionTypeId,
@@ -612,126 +692,25 @@ final class BoletoController extends Controller
             return;
         }
 
-        // Registro API pós-commit: para contas com API ativa, registrar boletos imediatamente.
-        // Falhas aqui não rollback a geração — boletos ficam sem nosso_numero para retry.
         $apiRegistered = 0;
         $apiAttempted = 0;
         $apiErrors = [];
 
-        try {
-            $bankAccount = $this->fetchCnabAccount((int) $type['bank_account_id'], $tenantId);
-
-            if ($bankAccount !== null) {
-                $provider = ProviderFactory::for($bankAccount);
-
-                if ($provider->supportsApiRegistration()) {
-                    $chargeRules = $this->fetchChargeRules($contributionTypeId, $tenantId);
-                    $nextBoletoNumber = (int) $bankAccount['next_boleto_number'];
-                    $updateBoleto = $pdo->prepare(
-                        'UPDATE boletos
-                         SET nosso_numero = :nosso_numero,
-                             bank_registration_method = "api",
-                             linha_digitavel = :linha_digitavel,
-                             codigo_barras = :codigo_barras,
-                             pix_txid = :pix_txid,
-                             pix_qr_code = :pix_qr_code,
-                             pix_copy_paste = :pix_copy_paste,
-                             pix_location_id = :pix_location_id,
-                             pix_status = :pix_status
-                         WHERE id = :id AND tenant_id = :tenant_id AND nosso_numero IS NULL'
-                    );
-
-                    foreach ($generated as $index => &$genBoleto) {
-                        $nossoNumero = $this->newNossoNumero($nextBoletoNumber + $index);
-                        $genBoleto['nosso_numero'] = $nossoNumero;
-                        $apiAttempted++;
-
-                        try {
-                            $result = $provider->registerBoleto($bankAccount, $genBoleto + $chargeRules);
-                            $updateBoleto->execute([
-                                'nosso_numero'    => $result['nosso_numero'] ?: $nossoNumero,
-                                'linha_digitavel' => $result['linha_digitavel'] ?? '',
-                                'codigo_barras'   => $result['codigo_barras'] ?? '',
-                                'pix_txid'        => $result['pix_txid'] ?? null,
-                                'pix_qr_code'     => $result['pix_qr_code'] ?? null,
-                                'pix_copy_paste'  => $result['pix_copy_paste'] ?? null,
-                                'pix_location_id' => $result['pix_location_id'] ?? null,
-                                'pix_status'      => $result['pix_status'] ?? 'none',
-                                'id'              => (int) $genBoleto['id'],
-                                'tenant_id'       => $tenantId,
-                            ]);
-                            if (!empty($result['pix_error'])) {
-                                $apiErrors[] = [
-                                    'boleto_id' => (int) $genBoleto['id'],
-                                    'http_status' => null,
-                                    'retryable' => false,
-                                    'message' => (string) ($result['pix_error']['message'] ?? 'Boleto registrado, mas o Pix não foi gerado.'),
-                                    'bank_error' => $result['pix_error']['bank_error'] ?? null,
-                                ];
-                            }
-                            $apiRegistered++;
-                        } catch (BankingApiException $apiEx) {
-                            $apiErrors[] = [
-                                'boleto_id' => (int) $genBoleto['id'],
-                                'http_status' => $apiEx->getHttpStatus(),
-                                'retryable' => $apiEx->isRetryable(),
-                                'message' => $apiEx->getMessage(),
-                                'bank_error' => $apiEx->toUserPayload(),
-                            ];
-                            Logger::write('Falha ao registrar boleto via API bancária', 'ERROR', [
-                                'tenant_id'    => $tenantId,
-                                'boleto_id'    => (int) $genBoleto['id'],
-                                'nosso_numero' => $nossoNumero,
-                                'http_status'  => $apiEx->getHttpStatus(),
-                                'retryable'    => $apiEx->isRetryable(),
-                                'category'     => $apiEx->getCategory(),
-                                'bank_code'    => $apiEx->getBankCode(),
-                                'error'        => $apiEx->getTechnicalMessage(),
-                            ]);
-                            if ($apiEx->isRetryable()) {
-                                $this->enqueueApiRetry($tenantId, (int) $genBoleto['id'], (int) $bankAccount['id'], 'register');
-                            }
-                        } catch (Throwable $apiEx) {
-                            $apiErrors[] = [
-                                'boleto_id' => (int) $genBoleto['id'],
-                                'http_status' => null,
-                                'retryable' => false,
-                                'message' => $apiEx->getMessage(),
-                            ];
-                            Logger::write('Falha ao registrar boleto via API bancária', 'ERROR', [
-                                'tenant_id'    => $tenantId,
-                                'boleto_id'    => (int) $genBoleto['id'],
-                                'nosso_numero' => $nossoNumero,
-                                'error'        => $apiEx->getMessage(),
-                            ]);
-                        }
-                    }
-                    unset($genBoleto);
-
-                    if ($apiAttempted > 0) {
-                        $pdo->prepare(
-                            'UPDATE bank_accounts
-                             SET next_boleto_number = next_boleto_number + :items
-                             WHERE id = :id AND tenant_id = :tenant_id'
-                        )->execute([
-                            'items'     => $apiAttempted,
-                            'id'        => (int) $bankAccount['id'],
-                            'tenant_id' => $tenantId,
-                        ]);
-                    }
-                }
-            }
-        } catch (Throwable $apiSetupEx) {
-            $apiErrors[] = [
-                'boleto_id' => null,
-                'http_status' => null,
-                'retryable' => false,
-                'message' => $apiSetupEx->getMessage(),
-            ];
-            Logger::write('Erro ao inicializar provider API pós-geração', 'ERROR', [
-                'tenant_id' => $tenantId,
-                'error'     => $apiSetupEx->getMessage(),
-            ]);
+        $job = null;
+        if ($registrationMode === 'api') {
+            $job = (new BoletoApiRegistrationJobService())->createJob(
+                $tenantId,
+                (int) ($user['id'] ?? 0) ?: null,
+                $batchId,
+                ['id' => $contributionTypeId] + $type,
+                $exerciseYear,
+                $batchDueDate,
+                $accountantId,
+                $payload,
+                $generated,
+                $pendingInvalidCompanies
+            );
+            $apiAttempted = count($generated);
         }
 
         $new = [
@@ -739,6 +718,7 @@ final class BoletoController extends Controller
             'contribution_type_id' => $contributionTypeId,
             'exercise_year' => $exerciseYear,
             'accountant_id' => $accountantId,
+            'registration_mode' => $registrationMode,
             'requested_due_date' => $dueDate,
             'due_date' => $batchDueDate,
             'total_boletos' => count($generated),
@@ -755,7 +735,56 @@ final class BoletoController extends Controller
             'api_registered' => $apiRegistered,
             'api_attempted' => $apiAttempted,
             'api_errors' => $apiErrors,
-        ], 'Boletos gerados com sucesso.', 201);
+            'api_async' => $job !== null,
+            'job_id' => is_array($job) ? (int) ($job['id'] ?? 0) : null,
+            'job' => $job,
+            'excluded_companies' => $pendingInvalidCompanies,
+        ], $job !== null ? 'Boletos criados. Registro bancário iniciado em segundo plano.' : 'Boletos gerados com sucesso.', 201);
+    }
+
+    public function generationJobStatus(): void
+    {
+        $user = $this->requireManage(true);
+        if ($user === null) {
+            return;
+        }
+
+        $jobId = (int) ($_GET['id'] ?? 0);
+        if ($jobId <= 0) {
+            $this->respond(false, [], 'Informe a tarefa de geração.', 422);
+            return;
+        }
+
+        $status = (new BoletoApiRegistrationJobService())->status($this->tenantId($user), $jobId);
+        if ($status === null) {
+            $this->respond(false, [], 'Tarefa de geração não encontrada.', 404);
+            return;
+        }
+
+        $this->respond(true, $status, 'Status da geração carregado.');
+    }
+
+    public function processGenerationJob(): void
+    {
+        $user = $this->requireManage(true);
+        if ($user === null) {
+            return;
+        }
+
+        $payload = $this->jsonPayload();
+        $jobId = (int) ($payload['id'] ?? $_GET['id'] ?? 0);
+        if ($jobId <= 0) {
+            $this->respond(false, [], 'Informe a tarefa de geração.', 422);
+            return;
+        }
+
+        $result = (new BoletoApiRegistrationJobService())->process($this->tenantId($user), $jobId, 10);
+        if (!($result['success'] ?? false)) {
+            $this->respond(false, [], (string) ($result['message'] ?? 'Não foi possível processar a tarefa.'), 422);
+            return;
+        }
+
+        $this->respond(true, $result['job'] ?? [], 'Processamento consultado.');
     }
 
     #[OA\Patch(
@@ -777,6 +806,8 @@ final class BoletoController extends Controller
                     new OA\Property(property: 'paid_at',       type: 'string', format: 'date', example: '2024-04-15'),
                     new OA\Property(property: 'amount_paid',   type: 'number', format: 'float', example: 5250.00),
                     new OA\Property(property: 'payment_notes', type: 'string', example: 'Pago via TED — comprovante 12345.'),
+                    new OA\Property(property: 'settle_as_paid', type: 'boolean', example: false, description: 'Quitação auditada pelo valor informado, usada para legado/acordo quando encargos históricos não devem gerar parcial.'),
+                    new OA\Property(property: 'cancel_bank_boleto_after_manual_payment', type: 'boolean', example: true, description: 'Quando verdadeiro, tenta cancelar o boleto registrado por API antes de gravar a baixa manual por pagamento externo.'),
                 ]
             )
         ),
@@ -807,13 +838,13 @@ final class BoletoController extends Controller
         $tenantId = $this->tenantId($user);
         $boleto = $this->fetchBoleto($id, $tenantId);
 
-        if ($boleto === null) {
+        if ($boleto === null || $this->boletoRemovedFromPlatform($boleto)) {
             $this->respond(false, [], 'Boleto não encontrado.', 404);
             return;
         }
 
-        if ((string) $boleto['status'] === 'cancelled') {
-            $this->respond(false, [], 'Boleto cancelado não pode receber baixa.', 409);
+        if (in_array((string) $boleto['status'], ['cancelled', 'voided'], true)) {
+            $this->respond(false, [], 'Boleto cancelado/desconsiderado não pode receber baixa.', 409);
             return;
         }
 
@@ -827,17 +858,113 @@ final class BoletoController extends Controller
             return;
         }
 
-        $typeRules = $this->fetchChargeRules((int) $boleto['contribution_type_id'], $tenantId);
-        $charges = (new CalculationService())->calculateCharges(
-            (float) $boleto['amount_original'],
-            new DateTimeImmutable((string) $boleto['due_date']),
-            new DateTimeImmutable($paidAt),
-            (float) $typeRules['fine_percent'],
-            (float) $typeRules['monthly_interest_percent'],
-            $tenantId,
-            isset($boleto['city_id']) ? (int) $boleto['city_id'] : null
-        );
-        $status = $amountPaid >= (float) $charges['total_amount'] ? 'paid' : 'partial';
+        $calculatedCharges = $this->paymentCharges($boleto, $paidAt, $tenantId);
+        $settleAsPaid = filter_var($payload['settle_as_paid'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $cancelBankBoletoAfterManualPayment = filter_var($payload['cancel_bank_boleto_after_manual_payment'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $charges = $calculatedCharges;
+        $status = $amountPaid >= (float) $calculatedCharges['total_amount'] ? 'paid' : 'partial';
+        $waivedAmount = 0.0;
+        $bankCancellation = ['requested' => false, 'cancelled' => false, 'bank_status' => null];
+
+        if ($settleAsPaid) {
+            $status = 'paid';
+            $waivedAmount = round(max(0.0, (float) $calculatedCharges['total_amount'] - $amountPaid), 2);
+            $charges = [
+                'base_amount' => round((float) $boleto['amount_original'], 2),
+                'fine_amount' => 0.0,
+                'interest_amount' => 0.0,
+                'total_amount' => round($amountPaid, 2),
+                'days_late' => (int) $calculatedCharges['days_late'],
+            ];
+        }
+
+        if ($cancelBankBoletoAfterManualPayment) {
+            if (!$settleAsPaid) {
+                $this->respond(false, [], 'Cancelamento bancário após baixa manual só é permitido no modo Sem correções / acordo.', 422);
+                return;
+            }
+
+            if ((string) ($boleto['status'] ?? '') !== 'open') {
+                $this->respond(false, [], 'Só é possível cancelar no banco boleto ainda em aberto.', 409);
+                return;
+            }
+
+            if ((string) ($boleto['bank_registration_method'] ?? '') !== 'api') {
+                $this->respond(false, [], 'Este boleto não está registrado por API bancária.', 422);
+                return;
+            }
+
+            $nossoNumero = trim((string) ($boleto['nosso_numero'] ?? ''));
+            if ($nossoNumero === '') {
+                $this->respond(false, [], 'Boleto registrado via API sem nosso número. Não é possível cancelar no banco com segurança.', 422);
+                return;
+            }
+
+            $account = $this->fetchCnabAccount((int) ($boleto['bank_account_id'] ?? 0), $tenantId);
+            if ($account === null) {
+                $this->respond(false, [], 'Conta bancária não encontrada.', 404);
+                return;
+            }
+
+            try {
+                $provider = ProviderFactory::for($account);
+                if (!$provider->supportsApiRegistration()) {
+                    $this->respond(false, [], 'Provider bancário não suporta cancelamento online para este boleto.', 422);
+                    return;
+                }
+
+                $bankResponse = $provider->queryBoletoStatus($account, $nossoNumero);
+                $bankStatus = $provider->parseBoletoStatus($bankResponse);
+                $bankCancellation = ['requested' => true, 'cancelled' => false, 'bank_status' => $bankStatus];
+
+                if ($bankStatus === 'paid') {
+                    $this->respond(false, [], 'O banco já informa este boleto como pago. Use Sincronizar Pagamentos antes de registrar baixa manual.', 409);
+                    return;
+                }
+
+                if ($bankStatus !== 'cancelled') {
+                    $provider->cancelBoleto($account, $nossoNumero);
+                    $bankCancellation['cancelled'] = true;
+                }
+
+                $this->auditLog('API_CANCEL_AFTER_MANUAL_PAYMENT', 'boletos', $id, [
+                    'status' => $boleto['status'],
+                    'bank_status' => $bankStatus,
+                ], [
+                    'nosso_numero' => $nossoNumero,
+                    'bank_status' => $bankStatus,
+                    'cancelled' => $bankCancellation['cancelled'],
+                ], $tenantId);
+
+                Logger::write('Boleto API cancelado antes de baixa manual por pagamento externo', 'INFO', [
+                    'id' => $id,
+                    'tenant_id' => $tenantId,
+                    'nosso_numero' => $nossoNumero,
+                    'bank_status' => $bankStatus,
+                    'cancelled' => $bankCancellation['cancelled'],
+                ]);
+            } catch (BankingApiException $e) {
+                Logger::write('payment: erro bancário ao cancelar boleto antes da baixa manual', 'WARN', [
+                    'boleto_id' => $id,
+                    'provider' => $e->getProvider(),
+                    'operation' => $e->getOperation(),
+                    'category' => $e->getCategory(),
+                    'bank_code' => $e->getBankCode(),
+                    'http_status' => $e->getHttpStatus(),
+                ]);
+                $this->respond(false, ['bank_error' => $e->toUserPayload()], $e->getMessage(), 502);
+                return;
+            } catch (Throwable $e) {
+                Logger::write('payment: erro inesperado ao cancelar boleto antes da baixa manual', 'ERROR', [
+                    'boleto_id' => $id,
+                    'tenant_id' => $tenantId,
+                    'error' => $e->getMessage(),
+                ]);
+                $this->respond(false, [], 'Erro interno ao cancelar boleto no banco antes da baixa manual.', 500);
+                return;
+            }
+        }
+
         Database::getInstance()->getConnection()->prepare(
             'UPDATE boletos
              SET amount_paid = :amount_paid, paid_at = :paid_at, payment_source = "manual",
@@ -870,11 +997,25 @@ final class BoletoController extends Controller
             'total_due_amount' => $charges['total_amount'],
             'days_late' => $charges['days_late'],
             'charges_calculated_at' => date('Y-m-d H:i:s'),
+            'settle_as_paid' => $settleAsPaid,
+            'cancel_bank_boleto_after_manual_payment' => $cancelBankBoletoAfterManualPayment,
+            'bank_cancellation' => $bankCancellation,
+            'calculated_total_amount' => $calculatedCharges['total_amount'],
+            'waived_amount' => $waivedAmount,
         ];
         $this->auditLog('PAYMENT_MANUAL', 'boletos', $id, $boleto, $new, $tenantId);
         Logger::write('Baixa manual de boleto registrada', 'INFO', ['id' => $id, 'tenant_id' => $tenantId] + $new);
 
-        if ((float) $charges['fine_amount'] > 0.0 || (float) $charges['interest_amount'] > 0.0) {
+        if ($settleAsPaid) {
+            Logger::write('Baixa manual quitada pelo valor informado', 'INFO', [
+                'id' => $id,
+                'tenant_id' => $tenantId,
+                'calculated_total_amount' => $calculatedCharges['total_amount'],
+                'amount_paid' => $amountPaid,
+                'waived_amount' => $waivedAmount,
+            ]);
+        } elseif ((float) $charges['fine_amount'] > 0.0 || (float) $charges['interest_amount'] > 0.0) {
+            $typeRules = $this->fetchChargeRules((int) $boleto['contribution_type_id'], $tenantId);
             Logger::write('Baixa manual aplicou encargos de mora', 'INFO', [
                 'id' => $id,
                 'tenant_id' => $tenantId,
@@ -884,14 +1025,257 @@ final class BoletoController extends Controller
             ] + $charges);
         }
 
-        $this->respond(true, [], 'Baixa manual registrada com sucesso.');
+        $message = $cancelBankBoletoAfterManualPayment
+            ? 'Baixa manual registrada e boleto cancelado no banco para evitar cobrança duplicada.'
+            : 'Baixa manual registrada com sucesso.';
+        $this->respond(true, ['bank_cancellation' => $bankCancellation], $message);
+    }
+
+    #[OA\Get(
+        path: '/api/boletos/payment-preview',
+        operationId: 'boletosPaymentPreview',
+        summary: 'Prévia de baixa manual',
+        description: 'Calcula multa, juros e total devido para a data de pagamento informada, sem alterar o boleto.',
+        tags: ['Boletos'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true,
+                schema: new OA\Schema(type: 'integer'), description: 'ID do boleto.'),
+            new OA\Parameter(name: 'paid_at', in: 'query', required: true,
+                schema: new OA\Schema(type: 'string', format: 'date'), description: 'Data de pagamento.'),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Prévia calculada.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Não autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissão.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Boleto não encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Boleto cancelado/desconsiderado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Data inválida.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function paymentPreview(): void
+    {
+        $user = $this->requirePayment(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $id = $this->resolveId([]);
+        $tenantId = $this->tenantId($user);
+        $paidAt = trim((string) ($_GET['paid_at'] ?? ''));
+
+        if ($id === 0 || !$this->validDate($paidAt)) {
+            $this->respond(false, [], 'ID e data de pagamento válidos são obrigatórios.', 422);
+            return;
+        }
+
+        $boleto = $this->fetchBoleto($id, $tenantId);
+        if ($boleto === null || $this->boletoRemovedFromPlatform($boleto)) {
+            $this->respond(false, [], 'Boleto não encontrado.', 404);
+            return;
+        }
+
+        if (in_array((string) $boleto['status'], ['cancelled', 'voided'], true)) {
+            $this->respond(false, [], 'Boleto cancelado/desconsiderado não pode receber baixa.', 409);
+            return;
+        }
+
+        $charges = $this->paymentCharges($boleto, $paidAt, $tenantId);
+
+        $this->respond(true, [
+            'charges' => $charges,
+            'amount_paid' => round((float) ($boleto['amount_paid'] ?? 0), 2),
+            'original_amount' => round((float) ($boleto['amount_original'] ?? 0), 2),
+            'suggested_amount' => round((float) $charges['total_amount'], 2),
+            'would_be_partial_if_paid_original' => round((float) $boleto['amount_original'], 2) < round((float) $charges['total_amount'], 2),
+        ], 'Prévia de baixa calculada.');
+    }
+
+    #[OA\Patch(
+        path: '/api/boletos/void',
+        operationId: 'boletosVoid',
+        summary: 'Desconsiderar boleto baixado em duplicidade',
+        description: 'Marca boleto pago/parcial como desconsiderado da arrecadação, sem exclusão física. Exige justificativa e registra auditoria.',
+        tags: ['Boletos'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true,
+                schema: new OA\Schema(type: 'integer'), description: 'ID do boleto.'),
+        ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['reason'],
+                properties: [
+                    new OA\Property(property: 'reason', type: 'string', example: 'Baixa duplicada importada no retorno bancário.'),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Boleto desconsiderado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Não autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissão.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Boleto não encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Boleto não está pago/parcial ou já foi desconsiderado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Justificativa ausente.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function voidPayment(array $params): void
+    {
+        $user = $this->requirePaymentOrManage(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $id = $this->resolveId($params);
+        $tenantId = $this->tenantId($user);
+        $boleto = $this->fetchBoleto($id, $tenantId);
+
+        if ($boleto === null || $this->boletoRemovedFromPlatform($boleto)) {
+            $this->respond(false, [], 'Boleto não encontrado.', 404);
+            return;
+        }
+
+        $currentStatus = (string) ($boleto['status'] ?? '');
+        if (!in_array($currentStatus, ['paid', 'partial'], true)) {
+            $this->respond(false, [], 'Apenas boletos pagos ou parciais podem ser desconsiderados. Para boleto em aberto, use Cancelar.', 409);
+            return;
+        }
+
+        if ((string) ($boleto['payment_source'] ?? '') !== 'manual') {
+            $this->respond(false, [], 'Apenas baixas manuais podem ser desconsideradas. Pagamentos por API, retorno ou conciliação bancária são fatos bancários e devem permanecer no histórico.', 409);
+            return;
+        }
+
+        $payload = $this->jsonPayload();
+        $reason = $this->privacySafeText($payload['reason'] ?? $payload['notes'] ?? $payload['justification'] ?? '', 500);
+
+        if ($reason === '') {
+            $this->respond(false, [], 'Justificativa é obrigatória para desconsiderar boleto baixado.', 422);
+            return;
+        }
+
+        $voidedBy = ((int) ($user['id'] ?? 0)) > 0 ? (int) $user['id'] : null;
+
+        Database::getInstance()->getConnection()->prepare(
+            'UPDATE boletos
+             SET status = "voided",
+                 voided_at = NOW(),
+                 voided_by = :voided_by,
+                 void_reason = :void_reason,
+                 voided_original_status = :original_status
+             WHERE id = :id
+               AND tenant_id = :tenant_id
+               AND status IN ("paid", "partial")'
+        )->execute([
+            'voided_by' => $voidedBy,
+            'void_reason' => mb_substr($reason, 0, 500),
+            'original_status' => $currentStatus,
+            'id' => $id,
+            'tenant_id' => $tenantId,
+        ]);
+
+        $new = [
+            'status' => 'voided',
+            'voided_at' => date('Y-m-d H:i:s'),
+            'voided_by' => $voidedBy,
+            'void_reason' => mb_substr($reason, 0, 500),
+            'voided_original_status' => $currentStatus,
+        ];
+        $this->auditLog('BOLETO_PAYMENT_VOIDED', 'boletos', $id, $boleto, $new, $tenantId);
+        Logger::write('Boleto baixado desconsiderado da arrecadação', 'INFO', ['id' => $id, 'tenant_id' => $tenantId] + $new);
+
+        $this->respond(true, [], 'Boleto desconsiderado da arrecadação. O histórico foi preservado para auditoria.');
+    }
+
+    #[OA\Patch(
+        path: '/api/boletos/void/restore',
+        operationId: 'boletosVoidRestore',
+        summary: 'Restaurar boleto desconsiderado',
+        description: 'Restaura o status anterior de um boleto desconsiderado por engano, mantendo auditoria.',
+        tags: ['Boletos'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true,
+                schema: new OA\Schema(type: 'integer'), description: 'ID do boleto.'),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Boleto restaurado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 409, description: 'Boleto não está desconsiderado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function restoreVoidedPayment(array $params): void
+    {
+        $user = $this->requirePaymentOrManage(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $id = $this->resolveId($params);
+        $tenantId = $this->tenantId($user);
+        $boleto = $this->fetchBoleto($id, $tenantId);
+
+        if ($boleto === null || $this->boletoRemovedFromPlatform($boleto)) {
+            $this->respond(false, [], 'Boleto não encontrado.', 404);
+            return;
+        }
+
+        if ((string) ($boleto['status'] ?? '') !== 'voided') {
+            $this->respond(false, [], 'Somente boletos desconsiderados podem ser restaurados.', 409);
+            return;
+        }
+
+        $originalStatus = (string) ($boleto['voided_original_status'] ?? '');
+        if (!in_array($originalStatus, ['paid', 'partial'], true)) {
+            $originalStatus = ((float) ($boleto['amount_paid'] ?? 0) >= (float) ($boleto['total_due_amount'] ?: $boleto['amount_original'])) ? 'paid' : 'partial';
+        }
+
+        Database::getInstance()->getConnection()->prepare(
+            'UPDATE boletos
+             SET status = :status,
+                 bank_fee = COALESCE(NULLIF(boletos.bank_fee, 0), (SELECT boleto_fee FROM bank_accounts ba WHERE ba.id = boletos.bank_account_id AND ba.tenant_id = boletos.tenant_id LIMIT 1)),
+                 voided_at = NULL,
+                 voided_by = NULL,
+                 void_reason = NULL,
+                 voided_original_status = NULL
+             WHERE id = :id
+               AND tenant_id = :tenant_id
+               AND status = "voided"'
+        )->execute([
+            'status' => $originalStatus,
+            'id' => $id,
+            'tenant_id' => $tenantId,
+        ]);
+
+        $new = ['status' => $originalStatus, 'voided_at' => null, 'void_reason' => null];
+        $this->auditLog('BOLETO_PAYMENT_VOID_RESTORED', 'boletos', $id, $boleto, $new, $tenantId);
+        Logger::write('Boleto desconsiderado restaurado', 'INFO', ['id' => $id, 'tenant_id' => $tenantId] + $new);
+
+        $this->respond(true, [], 'Boleto restaurado para a arrecadação.');
     }
 
     #[OA\Patch(
         path: '/api/boletos/status',
         operationId: 'boletosStatus',
         summary: 'Alterar status de boleto (open / cancelled)',
-        description: 'Permite reabrir boleto cancelado (`open`) ou cancelar boleto em aberto. Boletos com baixa (paid/partial) não podem ser alterados aqui. Boleto já remetido ao banco exige instrução bancária para cancelamento.',
+        description: 'Permite reabrir boleto cancelado (`open`) ou cancelar boleto em aberto. Boletos registrados por API são cancelados primeiro no banco; o status local só é alterado após sucesso bancário. Boletos com baixa (paid/partial) não podem ser alterados aqui. Boleto já remetido por CNAB exige instrução bancária.',
         tags: ['Boletos'],
         security: [['session' => []]],
         parameters: [
@@ -922,6 +1306,8 @@ final class BoletoController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Status inválido ou justificativa ausente.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 502, description: 'Erro retornado pela API bancária.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function status(array $params): void
@@ -936,12 +1322,12 @@ final class BoletoController extends Controller
         $tenantId = $this->tenantId($user);
         $boleto = $this->fetchBoleto($id, $tenantId);
 
-        if ($boleto === null) {
+        if ($boleto === null || $this->boletoRemovedFromPlatform($boleto)) {
             $this->respond(false, [], 'Boleto não encontrado.', 404);
             return;
         }
 
-        if (in_array((string) $boleto['status'], ['paid', 'partial'], true)) {
+        if (in_array((string) $boleto['status'], ['paid', 'partial', 'voided'], true)) {
             $this->respond(false, [], 'Boleto com baixa não pode ter status alterado por este endpoint.', 409);
             return;
         }
@@ -957,6 +1343,71 @@ final class BoletoController extends Controller
 
         if ($status === 'cancelled' && $notes === '') {
             $this->respond(false, [], 'Justificativa é obrigatória para cancelamento.', 422);
+            return;
+        }
+
+        $isApiRegisteredBoleto = $this->isApiRegisteredBoleto($boleto);
+
+        if ($status === 'open' && $isApiRegisteredBoleto) {
+            $this->respond(false, [], 'Boleto registrado via API não pode ser reaberto apenas no SindG. Gere um novo boleto para evitar divergência com o banco.', 409);
+            return;
+        }
+
+        if ($status === 'cancelled' && $isApiRegisteredBoleto) {
+            $nossoNumero = trim((string) ($boleto['nosso_numero'] ?? ''));
+            if ($nossoNumero === '') {
+                $this->respond(false, [], 'Boleto registrado via API sem nosso número. Não é possível cancelar no banco com segurança.', 422);
+                return;
+            }
+
+            $account = $this->fetchCnabAccount((int) ($boleto['bank_account_id'] ?? 0), $tenantId);
+            if ($account === null) {
+                $this->respond(false, [], 'Conta bancária não encontrada.', 404);
+                return;
+            }
+
+            try {
+                $provider = ProviderFactory::for($account);
+                if (!$provider->supportsApiRegistration()) {
+                    $this->respond(false, [], 'Provider bancário não suporta cancelamento online para este boleto.', 422);
+                    return;
+                }
+
+                $provider->cancelBoleto($account, $nossoNumero);
+
+                Database::getInstance()->getConnection()->prepare(
+                    'UPDATE boletos
+                     SET status = "cancelled", payment_notes = :payment_notes
+                     WHERE id = :id AND tenant_id = :tenant_id AND status = "open"'
+                )->execute([
+                    'payment_notes' => mb_substr($notes, 0, 255),
+                    'id' => $id,
+                    'tenant_id' => $tenantId,
+                ]);
+
+                $new = ['status' => 'cancelled', 'notes' => $notes, 'nosso_numero' => $nossoNumero];
+                $this->auditLog('API_CANCEL_BOLETO', 'boletos', $id, ['status' => $boleto['status']], $new, $tenantId);
+                Logger::write('Boleto cancelado via API bancária', 'INFO', ['id' => $id, 'tenant_id' => $tenantId] + $new);
+
+                $this->respond(true, [], 'Boleto cancelado com sucesso via API bancária.');
+            } catch (BankingApiException $e) {
+                Logger::write('status: erro bancário ao cancelar boleto', 'WARN', [
+                    'boleto_id' => $id,
+                    'provider' => $e->getProvider(),
+                    'operation' => $e->getOperation(),
+                    'category' => $e->getCategory(),
+                    'bank_code' => $e->getBankCode(),
+                    'http_status' => $e->getHttpStatus(),
+                ]);
+                $this->respond(false, ['bank_error' => $e->toUserPayload()], $e->getMessage(), 502);
+            } catch (Throwable $e) {
+                Logger::write('status: erro inesperado ao cancelar boleto via API', 'ERROR', [
+                    'boleto_id' => $id,
+                    'tenant_id' => $tenantId,
+                    'error' => $e->getMessage(),
+                ]);
+                $this->respond(false, [], 'Erro interno ao cancelar boleto no banco.', 500);
+            }
             return;
         }
 
@@ -981,6 +1432,82 @@ final class BoletoController extends Controller
         Logger::write('Status de boleto alterado', 'INFO', ['id' => $id, 'tenant_id' => $tenantId] + $new);
 
         $this->respond(true, [], 'Status atualizado.');
+    }
+
+    #[OA\Post(
+        path: '/api/boletos/delete',
+        operationId: 'boletosSoftDelete',
+        summary: 'Remover boleto da plataforma',
+        description: 'Grava deleted_at sem apagar a linha, sem alterar o status e sem chamar o banco. O título continua no banco e a faixa de geração permanece ocupada.',
+        tags: ['Boletos'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true,
+                schema: new OA\Schema(type: 'integer'), description: 'ID do boleto.'),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Boleto removido da plataforma ou já estava removido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Não autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissão.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Boleto não encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function softDelete(array $params): void
+    {
+        $user = $this->requireManage(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $id = $this->resolveId($params);
+        $tenantId = $this->tenantId($user);
+        $boleto = $this->fetchBoleto($id, $tenantId);
+
+        if ($boleto === null) {
+            $this->respond(false, [], 'Boleto não encontrado.', 404);
+            return;
+        }
+
+        if ($this->boletoRemovedFromPlatform($boleto)) {
+            $this->respond(true, [
+                'id' => $id,
+                'deleted_at' => (string) $boleto['deleted_at'],
+            ], 'Boleto já estava removido da plataforma.');
+            return;
+        }
+
+        $deletedBy = ((int) ($user['id'] ?? 0)) > 0 ? (int) $user['id'] : null;
+
+        Database::getInstance()->getConnection()->prepare(
+            'UPDATE boletos
+             SET deleted_at = NOW(),
+                 deleted_by = :deleted_by
+             WHERE id = :id
+               AND tenant_id = :tenant_id
+               AND deleted_at IS NULL'
+        )->execute([
+            'deleted_by' => $deletedBy,
+            'id' => $id,
+            'tenant_id' => $tenantId,
+        ]);
+
+        $new = [
+            'deleted_at' => date('Y-m-d H:i:s'),
+            'deleted_by' => $deletedBy,
+            'status' => (string) ($boleto['status'] ?? ''),
+        ];
+        $this->auditLog('BOLETO_SOFT_DELETED', 'boletos', $id, [
+            'status' => $boleto['status'] ?? null,
+            'deleted_at' => null,
+        ], $new, $tenantId);
+        Logger::write('Boleto removido da plataforma', 'INFO', ['id' => $id, 'tenant_id' => $tenantId] + $new);
+
+        $this->respond(true, ['id' => $id], 'Boleto removido da plataforma. O título no banco não foi cancelado.');
     }
 
     #[OA\Get(
@@ -1041,7 +1568,14 @@ final class BoletoController extends Controller
         $statement = Database::getInstance()->getConnection()->prepare($sql);
         $statement->execute($params);
 
-        $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Remessas carregadas.');
+        $eligibleYears = $bankAccountId > 0
+            ? $this->eligibleRemittanceYears($tenantId, $bankAccountId)
+            : [];
+
+        $this->respond(true, [
+            'remittances'   => $statement->fetchAll(PDO::FETCH_ASSOC),
+            'eligible_years' => $eligibleYears,
+        ], 'Remessas carregadas.');
     }
 
     #[OA\Get(
@@ -1076,6 +1610,10 @@ final class BoletoController extends Controller
 
         $tenantId = $this->tenantId($user);
         $bankAccountId = (int) ($_GET['bank_account_id'] ?? 0);
+        $page = max(1, (int) ($_GET['page'] ?? 1));
+        $perPage = max(10, min(100, (int) ($_GET['per_page'] ?? 50)));
+        $exerciseYearRaw = $_GET['exercise_year'] ?? '';
+        $exerciseYear = $exerciseYearRaw !== '' ? (int) $exerciseYearRaw : null;
 
         if ($bankAccountId <= 0) {
             $this->respond(false, [], 'Conta bancária é obrigatória.', 422);
@@ -1101,10 +1639,33 @@ final class BoletoController extends Controller
             return;
         }
 
-        $this->respond(true, [
-            'account' => $account,
-            'boletos' => $this->eligibleRemittanceBoletos($tenantId, $bankAccountId),
-        ], 'Boletos elegíveis carregados.');
+        $boletos = $this->eligibleRemittanceBoletos($tenantId, $bankAccountId, [], false, $perPage, ($page - 1) * $perPage, $exerciseYear);
+        $invalidBoletos = [];
+        if ((int) ($account['caixa_sitcs_enabled'] ?? 0) === 1) {
+            $split = $this->splitSitcsRemittanceEligibility($tenantId, $account, $boletos);
+            $boletos = $split['valid_boletos'];
+            $invalidBoletos = $split['invalid_boletos'];
+        }
+        $total = $this->countEligibleRemittanceBoletos($tenantId, $bankAccountId, $exerciseYear);
+
+        Router::json([
+            'success' => true,
+            'data' => [
+                'account' => $account,
+                'boletos' => $boletos,
+                'invalid_boletos' => $invalidBoletos,
+                'invalid_count' => count($invalidBoletos),
+            ],
+            'meta' => [
+                'pagination' => [
+                    'page' => $page,
+                    'per_page' => $perPage,
+                    'total' => $total,
+                    'total_pages' => max(1, (int) ceil($total / $perPage)),
+                ],
+            ],
+            'message' => 'Boletos elegíveis carregados.',
+        ]);
     }
 
     #[OA\Post(
@@ -1149,6 +1710,8 @@ final class BoletoController extends Controller
         $tenantId = $this->tenantId($user);
         $bankAccountId = (int) ($payload['bank_account_id'] ?? 0);
         $boletoIds = $this->normalizeIntList($payload['boleto_ids'] ?? []);
+        $exerciseYearRaw = $payload['exercise_year'] ?? null;
+        $exerciseYear = $exerciseYearRaw !== null && $exerciseYearRaw !== '' ? (int) $exerciseYearRaw : null;
 
         if ($bankAccountId <= 0) {
             $this->respond(false, [], 'Conta bancária é obrigatória.', 422);
@@ -1176,7 +1739,9 @@ final class BoletoController extends Controller
 
             $provider = ProviderFactory::forCnab($account);
             $provider->validateRemittanceAccount($account);
-            $boletos = $this->eligibleRemittanceBoletos($tenantId, $bankAccountId, $boletoIds, true);
+            $boletos = $this->eligibleRemittanceBoletos($tenantId, $bankAccountId, $boletoIds, true, 0, 0, $exerciseYear);
+            $registrationMethod = $provider->layout() === BankProviderRegistry::LAYOUT_CAIXA_SITCS_CNAB240 ? 'caixa_sitcs' : 'cnab';
+            $isSitcs = $registrationMethod === 'caixa_sitcs';
 
             if ($boletos === []) {
                 $pdo->rollBack();
@@ -1184,19 +1749,54 @@ final class BoletoController extends Controller
                 return;
             }
 
+            if ($isSitcs) {
+                $split = $this->splitSitcsRemittanceEligibility($tenantId, $account, $boletos);
+                if ($split['invalid_boletos'] !== []) {
+                    if ($split['valid_boletos'] === []) {
+                        $pdo->rollBack();
+                        $this->respond(false, [
+                            'invalid_boletos' => $split['invalid_boletos'],
+                            'invalid_count' => count($split['invalid_boletos']),
+                            'valid_count' => 0,
+                        ], 'Nenhuma guia SITCS está elegível para remessa. Corrija as pendências e tente novamente.', 422);
+                        return;
+                    }
+
+                    if (empty($payload['ack_sitcs_exclusions'])) {
+                        $pdo->rollBack();
+                        $this->respond(false, [
+                            'invalid_boletos' => $split['invalid_boletos'],
+                            'invalid_count' => count($split['invalid_boletos']),
+                            'valid_count' => count($split['valid_boletos']),
+                            'requires_confirmation' => true,
+                        ], sprintf(
+                            '%d guia(s) ficarão fora da remessa SITCS por pendências cadastrais. Confirme para gerar somente as %d válida(s).',
+                            count($split['invalid_boletos']),
+                            count($split['valid_boletos'])
+                        ), 409);
+                        return;
+                    }
+                }
+
+                $boletos = $split['valid_boletos'];
+            }
+
             $batchNumber = (int) $account['next_batch_number'];
             $nextBoletoNumber = (int) $account['next_boleto_number'];
             $total = 0.0;
 
             foreach ($boletos as $index => $boleto) {
-                $boletos[$index]['nosso_numero'] = $this->newNossoNumero($nextBoletoNumber + $index);
+                $boletos[$index]['nosso_numero'] = $isSitcs
+                    ? str_repeat('0', 15)
+                    : $this->newNossoNumero($nextBoletoNumber + $index);
                 $total += (float) $boleto['amount_original'];
             }
 
             $generatedAt = date('Y-m-d H:i:s');
             $content = $provider->buildRemittance($account, $boletos, $batchNumber, $generatedAt);
             $layoutSlug = preg_replace('/[^A-Za-z0-9_]+/', '_', $provider->layout()) ?: 'cnab240';
-            $filename = sprintf('sindg_remessa_%s_%d_%06d_%s.rem', strtolower($layoutSlug), $tenantId, $batchNumber, date('Ymd_His'));
+            $extension = $isSitcs ? 'REM.bin' : 'rem';
+            $filename = sprintf('sindg_remessa_%s_%d_%06d_%s.%s', strtolower($layoutSlug), $tenantId, $batchNumber, date('Ymd_His'), $extension);
             $relativePath = sprintf('storage/cnab/remessas/%d/%s/%s', $tenantId, date('Y'), $filename);
             $absolutePath = BASE_PATH . '/' . $relativePath;
             $this->writeRemittanceFile($absolutePath, $content);
@@ -1230,11 +1830,18 @@ final class BoletoController extends Controller
                  VALUES
                     (:tenant_id, :remittance_file_id, :boleto_id, :nosso_numero, :amount, :due_date)'
             );
-            $updateBoleto = $pdo->prepare(
-                'UPDATE boletos
-                 SET nosso_numero = :nosso_numero
-                 WHERE id = :id AND tenant_id = :tenant_id AND nosso_numero IS NULL'
-            );
+            $updateBoleto = $isSitcs
+                ? $pdo->prepare(
+                    'UPDATE boletos
+                     SET bank_registration_method = :bank_registration_method,
+                         codigo_barras = NULL, linha_digitavel = NULL
+                     WHERE id = :id AND tenant_id = :tenant_id AND nosso_numero IS NULL'
+                )
+                : $pdo->prepare(
+                    'UPDATE boletos
+                     SET nosso_numero = :nosso_numero, bank_registration_method = :bank_registration_method
+                     WHERE id = :id AND tenant_id = :tenant_id AND nosso_numero IS NULL'
+                );
 
             foreach ($boletos as $boleto) {
                 $insertItem->execute([
@@ -1245,11 +1852,18 @@ final class BoletoController extends Controller
                     'amount' => (float) $boleto['amount_original'],
                     'due_date' => (string) $boleto['due_date'],
                 ]);
-                $updateBoleto->execute([
-                    'nosso_numero' => (string) $boleto['nosso_numero'],
-                    'id' => (int) $boleto['id'],
-                    'tenant_id' => $tenantId,
-                ]);
+
+                $updateParams = [
+                    'bank_registration_method' => $registrationMethod,
+                    'id'                      => (int) $boleto['id'],
+                    'tenant_id'               => $tenantId,
+                ];
+
+                if (!$isSitcs) {
+                    $updateParams['nosso_numero'] = (string) $boleto['nosso_numero'];
+                }
+
+                $updateBoleto->execute($updateParams);
             }
 
             $pdo->prepare(
@@ -1258,7 +1872,7 @@ final class BoletoController extends Controller
                      next_boleto_number = next_boleto_number + :items
                  WHERE id = :id AND tenant_id = :tenant_id'
             )->execute([
-                'items' => count($boletos),
+                'items' => $isSitcs ? 0 : count($boletos),
                 'id' => $bankAccountId,
                 'tenant_id' => $tenantId,
             ]);
@@ -1303,7 +1917,10 @@ final class BoletoController extends Controller
         $this->auditLog('CNAB_REMITTANCE_GENERATE', 'cnab_remittance_files', $remittanceId, [], $new, $tenantId);
         Logger::write('Remessa CNAB gerada', 'INFO', ['id' => $remittanceId] + $new);
 
-        $this->respond(true, ['id' => $remittanceId] + $new, 'Remessa CNAB gerada com sucesso.', 201);
+        $successMessage = ($provider->layout() === BankProviderRegistry::LAYOUT_CAIXA_SITCS_CNAB240)
+            ? 'Remessa de Guias SITCS gerada com sucesso. Transmita o arquivo no Conexão SITCS/Portal da Entidade.'
+            : 'Remessa CNAB gerada com sucesso.';
+        $this->respond(true, ['id' => $remittanceId] + $new, $successMessage, 201);
     }
 
     #[OA\Get(
@@ -1360,7 +1977,8 @@ final class BoletoController extends Controller
             'filename' => (string) $remittance['filename'],
         ]);
 
-        header('Content-Type: text/plain; charset=us-ascii');
+        header('Content-Type: application/octet-stream');
+        header('X-Content-Type-Options: nosniff');
         header('Content-Disposition: attachment; filename="' . basename((string) $remittance['filename']) . '"');
         header('Content-Length: ' . filesize($path));
         readfile($path);
@@ -1600,6 +2218,8 @@ final class BoletoController extends Controller
 
         $tenantId = $this->tenantId($user);
         $bankAccountId = (int) ($_GET['bank_account_id'] ?? 0);
+        $page = max(1, (int) ($_GET['page'] ?? 1));
+        $perPage = max(10, min(100, (int) ($_GET['per_page'] ?? 50)));
 
         if ($bankAccountId <= 0) {
             $this->respond(false, [], 'Conta bancária é obrigatória.', 422);
@@ -1614,14 +2234,31 @@ final class BoletoController extends Controller
         }
 
         $provider = ProviderFactory::for($account);
-        $boletos = $provider->supportsApiRegistration()
-            ? $this->eligibleApiCancellationBoletos($tenantId, $bankAccountId)
-            : $this->eligibleInstructionBoletos($tenantId, $bankAccountId);
+        $offset = ($page - 1) * $perPage;
+        $usesApi = $provider->supportsApiRegistration();
+        $boletos = $usesApi
+            ? $this->eligibleApiCancellationBoletos($tenantId, $bankAccountId, [], $perPage, $offset)
+            : $this->eligibleInstructionBoletos($tenantId, $bankAccountId, [], false, $perPage, $offset);
+        $total = $usesApi
+            ? $this->countEligibleApiCancellationBoletos($tenantId, $bankAccountId)
+            : $this->countEligibleInstructionBoletos($tenantId, $bankAccountId);
 
-        $this->respond(true, [
-            'account' => $account,
-            'boletos' => $boletos,
-        ], 'Boletos elegíveis para instrução carregados.');
+        Router::json([
+            'success' => true,
+            'data' => [
+                'account' => $account,
+                'boletos' => $boletos,
+            ],
+            'meta' => [
+                'pagination' => [
+                    'page' => $page,
+                    'per_page' => $perPage,
+                    'total' => $total,
+                    'total_pages' => max(1, (int) ceil($total / $perPage)),
+                ],
+            ],
+            'message' => 'Boletos elegíveis para instrução carregados.',
+        ]);
     }
 
     #[OA\Post(
@@ -2041,6 +2678,8 @@ final class BoletoController extends Controller
             'SELECT cnab_return_items.id, cnab_return_items.return_file_id,
                     cnab_return_items.boleto_id, cnab_return_items.nosso_numero,
                     cnab_return_items.protocol, cnab_return_items.paid_amount,
+                    cnab_return_items.gross_paid_amount, cnab_return_items.net_credit_amount,
+                    cnab_return_items.distribution_amount,
                     cnab_return_items.paid_at, cnab_return_items.occurrence_code,
                     cnab_return_items.occurrence_description, cnab_return_items.status,
                     cnab_return_items.message, cnab_return_items.resolution_status,
@@ -2094,6 +2733,8 @@ final class BoletoController extends Controller
             'SELECT cnab_return_items.id, cnab_return_items.return_file_id,
                     cnab_return_items.boleto_id, cnab_return_items.nosso_numero,
                     cnab_return_items.protocol, cnab_return_items.paid_amount,
+                    cnab_return_items.gross_paid_amount, cnab_return_items.net_credit_amount,
+                    cnab_return_items.distribution_amount,
                     cnab_return_items.paid_at, cnab_return_items.occurrence_code,
                     cnab_return_items.occurrence_description, cnab_return_items.status,
                     cnab_return_items.message, cnab_return_items.resolution_status,
@@ -2179,6 +2820,7 @@ final class BoletoController extends Controller
                 AND contribution_types.tenant_id = boletos.tenant_id
              WHERE boletos.tenant_id = :tenant_id
                 AND boletos.bank_account_id = :bank_account_id
+                AND boletos.deleted_at IS NULL
                 AND boletos.status IN ("open", "partial")
              ORDER BY
                 CASE
@@ -2319,9 +2961,15 @@ final class BoletoController extends Controller
                 return;
             }
 
-            if (in_array((string) $boleto['status'], ['paid', 'cancelled'], true)) {
+            if ($this->boletoRemovedFromPlatform($boleto)) {
                 $pdo->rollBack();
-                $this->respond(false, [], 'Boleto pago ou cancelado não pode receber baixa por conciliação.', 409);
+                $this->respond(false, [], 'Boleto removido da plataforma não recebe baixa.', 409);
+                return;
+            }
+
+            if (in_array((string) $boleto['status'], ['paid', 'cancelled', 'voided'], true)) {
+                $pdo->rollBack();
+                $this->respond(false, [], 'Boleto pago, cancelado ou desconsiderado não pode receber baixa por conciliação.', 409);
                 return;
             }
 
@@ -2334,7 +2982,17 @@ final class BoletoController extends Controller
                 return;
             }
 
-            $result = $this->applyBankPayment($boleto, $paidAmount, $paidAt, (int) $item['return_file_id'], $tenantId, $pdo);
+            $result = $this->applyBankPayment(
+                $boleto,
+                $paidAmount,
+                $paidAt,
+                (int) $item['return_file_id'],
+                $tenantId,
+                $pdo,
+                (string) ($item['occurrence_code'] ?? ''),
+                $this->nullableMoney($item['net_credit_amount'] ?? null),
+                round((float) ($item['distribution_amount'] ?? 0), 2)
+            );
             $this->markReturnItemApplied($item, $boleto, $result, $reason, (int) ($user['id'] ?? 0), $pdo);
             $pdo->commit();
 
@@ -2373,7 +3031,7 @@ final class BoletoController extends Controller
         path: '/api/boletos/returns/upload',
         operationId: 'boletosReturnUpload',
         summary: 'Upload e processamento de arquivo de retorno CNAB',
-        description: 'Envia o arquivo de retorno `.ret` (multipart/form-data). Analisa o arquivo, reconcilia pagamentos automáticos e armazena os itens com divergência para conciliação manual.',
+        description: 'Envia o arquivo de retorno `.ret`, `.ret.bin` ou `.rem.bin` (multipart/form-data). Analisa o arquivo, reconcilia pagamentos automáticos e armazena os itens com divergência para conciliação manual.',
         tags: ['Boletos'],
         security: [['session' => []]],
         requestBody: new OA\RequestBody(
@@ -2385,7 +3043,7 @@ final class BoletoController extends Controller
                     properties: [
                         new OA\Property(property: 'bank_account_id', type: 'integer'),
                         new OA\Property(property: 'return_file',     type: 'string', format: 'binary',
-                            description: 'Arquivo de retorno CNAB (.ret).'),
+                            description: 'Arquivo de retorno CNAB (.ret, .ret.bin ou .rem.bin).'),
                     ]
                 )
             )
@@ -2534,6 +3192,173 @@ final class BoletoController extends Controller
         $this->respond(true, $new, 'Retorno CNAB importado com sucesso.', 201);
     }
 
+    public function uploadSitcsLog(): void
+    {
+        $user = $this->requireReturn(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $bankAccountId = (int) ($_POST['bank_account_id'] ?? 0);
+
+        if ($bankAccountId <= 0) {
+            $this->respond(false, [], 'Conta bancária é obrigatória.', 422);
+            return;
+        }
+
+        if (empty($_FILES['sitcs_log_file']) || !is_array($_FILES['sitcs_log_file'])) {
+            $this->respond(false, [], 'Arquivo LOG SITCS é obrigatório.', 422);
+            return;
+        }
+
+        $upload = $_FILES['sitcs_log_file'];
+
+        if ((int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file((string) ($upload['tmp_name'] ?? ''))) {
+            $this->respond(false, [], 'Não foi possível receber o LOG SITCS.', 422);
+            return;
+        }
+
+        $originalName = basename((string) ($upload['name'] ?? 'sitcs.log'));
+        $content = file_get_contents((string) $upload['tmp_name']);
+
+        if ($content === false) {
+            $this->respond(false, [], 'Não foi possível ler o LOG SITCS.', 422);
+            return;
+        }
+
+        $pdo = Database::getInstance()->getConnection();
+        $writtenPath = null;
+
+        try {
+            $account = $this->fetchCnabAccount($bankAccountId, $tenantId);
+
+            if ($account === null) {
+                $this->respond(false, [], 'Conta bancária não encontrada.', 404);
+                return;
+            }
+
+            $provider = ProviderFactory::forCnab($account);
+
+            if ($provider->layout() !== BankProviderRegistry::LAYOUT_CAIXA_SITCS_CNAB240) {
+                $this->respond(false, [], 'LOG de pré-crítica é exclusivo de Guias SITCS Caixa.', 422);
+                return;
+            }
+
+            $storedLayout = BankProviderRegistry::LAYOUT_CAIXA_SITCS_LOG;
+            $isStructuredConfirmation = false;
+
+            try {
+                $parsed = (new CnabCaixaSitcs240PreCriticaService())->parse($content);
+            } catch (InvalidArgumentException $preCriticaException) {
+                try {
+                    $returnParsed = $provider->parseReturn($content);
+                } catch (InvalidArgumentException $returnException) {
+                    throw new InvalidArgumentException(
+                        'Nenhuma guia SITCS foi identificada neste arquivo. Importe o arquivo CNAB/RET bruto baixado no SITCS, não a tela de visualização ou relatório. Detalhe técnico: '
+                        . $returnException->getMessage()
+                        . ' / '
+                        . $preCriticaException->getMessage()
+                    );
+                }
+                $nonConfirmationItems = array_values(array_filter(
+                    $returnParsed['items'],
+                    static fn (array $item): bool => !in_array((string) ($item['occurrence_code'] ?? ''), ['02', '03'], true)
+                ));
+
+                if ($nonConfirmationItems !== []) {
+                    throw new InvalidArgumentException('Este arquivo possui ocorrências de pagamento/baixa. Use o modal Retorno de Pagamentos (D+1).');
+                }
+
+                if ($returnParsed['items'] === []) {
+                    throw $preCriticaException;
+                }
+
+                $parsed = $returnParsed;
+                $storedLayout = $provider->layout();
+                $isStructuredConfirmation = true;
+            }
+            $hash = $parsed['hash'];
+
+            if ($this->returnHashExists($tenantId, $bankAccountId, $hash)) {
+                $this->respond(false, [], 'Este LOG SITCS já foi processado.', 409);
+                return;
+            }
+
+            $filename = sprintf('sindg_log_sitcs_%d_%s_%s', $tenantId, date('Ymd_His'), preg_replace('/[^A-Za-z0-9_.-]/', '_', $originalName));
+            $relativePath = sprintf('storage/cnab/retornos/%d/%s/%s', $tenantId, date('Y'), $filename);
+            $absolutePath = BASE_PATH . '/' . $relativePath;
+            $this->writeRemittanceFile($absolutePath, $content);
+            $writtenPath = $absolutePath;
+
+            $pdo->beginTransaction();
+            $insertFile = $pdo->prepare(
+                'INSERT INTO cnab_return_files
+                    (tenant_id, bank_account_id, layout, filename, storage_path, file_hash, created_by)
+                 VALUES
+                    (:tenant_id, :bank_account_id, :layout, :filename, :storage_path, :file_hash, :created_by)'
+            );
+            $insertFile->execute([
+                'tenant_id' => $tenantId,
+                'bank_account_id' => $bankAccountId,
+                'layout' => $storedLayout,
+                'filename' => $filename,
+                'storage_path' => $relativePath,
+                'file_hash' => $hash,
+                'created_by' => (int) ($user['id'] ?? 0) ?: null,
+            ]);
+            $returnFileId = (int) $pdo->lastInsertId();
+            $summary = $isStructuredConfirmation
+                ? $this->processReturnItems($parsed['items'], $returnFileId, $tenantId, $bankAccountId, $pdo)
+                : $this->processSitcsLogItems($parsed['items'], $returnFileId, $tenantId, $bankAccountId, $pdo);
+            $pdo->prepare(
+                'UPDATE cnab_return_files
+                 SET total_items = :total_items, total_applied = :total_applied, total_partial = :total_partial,
+                     total_divergent = :total_divergent, total_ignored = :total_ignored, total_amount = :total_amount
+                 WHERE id = :id AND tenant_id = :tenant_id'
+            )->execute([
+                'total_items' => $summary['total_items'],
+                'total_applied' => $summary['total_applied'] ?? 0,
+                'total_partial' => $summary['total_partial'] ?? 0,
+                'total_divergent' => $summary['total_divergent'],
+                'total_ignored' => $summary['total_ignored'],
+                'total_amount' => round((float) ($summary['total_amount'] ?? 0), 2),
+                'id' => $returnFileId,
+                'tenant_id' => $tenantId,
+            ]);
+            $pdo->commit();
+        } catch (InvalidArgumentException $exception) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $this->deleteWrittenFile($writtenPath);
+            $this->respond(false, [], $exception->getMessage(), 422);
+            return;
+        } catch (Throwable $exception) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $this->deleteWrittenFile($writtenPath);
+            Logger::write('Erro ao importar LOG SITCS', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'bank_account_id' => $bankAccountId,
+                'error' => $exception->getMessage(),
+            ]);
+            $this->respond(false, [], 'Não foi possível importar o LOG SITCS.', 422);
+            return;
+        }
+
+        $new = ['id' => $returnFileId, 'tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId, 'filename' => $filename, 'file_hash' => $hash] + $summary;
+        $this->auditLog('CAIXA_SITCS_LOG_IMPORT', 'cnab_return_files', $returnFileId, [], $new, $tenantId);
+        Logger::write('LOG SITCS importado', 'INFO', $new);
+
+        $message = !empty($isStructuredConfirmation)
+            ? 'Confirmação SITCS importada. Nosso Número oficial registrado quando a guia foi localizada.'
+            : 'LOG SITCS importado. Aceites e rejeições da pré-crítica foram registrados.';
+        $this->respond(true, $new, $message, 201);
+    }
+
     #[OA\Get(
         path: '/api/boletos/second-copy',
         operationId: 'boletosSecondCopy',
@@ -2665,7 +3490,7 @@ final class BoletoController extends Controller
         $subject = trim((string) ($payload['subject'] ?? ''));
         $message = trim((string) ($payload['message'] ?? ''));
 
-        $toEmails = $this->parseEmailList($toEmail);
+        $toEmails = (new BoletoEmailRecipientService())->parseEmailList($toEmail);
 
         if ($id <= 0 || $toEmails === [] || $subject === '') {
             $this->respond(false, [], 'Boleto, e-mail e assunto são obrigatórios.', 422);
@@ -2691,7 +3516,7 @@ final class BoletoController extends Controller
 
         $boleto = $this->fetchBoleto($id, $tenantId);
 
-        if ($boleto === null) {
+        if ($boleto === null || $this->boletoRemovedFromPlatform($boleto)) {
             $this->respond(false, [], 'Boleto não encontrado.', 404);
             return;
         }
@@ -2706,65 +3531,23 @@ final class BoletoController extends Controller
             return;
         }
 
-        $baseUrl = rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/');
-        $token = $this->generatePublicToken($tenantId, $id);
-        $secondCopyUrl = $baseUrl . '/boleto/?token=' . $token;
-
         $emailSettings = $this->boletoEmailSettings($tenantId);
-        $sindicato     = trim((string) ($smtp['from_name'] ?? ''));
-        $vars          = $this->buildEmailVars($boleto, $toName, $secondCopyUrl, $sindicato);
-        $introText     = $message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? '');
-        $introText     = $this->renderEmailVars($introText, $vars);
-        $buttonLabel   = $this->renderEmailVars((string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'), $vars);
-        $signatureText = $this->renderEmailVars((string) ($emailSettings['signature_text'] ?? ''), $vars);
-
-        $html = $this->buildEmailHtml($vars, $introText, $buttonLabel, $signatureText);
-
-        $pdo = Database::getInstance()->getConnection();
-        $sent = 0;
-        $failed = 0;
-        $lastError = null;
-
-        foreach ($toEmails as $email) {
-            $emailMasked = DataMasker::maskEmail($email) ?? '';
-            $errorMessage = null;
-            $messageId = null;
-            $status = 'sent';
-
-            try {
-                $messageId = (new SmtpMailerService($smtp))->send($email, $toName ?: $email, $subject, $html);
-                $sent++;
-            } catch (Throwable $e) {
-                $status = 'failed';
-                $technicalError = $e->getMessage();
-                $errorMessage = SmtpMailerService::friendlyError($e);
-                $lastError = $errorMessage;
-                $failed++;
-                Logger::write('Falha ao enviar boleto por e-mail', 'ERROR', [
-                    'boleto_id' => $id,
-                    'tenant_id' => $tenantId,
-                    'error' => $technicalError,
-                    'friendly_error' => $errorMessage,
-                ]);
-            }
-
-            $pdo->prepare(
-                'INSERT INTO boleto_email_logs
-                    (tenant_id, boleto_id, user_id, recipient_email_masked, recipient_name, subject, status, error_message, message_id)
-                 VALUES
-                    (:tenant_id, :boleto_id, :user_id, :recipient_email_masked, :recipient_name, :subject, :status, :error_message, :message_id)'
-            )->execute([
-                'tenant_id' => $tenantId,
-                'boleto_id' => $id,
-                'user_id' => (int) ($user['id'] ?? 0),
-                'recipient_email_masked' => $emailMasked,
-                'recipient_name' => mb_substr($toName, 0, 255),
-                'subject' => mb_substr($subject, 0, 255),
-                'status' => $status,
-                'error_message' => $errorMessage,
-                'message_id' => $messageId,
-            ]);
-        }
+        $result = (new BoletoEmailSendService())->sendSingle(
+            $tenantId,
+            (int) ($user['id'] ?? 0),
+            $boleto,
+            $toEmails,
+            $toName,
+            $subject,
+            $message,
+            $smtp,
+            $emailSettings,
+            rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/'),
+            $this->generatePublicToken($tenantId, $id)
+        );
+        $sent = $result['sent'];
+        $failed = $result['failed'];
+        $lastError = $result['last_error'];
 
         $this->auditLog('BOLETO_EMAIL_SENT', 'boletos', $id, [], [
             'recipients' => count($toEmails),
@@ -2831,7 +3614,7 @@ final class BoletoController extends Controller
         $consolidateByAccountant = (string) ($_GET['consolidate_by_accountant'] ?? '') === '1'
             && ($settings['email_recipient'] ?? 'company') === 'accountant';
         $candidates = $this->emailBatchCandidates($tenantId, $filters, $settings, false, $batchLimit);
-        $preview    = $this->buildEmailBatchPreview($candidates, $settings, $batchLimit, $consolidateByAccountant);
+        $preview    = (new BoletoEmailRecipientService())->buildPreview($candidates, $settings, $batchLimit, $consolidateByAccountant);
 
         $this->respond(true, [
             'preference' => (string) ($settings['email_recipient'] ?? 'company'),
@@ -2873,30 +3656,9 @@ final class BoletoController extends Controller
 
         $tenantId = $this->tenantId($user);
         $boletoId = isset($_GET['boleto_id']) ? (int) $_GET['boleto_id'] : 0;
+        $history = (new BoletoEmailRepository())->history($tenantId, $boletoId);
 
-        $where = 'bel.tenant_id = :tenant_id';
-        $params = ['tenant_id' => $tenantId];
-        if ($boletoId > 0) {
-            $where .= ' AND bel.boleto_id = :boleto_id';
-            $params['boleto_id'] = $boletoId;
-        }
-
-        $statement = Database::getInstance()->getConnection()->prepare(
-            "SELECT bel.id, bel.boleto_id, bel.recipient_email_masked, bel.recipient_name,
-                    bel.subject, bel.status, bel.error_message, bel.message_id, bel.created_at,
-                    boletos.protocol, companies.razao_social
-             FROM boleto_email_logs bel
-             INNER JOIN boletos ON boletos.id = bel.boleto_id
-                AND boletos.tenant_id = bel.tenant_id
-             INNER JOIN companies ON companies.id = boletos.company_id
-                AND companies.tenant_id = boletos.tenant_id
-             WHERE {$where}
-             ORDER BY bel.created_at DESC
-             LIMIT 100"
-        );
-        $statement->execute($params);
-
-        $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Histórico de e-mails carregado.');
+        $this->respond(true, $history, 'Histórico de e-mails carregado.');
     }
 
     #[OA\Post(
@@ -2974,100 +3736,22 @@ final class BoletoController extends Controller
             return;
         }
 
-        $baseUrl = rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/');
-        $pdo     = Database::getInstance()->getConnection();
-        $sindicato     = trim((string) ($smtp['from_name'] ?? ''));
-        $insert = $pdo->prepare(
-            'INSERT INTO boleto_email_logs
-                (tenant_id, boleto_id, user_id, recipient_email_masked, recipient_name, subject, status, error_message, message_id)
-             VALUES
-                (:tenant_id, :boleto_id, :user_id, :recipient_email_masked, :recipient_name, :subject, :status, :error_message, :message_id)'
+        $result = (new BoletoEmailSendService())->sendBatch(
+            $tenantId,
+            (int) ($user['id'] ?? 0),
+            $boletos,
+            $emailSettings,
+            $smtp,
+            $subject,
+            $message,
+            rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/'),
+            $consolidateByAccountant
         );
-
-        $sent = 0;
-        $failed = 0;
-        $skipped = 0;
-        $emailsSent = 0;
-        $lastError = null;
-
-        if ($consolidateByAccountant) {
-            $result = $this->sendConsolidatedBoletoEmailBatch(
-                $tenantId,
-                (int) ($user['id'] ?? 0),
-                $boletos,
-                $emailSettings,
-                $smtp,
-                $subject,
-                $message,
-                $sindicato,
-                $baseUrl,
-                $insert
-            );
-            $sent = $result['sent'];
-            $failed = $result['failed'];
-            $skipped = $result['skipped'];
-            $emailsSent = $result['emails_sent'];
-            $lastError = $result['last_error'];
-        } else {
-            foreach ($boletos as $boleto) {
-                $recipients = $this->resolveBoletoEmailRecipients($boleto, $emailSettings);
-                if ($recipients === []) {
-                    $skipped++;
-                    continue;
-                }
-
-                $toName        = (string) ($boleto['razao_social'] ?? '');
-                $id            = (int) $boleto['id'];
-                $token         = $this->generatePublicToken($tenantId, $id);
-                $secondCopyUrl = $baseUrl . '/boleto/?token=' . $token;
-                $vars            = $this->buildEmailVars($boleto, $toName, $secondCopyUrl, $sindicato);
-                $introText       = $message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? '');
-                $introText       = $this->renderEmailVars($introText, $vars);
-                $buttonLabel     = $this->renderEmailVars((string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'), $vars);
-                $signatureText   = $this->renderEmailVars((string) ($emailSettings['signature_text'] ?? ''), $vars);
-                $subjectRendered = $this->renderEmailVars($subject, $vars);
-
-                $html = $this->buildEmailHtml($vars, $introText, $buttonLabel, $signatureText);
-
-                foreach ($recipients as $recipient) {
-                    $toEmail = (string) $recipient['email'];
-                    $emailMasked = DataMasker::maskEmail($toEmail) ?? '';
-                    $status = 'sent';
-                    $errorMessage = null;
-                    $messageId = null;
-
-                    try {
-                        $messageId = (new SmtpMailerService($smtp))->send($toEmail, $toName ?: $toEmail, $subjectRendered, $html);
-                        $sent++;
-                        $emailsSent++;
-                    } catch (Throwable $e) {
-                        $status = 'failed';
-                        $technicalError = $e->getMessage();
-                        $errorMessage = SmtpMailerService::friendlyError($e);
-                        $lastError = $errorMessage;
-                        $failed++;
-                        Logger::write('Falha ao enviar boleto por e-mail (lote)', 'ERROR', [
-                            'boleto_id' => $id,
-                            'tenant_id' => $tenantId,
-                            'error' => $technicalError,
-                            'friendly_error' => $errorMessage,
-                        ]);
-                    }
-
-                    $insert->execute([
-                        'tenant_id' => $tenantId,
-                        'boleto_id' => $id,
-                        'user_id' => (int) ($user['id'] ?? 0),
-                        'recipient_email_masked' => $emailMasked,
-                        'recipient_name' => mb_substr($toName, 0, 255),
-                        'subject' => mb_substr($subjectRendered, 0, 255),
-                        'status' => $status,
-                        'error_message' => $errorMessage,
-                        'message_id' => $messageId,
-                    ]);
-                }
-            }
-        }
+        $sent = $result['sent'];
+        $failed = $result['failed'];
+        $skipped = $result['skipped'];
+        $emailsSent = $result['emails_sent'];
+        $lastError = $result['last_error'];
 
         $this->auditLog('BOLETO_EMAIL_BATCH', 'boletos', null, [], [
             'sent' => $sent,
@@ -3161,11 +3845,12 @@ final class BoletoController extends Controller
         try {
             $tenantId = $this->tenantId($user);
             $filters = $this->toolFilters($_GET);
-            $items = $this->toolBoletoItems($tenantId, $filters, true);
+            $batchIndex = max(0, (int) ($_GET['batch_index'] ?? 0));
+            $items = $this->toolPrintItemsForBatch($tenantId, $filters, $batchIndex);
             $referenceDate = $this->referenceDate() ?? date('Y-m-d');
 
             if ($items === []) {
-                $this->printBatchError('Nenhum boleto em aberto/parcial foi encontrado para os filtros atuais.', 200);
+                $this->printBatchError($this->toolPrintEmptyMessage($filters), 200);
                 return;
             }
 
@@ -3197,15 +3882,27 @@ final class BoletoController extends Controller
                 return;
             }
 
+            $plan = $this->toolPrintTotals($tenantId, $filters);
+            $batchCount = $this->toolPrintBatchCount((int) $plan['total']);
+            $scopeHash = $this->toolPrintScopeHash($filters);
+
             $this->auditLog('BOLETO_BATCH_PRINT', 'boletos', null, [], [
                 'filters' => $filters,
+                'batch_index' => $batchIndex,
+                'batch_count' => $batchCount,
+                'scope_hash' => $scopeHash,
                 'total' => count($sheets),
             ], $tenantId);
             Logger::write('Impressão em lote de boletos aberta', 'INFO', [
                 'tenant_id' => $tenantId,
                 'total' => count($sheets),
+                'batch_index' => $batchIndex,
                 'filters' => $filters,
             ]);
+
+            $batchLabel = $batchCount > 0
+                ? 'Lote <strong>' . ($batchIndex + 1) . '</strong> de <strong>' . $batchCount . '</strong> — '
+                : '';
 
             header('Content-Type: text/html; charset=utf-8');
             echo '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
@@ -3217,7 +3914,7 @@ final class BoletoController extends Controller
                 . '@media print{.batch-summary{display:none}.sheet{margin:0;break-after:page;page-break-after:always}.sheet:last-of-type{break-after:auto;page-break-after:auto}}'
                 . '</style></head><body>'
                 . '<div class="toolbar"><button class="btn" type="button" onclick="history.back()">Voltar</button><button class="btn btn-primary" type="button" onclick="window.print()">Imprimir lote</button></div>'
-                . '<div class="batch-summary"><strong>' . count($sheets) . '</strong> boleto(s) preparado(s) para impressão. Cada boleto será impresso em uma página.</div>'
+                . '<div class="batch-summary">' . $batchLabel . '<strong>' . count($sheets) . '</strong> boleto(s) preparado(s) para impressão. Cada boleto será impresso em uma página.</div>'
                 . implode('', $sheets)
                 . '</body></html>';
         } catch (\Throwable $exception) {
@@ -3260,7 +3957,7 @@ final class BoletoController extends Controller
         try {
             $tenantId = $this->tenantId($user);
             $filters = $this->toolFilters($_GET);
-            $items = $this->toolBoletoItems($tenantId, $filters, true);
+            $items = $this->toolPrintItemsForBatch($tenantId, $filters, 0);
             $referenceDate = date('Y-m-d');
 
             $urls = array_map(static fn (array $item): array => [
@@ -3361,7 +4058,7 @@ final class BoletoController extends Controller
             $update = $pdo->prepare(
                 'UPDATE boletos
                  SET status = "cancelled", payment_notes = :notes
-                 WHERE id = :id AND tenant_id = :tenant_id AND status = "open"'
+                 WHERE id = :id AND tenant_id = :tenant_id AND status = "open" AND deleted_at IS NULL'
             );
 
             foreach ($items as $item) {
@@ -3453,6 +4150,25 @@ final class BoletoController extends Controller
         return $this->requirePermission(Permissions::TENANT_BOLETOS_PAYMENT, $json);
     }
 
+    private function requirePaymentOrManage(bool $json = false): ?array
+    {
+        $user = $this->requireView($json);
+
+        if ($user === null) {
+            return null;
+        }
+
+        if (
+            $this->hasPermission(Permissions::TENANT_BOLETOS_PAYMENT, $user)
+            || $this->hasPermission(Permissions::TENANT_BOLETOS_MANAGE, $user)
+        ) {
+            return $user;
+        }
+
+        $this->forbid($json);
+        return null;
+    }
+
     private function requireRemittance(bool $json = false): ?array
     {
         if ($this->requireView($json) === null) {
@@ -3501,12 +4217,19 @@ final class BoletoController extends Controller
     private function listFilters(): array
     {
         $status = (string) ($_GET['status'] ?? '');
+        $createdDate = (string) ($_GET['created_date'] ?? '');
+        $bankFebraban = (string) ($_GET['bank_febraban'] ?? '');
         return [
             'status' => in_array($status, self::STATUSES, true) ? $status : '',
+            'overdue' => (int) ($_GET['overdue'] ?? 0) === 1,
             'exercise_year' => (int) ($_GET['exercise_year'] ?? 0),
             'contribution_type_id' => (int) ($_GET['contribution_type_id'] ?? 0),
             'company_id' => (int) ($_GET['company_id'] ?? 0),
             'accountant_id' => (int) ($_GET['accountant_id'] ?? 0),
+            'billing_batch_id' => (int) ($_GET['billing_batch_id'] ?? 0),
+            'created_date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $createdDate) ? $createdDate : '',
+            'bank_febraban' => preg_match('/^\d{1,10}$/', $bankFebraban) ? $bankFebraban : '',
+            'include_caixa' => (int) ($_GET['include_caixa'] ?? 0) === 1,
         ];
     }
 
@@ -3519,12 +4242,16 @@ final class BoletoController extends Controller
         $status = (string) ($source['status'] ?? '');
         $order = (string) ($source['print_order'] ?? $source['order'] ?? 'city_accountant_company');
 
+        $bankFebraban = (string) ($source['bank_febraban'] ?? '');
+        $emailDelivery = (string) ($source['email_delivery'] ?? '');
         return [
             'status' => in_array($status, self::STATUSES, true) ? $status : '',
             'exercise_year' => (int) ($source['exercise_year'] ?? 0),
             'contribution_type_id' => (int) ($source['contribution_type_id'] ?? 0),
             'company_id' => (int) ($source['company_id'] ?? 0),
             'accountant_id' => (int) ($source['accountant_id'] ?? 0),
+            'bank_febraban' => preg_match('/^\d{1,10}$/', $bankFebraban) ? $bankFebraban : '',
+            'email_delivery' => in_array($emailDelivery, ['without_email', 'with_email'], true) ? $emailDelivery : '',
             'print_order' => in_array($order, [
                 'city_accountant_company',
                 'city_company',
@@ -3536,13 +4263,333 @@ final class BoletoController extends Controller
 
     /**
      * @param array<string, mixed> $filters
+     */
+    private function toolPrintScopeHash(array $filters): string
+    {
+        $payload = [
+            'accountant_id' => (int) ($filters['accountant_id'] ?? 0),
+            'bank_febraban' => (string) ($filters['bank_febraban'] ?? ''),
+            'company_id' => (int) ($filters['company_id'] ?? 0),
+            'contribution_type_id' => (int) ($filters['contribution_type_id'] ?? 0),
+            'email_delivery' => (string) ($filters['email_delivery'] ?? ''),
+            'exercise_year' => (int) ($filters['exercise_year'] ?? 0),
+            'print_order' => (string) ($filters['print_order'] ?? 'city_accountant_company'),
+            'status' => (string) ($filters['status'] ?? ''),
+        ];
+
+        return hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR));
+    }
+
+  /**
+   * @return array{total:int, scan_capped:bool, scan_limit:int|null}
+   */
+    private function toolPrintTotals(int $tenantId, array $filters): array
+    {
+        $mode = (string) ($filters['email_delivery'] ?? '');
+        if (in_array($mode, ['without_email', 'with_email'], true)) {
+            $items = $this->toolBoletoItems($tenantId, $filters, true, self::TOOL_PRINT_SCAN_LIMIT, 0);
+            $filtered = $this->filterToolPrintRowsByEmail($items, $filters, $tenantId);
+
+            return [
+                'total' => count($filtered),
+                'scan_capped' => count($items) >= self::TOOL_PRINT_SCAN_LIMIT,
+                'scan_limit' => self::TOOL_PRINT_SCAN_LIMIT,
+            ];
+        }
+
+        return [
+            'total' => $this->toolBoletoCount($tenantId, $filters),
+            'scan_capped' => false,
+            'scan_limit' => null,
+        ];
+    }
+
+    private function toolPrintBatchCount(int $total): int
+    {
+        if ($total <= 0) {
+            return 0;
+        }
+
+        return (int) ceil($total / self::TOOL_PRINT_LIMIT);
+    }
+
+    /**
+     * @param array<string, mixed> $filters
      * @return array<int, array<string, mixed>>
      */
-    private function toolBoletoItems(int $tenantId, array $filters, bool $forPrint): array
+    private function toolPrintItemsForBatch(int $tenantId, array $filters, int $batchIndex): array
     {
+        $batchIndex = max(0, $batchIndex);
+        $offset = $batchIndex * self::TOOL_PRINT_LIMIT;
+        $mode = (string) ($filters['email_delivery'] ?? '');
+
+        if (in_array($mode, ['without_email', 'with_email'], true)) {
+            $items = $this->toolBoletoItems($tenantId, $filters, true, self::TOOL_PRINT_SCAN_LIMIT, 0);
+            $filtered = $this->filterToolPrintRowsByEmail($items, $filters, $tenantId);
+
+            return array_slice($filtered, $offset, self::TOOL_PRINT_LIMIT);
+        }
+
+        return $this->toolBoletoItems($tenantId, $filters, true, self::TOOL_PRINT_LIMIT, $offset);
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $items
+     * @param array<string, mixed> $filters
+     * @return array<int, array<string, mixed>>
+     */
+    private function filterToolPrintRowsByEmail(array $items, array $filters, int $tenantId): array
+    {
+        $mode = (string) ($filters['email_delivery'] ?? '');
+        if (!in_array($mode, ['without_email', 'with_email'], true)) {
+            return $items;
+        }
+
+        $settings = $this->boletoEmailSettings($tenantId);
+        $recipientService = new BoletoEmailRecipientService();
+
+        return array_values(array_filter(
+            $items,
+            static function (array $row) use ($recipientService, $settings, $mode): bool {
+                $sendable = $recipientService->recipients($row, $settings) !== [];
+
+                return $mode === 'with_email' ? $sendable : !$sendable;
+            }
+        ));
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     */
+    private function toolBoletoCount(int $tenantId, array $filters): int
+    {
+        $sql = 'SELECT COUNT(*)
+                FROM boletos
+                INNER JOIN companies ON companies.id = boletos.company_id
+                    AND companies.tenant_id = boletos.tenant_id
+                LEFT JOIN accountants ON accountants.id = companies.id_contador
+                    AND accountants.tenant_id = companies.tenant_id
+                    AND accountants.deleted_at IS NULL
+                INNER JOIN bank_accounts ba ON ba.id = boletos.bank_account_id
+                    AND ba.tenant_id = boletos.tenant_id
+                INNER JOIN bank_branches bb ON bb.id = ba.branch_id
+                    AND bb.tenant_id = boletos.tenant_id
+                INNER JOIN banks bk ON bk.id = bb.bank_id
+                    AND bk.tenant_id = boletos.tenant_id
+                WHERE boletos.tenant_id = :tenant_id
+                    AND boletos.deleted_at IS NULL';
+        $params = ['tenant_id' => $tenantId];
+
+        $febraban = (string) ($filters['bank_febraban'] ?? '');
+        if ($febraban !== '') {
+            $sql .= ' AND bk.code_febraban = :febraban_filter';
+            $params['febraban_filter'] = $febraban;
+        }
+
+        if (($filters['status'] ?? '') !== '' && !in_array((string) $filters['status'], ['open', 'partial'], true)) {
+            return 0;
+        }
+
+        if (($filters['status'] ?? '') !== '') {
+            $sql .= ' AND boletos.status = :status';
+            $params['status'] = (string) $filters['status'];
+        } else {
+            $sql .= ' AND boletos.status IN ("open", "partial")';
+        }
+
+        if ((int) ($filters['exercise_year'] ?? 0) > 0) {
+            $sql .= ' AND boletos.exercise_year = :exercise_year';
+            $params['exercise_year'] = (int) $filters['exercise_year'];
+        }
+
+        if ((int) ($filters['contribution_type_id'] ?? 0) > 0) {
+            $sql .= ' AND boletos.contribution_type_id = :contribution_type_id';
+            $params['contribution_type_id'] = (int) $filters['contribution_type_id'];
+        }
+
+        if ((int) ($filters['company_id'] ?? 0) > 0) {
+            $sql .= ' AND boletos.company_id = :company_id';
+            $params['company_id'] = (int) $filters['company_id'];
+        }
+
+        if ((int) ($filters['accountant_id'] ?? 0) > 0) {
+            $sql .= ' AND companies.id_contador = :accountant_id';
+            $params['accountant_id'] = (int) $filters['accountant_id'];
+        }
+
+        $statement = Database::getInstance()->getConnection()->prepare($sql);
+        $statement->execute($params);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    public function toolsPrintBatches(): void
+    {
+        $user = $this->requireView(true);
+        if ($user === null) {
+            return;
+        }
+
+        try {
+            $tenantId = $this->tenantId($user);
+            $filters = $this->toolFilters($_GET);
+            $scopeHash = $this->toolPrintScopeHash($filters);
+            $plan = $this->toolPrintTotals($tenantId, $filters);
+            $total = (int) $plan['total'];
+            $batchSize = self::TOOL_PRINT_LIMIT;
+            $batchCount = $this->toolPrintBatchCount($total);
+            $marks = [];
+            foreach ((new BoletoPrintBatchRepository())->marksForScope($tenantId, $scopeHash) as $mark) {
+                $marks[(int) $mark['batch_index']] = $mark;
+            }
+
+            $batches = [];
+            for ($index = 0; $index < $batchCount; $index++) {
+                $itemCount = min($batchSize, $total - ($index * $batchSize));
+                $mark = $marks[$index] ?? null;
+                $batches[] = [
+                    'batch_index' => $index,
+                    'label' => sprintf('%d / %d', $index + 1, $batchCount),
+                    'item_count' => $itemCount,
+                    'printed' => $mark !== null,
+                    'printed_at' => $mark['printed_at'] ?? null,
+                ];
+            }
+
+            $printedCount = count(array_filter($batches, static fn (array $row): bool => !empty($row['printed'])));
+
+            $this->respond(true, [
+                'scope_hash' => $scopeHash,
+                'batch_size' => $batchSize,
+                'total_items' => $total,
+                'batch_count' => $batchCount,
+                'printed_batch_count' => $printedCount,
+                'scan_capped' => (bool) ($plan['scan_capped'] ?? false),
+                'scan_limit' => $plan['scan_limit'],
+                'batches' => $batches,
+                'filters' => $filters,
+            ], $total > 0 ? 'Plano de impressão em lotes carregado.' : 'Nenhum boleto imprimível para os filtros atuais.');
+        } catch (\Throwable $exception) {
+            Logger::write('Erro ao montar plano de impressão em lotes', 'ERROR', [
+                'tenant_id' => $this->tenantId($user),
+                'message' => $exception->getMessage(),
+            ]);
+            $this->respond(false, [], 'Não foi possível montar o plano de impressão em lotes.', 500);
+        }
+    }
+
+    public function toolsPrintBatchMark(): void
+    {
+        $user = $this->requireView(true);
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $payload = $this->jsonPayload();
+        $filters = $this->toolFilters($payload);
+        $expectedHash = $this->toolPrintScopeHash($filters);
+        $scopeHash = preg_replace('/[^a-f0-9]/', '', mb_strtolower((string) ($payload['scope_hash'] ?? ''))) ?? '';
+        if (strlen($scopeHash) !== 64 || !hash_equals($expectedHash, $scopeHash)) {
+            $this->respond(false, [], 'Os filtros mudaram. Recarregue o plano de impressão.', 422);
+            return;
+        }
+
+        $batchIndex = max(0, (int) ($payload['batch_index'] ?? -1));
+        $plan = $this->toolPrintTotals($tenantId, $filters);
+        $batchCount = $this->toolPrintBatchCount((int) $plan['total']);
+        if ($batchIndex >= $batchCount) {
+            $this->respond(false, [], 'Lote de impressão inválido.', 422);
+            return;
+        }
+
+        $itemCount = min(self::TOOL_PRINT_LIMIT, (int) $plan['total'] - ($batchIndex * self::TOOL_PRINT_LIMIT));
+        (new BoletoPrintBatchRepository())->markPrinted(
+            $tenantId,
+            $scopeHash,
+            $batchIndex,
+            (int) ($user['id'] ?? 0),
+            max(0, $itemCount)
+        );
+
+        $this->auditLog('BOLETO_BATCH_PRINT_MARKED', 'boletos', null, [], [
+            'scope_hash' => $scopeHash,
+            'batch_index' => $batchIndex,
+            'item_count' => $itemCount,
+            'filters' => $filters,
+        ], $tenantId);
+
+        $this->respond(true, [
+            'batch_index' => $batchIndex,
+            'printed' => true,
+        ], 'Lote marcado como impresso.');
+    }
+
+    public function toolsPrintBatchClearMarks(): void
+    {
+        $user = $this->requireView(true);
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $payload = $this->jsonPayload();
+        $filters = $this->toolFilters($payload);
+        $expectedHash = $this->toolPrintScopeHash($filters);
+        $scopeHash = preg_replace('/[^a-f0-9]/', '', mb_strtolower((string) ($payload['scope_hash'] ?? ''))) ?? '';
+        if (strlen($scopeHash) !== 64 || !hash_equals($expectedHash, $scopeHash)) {
+            $this->respond(false, [], 'Os filtros mudaram. Recarregue o plano de impressão.', 422);
+            return;
+        }
+
+        $removed = (new BoletoPrintBatchRepository())->clearScope($tenantId, $scopeHash);
+        $this->auditLog('BOLETO_BATCH_PRINT_MARKS_CLEARED', 'boletos', null, [], [
+            'scope_hash' => $scopeHash,
+            'removed' => $removed,
+            'filters' => $filters,
+        ], $tenantId);
+
+        $this->respond(true, ['removed' => $removed], 'Marcações de impressão removidas para este conjunto de filtros.');
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     */
+    private function toolPrintEmptyMessage(array $filters): string
+    {
+        return match ((string) ($filters['email_delivery'] ?? '')) {
+            'without_email' => 'Nenhum boleto em aberto/parcial sem e-mail elegível para envio foi encontrado nos filtros atuais.',
+            'with_email' => 'Nenhum boleto em aberto/parcial com e-mail elegível para envio foi encontrado nos filtros atuais.',
+            default => 'Nenhum boleto em aberto/parcial foi encontrado para os filtros atuais.',
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<int, array<string, mixed>>
+     */
+    private function toolBoletoItems(
+        int $tenantId,
+        array $filters,
+        bool $forPrint,
+        int $limit = self::TOOL_PRINT_LIMIT,
+        int $offset = 0
+    ): array {
+        $limit = max(1, min(self::TOOL_PRINT_SCAN_LIMIT, $limit));
+        $offset = max(0, $offset);
         $sql = 'SELECT boletos.id, boletos.protocol, boletos.status, boletos.amount_paid,
                     boletos.bank_registration_method, boletos.exercise_year,
                     companies.razao_social, companies.cnpj,
+                    companies.email_1, companies.email_2, companies.email_3,
+                    accountants.id AS accountant_id, accountants.status AS accountant_status,
+                    accountants.email AS accountant_general_email,
+                    (SELECT GROUP_CONCAT(ac.email ORDER BY ac.is_primary DESC, ac.id ASC SEPARATOR ",")
+                     FROM accountant_contacts ac
+                     WHERE ac.accountant_id = companies.id_contador
+                       AND ac.tenant_id = companies.tenant_id
+                       AND ac.status = 1
+                       AND ac.email IS NOT NULL
+                       AND ac.email <> "") AS accountant_contact_emails,
                     cities.name AS city_name, cities.uf AS city_uf,
                     accountants.name AS accountant_name,
                     contribution_types.description AS contribution_type_description
@@ -3553,10 +4600,24 @@ final class BoletoController extends Controller
                     AND cities.tenant_id = companies.tenant_id
                 LEFT JOIN accountants ON accountants.id = companies.id_contador
                     AND accountants.tenant_id = companies.tenant_id
+                    AND accountants.deleted_at IS NULL
                 INNER JOIN contribution_types ON contribution_types.id = boletos.contribution_type_id
                     AND contribution_types.tenant_id = boletos.tenant_id
-                WHERE boletos.tenant_id = :tenant_id';
+                INNER JOIN bank_accounts ba ON ba.id = boletos.bank_account_id
+                    AND ba.tenant_id = boletos.tenant_id
+                INNER JOIN bank_branches bb ON bb.id = ba.branch_id
+                    AND bb.tenant_id = boletos.tenant_id
+                INNER JOIN banks bk ON bk.id = bb.bank_id
+                    AND bk.tenant_id = boletos.tenant_id
+                WHERE boletos.tenant_id = :tenant_id
+                    AND boletos.deleted_at IS NULL';
         $params = ['tenant_id' => $tenantId];
+
+        $febraban = (string) ($filters['bank_febraban'] ?? '');
+        if ($febraban !== '') {
+            $sql .= ' AND bk.code_febraban = :febraban_filter';
+            $params['febraban_filter'] = $febraban;
+        }
 
         if ($forPrint && ($filters['status'] ?? '') !== '' && !in_array((string) $filters['status'], ['open', 'partial'], true)) {
             return [];
@@ -3598,9 +4659,14 @@ final class BoletoController extends Controller
             default => 'cities.name ASC, accountants.name ASC, companies.razao_social ASC',
         };
 
-        $sql .= ' ORDER BY ' . $orderBy . ', boletos.id ASC LIMIT 100';
+        $sql .= ' ORDER BY ' . $orderBy . ', boletos.id ASC LIMIT :tool_limit OFFSET :tool_offset';
         $statement = Database::getInstance()->getConnection()->prepare($sql);
-        $statement->execute($params);
+        foreach ($params as $key => $value) {
+            $statement->bindValue(':' . $key, $value);
+        }
+        $statement->bindValue(':tool_limit', $limit, PDO::PARAM_INT);
+        $statement->bindValue(':tool_offset', $offset, PDO::PARAM_INT);
+        $statement->execute();
 
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
@@ -3618,37 +4684,20 @@ final class BoletoController extends Controller
 
     private function fetchBoleto(int $id, int $tenantId): ?array
     {
-        if ($id <= 0) {
-            return null;
-        }
+        return (new BoletoLookupRepository())->find($id, $tenantId);
+    }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT boletos.*,
-                    companies.razao_social,
-                    companies.cnpj,
-                    companies.city_id,
-                    companies.address,
-                    companies.number,
-                    companies.district,
-                    companies.zip_code,
-                    companies.email_1,
-                    cities.name AS city_name,
-                    cities.uf AS city_uf,
-                    contribution_types.description AS contribution_type_description
-             FROM boletos
-             LEFT JOIN companies ON companies.id = boletos.company_id
-                AND companies.tenant_id = boletos.tenant_id
-             LEFT JOIN cities ON cities.id = companies.city_id
-                AND cities.tenant_id = companies.tenant_id
-             LEFT JOIN contribution_types ON contribution_types.id = boletos.contribution_type_id
-                AND contribution_types.tenant_id = boletos.tenant_id
-             WHERE boletos.id = :id AND boletos.tenant_id = :tenant_id
-             LIMIT 1'
-        );
-        $statement->execute(['id' => $id, 'tenant_id' => $tenantId]);
-        $row = $statement->fetch(PDO::FETCH_ASSOC);
+    /** @param array<string, mixed> $boleto */
+    private function boletoRemovedFromPlatform(array $boleto): bool
+    {
+        $deletedAt = $boleto['deleted_at'] ?? null;
 
-        return $row !== false ? $row : null;
+        return $deletedAt !== null && (string) $deletedAt !== '';
+    }
+
+    private function isApiRegisteredBoleto(array $boleto): bool
+    {
+        return (string) ($boleto['bank_registration_method'] ?? '') === 'api';
     }
 
     private function fetchCnabAccount(int $id, int $tenantId, bool $lock = false): ?array
@@ -3660,12 +4709,17 @@ final class BoletoController extends Controller
         $sql = 'SELECT bank_accounts.id, bank_accounts.tenant_id,
                     bank_accounts.number AS account_number,
                     bank_accounts.digit AS account_digit,
-                    bank_accounts.agreement_code, bank_accounts.wallet_code,
-                    bank_accounts.wallet_variation, bank_accounts.next_batch_number,
+                    bank_accounts.agreement_code, bank_accounts.sicoob_contract,
+                    bank_accounts.wallet_code, bank_accounts.wallet_variation,
+                    bank_accounts.next_batch_number,
                     bank_accounts.next_boleto_number, bank_accounts.status,
                     bank_accounts.account_type, bank_accounts.boleto_registration_enabled,
                     bank_accounts.bolepix_enabled, bank_accounts.pix_key, bank_accounts.pix_key_type,
                     bank_accounts.pix_expiration_seconds,
+                    bank_accounts.caixa_sitcs_enabled, bank_accounts.caixa_sitcs_entity_type,
+                    bank_accounts.caixa_sitcs_union_code_5, bank_accounts.caixa_sitcs_union_digit,
+                    bank_accounts.caixa_sitcs_payment_type,
+                    bank_accounts.caixa_sitcs_min_amount, bank_accounts.caixa_sitcs_max_amount,
                     bank_branches.code AS branch_code, bank_branches.digit AS branch_digit,
                     banks.code_febraban AS bank_code_febraban, banks.name AS bank_name,
                     tenants.name AS tenant_name, tenants.cnpj AS tenant_document
@@ -3726,7 +4780,11 @@ final class BoletoController extends Controller
             'SELECT cnab_remittance_items.id,
                     cnab_remittance_items.remittance_file_id,
                     cnab_remittance_items.boleto_id,
-                    cnab_remittance_items.nosso_numero,
+                    CASE
+                        WHEN boletos.nosso_numero IS NOT NULL AND boletos.nosso_numero <> "" THEN boletos.nosso_numero
+                        WHEN cnab_remittance_items.nosso_numero REGEXP "^0+$" THEN ""
+                        ELSE cnab_remittance_items.nosso_numero
+                    END AS nosso_numero,
                     cnab_remittance_items.amount,
                     cnab_remittance_items.due_date,
                     cnab_remittance_items.status AS item_status,
@@ -3886,87 +4944,25 @@ final class BoletoController extends Controller
 
     private function fetchSecondCopyBoleto(int $id, int $tenantId): ?array
     {
-        if ($id <= 0) {
-            return null;
-        }
+        return (new BoletoLookupRepository())->secondCopy($id, $tenantId);
+    }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT boletos.*,
-                    companies.razao_social, companies.nome_fantasia, companies.cnpj,
-                    companies.address, companies.number, companies.district, companies.complement,
-                    companies.zip_code, companies.city_id,
-                    accountants.id AS accountant_id,
-                    accountants.name AS accountant_name,
-                    cities.name AS city_name, cities.uf AS city_uf,
-                    contribution_types.description AS contribution_type_description,
-                    contribution_types.fine_percent, contribution_types.monthly_interest_percent,
-                    contribution_types.instruction_1, contribution_types.instruction_2,
-                    contribution_types.instruction_3, contribution_types.instruction_4,
-                    bank_accounts.number AS bank_account_number,
-                    bank_accounts.digit AS bank_account_digit,
-                    bank_accounts.agreement_code, bank_accounts.wallet_code,
-                    bank_accounts.wallet_variation, bank_accounts.purpose AS bank_account_purpose,
-                    bank_branches.code AS branch_code, bank_branches.digit AS branch_digit,
-                    banks.code_febraban AS bank_code_febraban, banks.name AS bank_name,
-                    tenants.name AS tenant_name, tenants.cnpj AS tenant_document,
-                    tenants.address AS tenant_address, tenants.address_number AS tenant_address_number,
-                    tenants.address_complement AS tenant_address_complement,
-                    tenants.district AS tenant_district, tenants.city AS tenant_city,
-                    tenants.state AS tenant_state, tenants.zip_code AS tenant_zip_code,
-                    tenants.phone AS tenant_phone, tenants.fax AS tenant_fax,
-                    tenants.site AS tenant_site,
-                    tenants.codigo_sindical AS tenant_union_code,
-                    tenants.email AS tenant_email,
-                    tenants.contribution_email AS tenant_contribution_email,
-                    COALESCE(tenants.logo_boleto, tenants.logo_report, tenants.logo) AS tenant_logo,
-                    CASE
-                        WHEN boleto_print_templates.template_key IS NOT NULL THEN tenant_boleto_settings.template_key
-                        ELSE "legacy_a4"
-                    END AS boleto_template_key,
-                    tenant_boleto_settings.primary_color AS boleto_primary_color,
-                    tenant_boleto_settings.header_note AS boleto_header_note,
-                    tenant_boleto_settings.footer_text AS boleto_footer_text,
-                    COALESCE(tenant_boleto_settings.show_logo, 1) AS boleto_show_logo,
-                    COALESCE(tenant_boleto_settings.show_union_code, 1) AS boleto_show_union_code,
-                    COALESCE(tenant_boleto_settings.show_contribution_email, 1) AS boleto_show_contribution_email,
-                    contribution_type_boleto_settings.intro_text AS boleto_intro_text,
-                    contribution_type_boleto_settings.late_payment_text AS boleto_late_payment_text,
-                    contribution_type_boleto_settings.after_table_text AS boleto_after_table_text,
-                    COALESCE(
-                        contribution_type_boleto_settings.bank_instruction_table_text,
-                        "SEGUIR TABELA DE CONTRIBUIÇÃO PARA PAGAMENTO"
-                    ) AS boleto_bank_instruction_table_text,
-                    COALESCE(contribution_type_boleto_settings.show_rates_table, 1) AS boleto_show_rates_table
-             FROM boletos
-             INNER JOIN companies ON companies.id = boletos.company_id
-                AND companies.tenant_id = boletos.tenant_id
-             INNER JOIN tenants ON tenants.id = boletos.tenant_id
-             LEFT JOIN tenant_boleto_settings ON tenant_boleto_settings.tenant_id = boletos.tenant_id
-             LEFT JOIN boleto_print_templates
-                ON boleto_print_templates.template_key = tenant_boleto_settings.template_key
-               AND boleto_print_templates.status = 1
-             LEFT JOIN contribution_type_boleto_settings
-                ON contribution_type_boleto_settings.contribution_type_id = boletos.contribution_type_id
-               AND contribution_type_boleto_settings.tenant_id = boletos.tenant_id
-             LEFT JOIN cities ON cities.id = companies.city_id
-                AND cities.tenant_id = companies.tenant_id
-             LEFT JOIN accountants ON accountants.id = companies.id_contador
-                AND accountants.tenant_id = companies.tenant_id
-             INNER JOIN contribution_types ON contribution_types.id = boletos.contribution_type_id
-                AND contribution_types.tenant_id = boletos.tenant_id
-             INNER JOIN bank_accounts ON bank_accounts.id = boletos.bank_account_id
-                AND bank_accounts.tenant_id = boletos.tenant_id
-             INNER JOIN bank_branches ON bank_branches.id = bank_accounts.branch_id
-                AND bank_branches.tenant_id = boletos.tenant_id
-             INNER JOIN banks ON banks.id = bank_branches.bank_id
-                AND banks.tenant_id = boletos.tenant_id
-             WHERE boletos.id = :id AND boletos.tenant_id = :tenant_id
-             LIMIT 1'
+    /**
+     * @return array{base_amount: float, fine_amount: float, interest_amount: float, total_amount: float, days_late: int}
+     */
+    private function paymentCharges(array $boleto, string $paidAt, int $tenantId): array
+    {
+        $typeRules = $this->fetchChargeRules((int) $boleto['contribution_type_id'], $tenantId);
+
+        return (new CalculationService())->calculateCharges(
+            (float) $boleto['amount_original'],
+            new DateTimeImmutable((string) $boleto['due_date']),
+            new DateTimeImmutable($paidAt),
+            (float) $typeRules['fine_percent'],
+            (float) $typeRules['monthly_interest_percent'],
+            $tenantId,
+            isset($boleto['city_id']) ? (int) $boleto['city_id'] : null
         );
-        $statement->execute(['id' => $id, 'tenant_id' => $tenantId]);
-        $row = $statement->fetch(PDO::FETCH_ASSOC);
-
-        return $row !== false ? $row : null;
     }
 
     private function secondCopyData(int $id, int $tenantId, string $referenceDate, bool $json = true): ?array
@@ -4012,7 +5008,8 @@ final class BoletoController extends Controller
             'rates_table' => $this->fetchBoletoRatesTable(
                 (int) $boleto['tenant_id'],
                 (int) $boleto['contribution_type_id'],
-                (int) $boleto['exercise_year']
+                (int) $boleto['exercise_year'],
+                (int) ($boleto['contribution_rate_id'] ?? 0)
             ),
         ];
     }
@@ -4042,6 +5039,262 @@ final class BoletoController extends Controller
         return $row !== false ? $row : null;
     }
 
+    /**
+     * @param array<string, mixed> $type
+     */
+    private function validateBankingReadinessForGeneration(int $tenantId, array $type, string $registrationMode): ?string
+    {
+        $bankAccountId = (int) ($type['bank_account_id'] ?? 0);
+        $account = $this->fetchCnabAccount($bankAccountId, $tenantId);
+
+        if ($account === null) {
+            return 'Conta bancária ativa não encontrada para este tipo de contribuição.';
+        }
+
+        if (!$this->canRegisterBoletosWithAccount($account)) {
+            return 'A conta bancária deste tipo está marcada como sem registro bancário. Ajuste a conta em Cadastros Base > Contas Bancárias antes de gerar boletos.';
+        }
+
+        if ($registrationMode === 'cnab') {
+            try {
+                $provider = ProviderFactory::forCnab($account);
+                $provider->validateRemittanceAccount($account);
+                return null;
+            } catch (Throwable $exception) {
+                return 'Esta conta não está pronta para remessa CNAB: ' . $exception->getMessage();
+            }
+        }
+
+        $febraban = BankProviderRegistry::normalizeFebraban((string) ($account['bank_code_febraban'] ?? ''));
+        $expectedProvider = BankProviderRegistry::apiProviderForFebraban($febraban);
+
+        if ($expectedProvider === null) {
+            return sprintf(
+                'O banco FEBRABAN %s não possui registro por API configurável. Se houver CNAB para este banco, escolha a opção de remessa CNAB.',
+                $febraban
+            );
+        }
+
+        $credentials = $this->fetchBankApiCredentialForGeneration($bankAccountId);
+        if ($credentials === null) {
+            return sprintf(
+                'Não é possível gerar boletos por API. Configure as credenciais %s em Configurações > Integrações Bancárias ou escolha geração para remessa CNAB quando aplicável.',
+                BankProviderRegistry::providerLabel($expectedProvider)
+            );
+        }
+
+        if ((string) ($credentials['provider'] ?? '') !== $expectedProvider) {
+            return sprintf(
+                'A credencial bancária da conta está como %s, mas o banco FEBRABAN %s exige %s.',
+                (string) ($credentials['provider'] ?? 'não informado'),
+                $febraban,
+                BankProviderRegistry::providerLabel($expectedProvider)
+            );
+        }
+
+        $status = (string) ($credentials['status'] ?? '');
+        if (!in_array($status, ['configured', 'testing', 'active'], true)) {
+            return sprintf(
+                'A credencial %s não está ativa para geração. Status atual: %s. Revise Configurações > Integrações Bancárias.',
+                BankProviderRegistry::providerLabel($expectedProvider),
+                $status !== '' ? $status : 'não informado'
+            );
+        }
+
+        return null;
+    }
+
+    /** @param array<string, mixed> $type */
+    private function requiresSicoobPayerValidation(int $tenantId, array $type): bool
+    {
+        $bankAccountId = (int) ($type['bank_account_id'] ?? 0);
+        $account = $this->fetchCnabAccount($bankAccountId, $tenantId);
+        if ($account === null) {
+            return false;
+        }
+
+        $febraban = BankProviderRegistry::normalizeFebraban((string) ($account['bank_code_febraban'] ?? ''));
+        if ($febraban !== BankProviderRegistry::FEBRABAN_SICOOB) {
+            return false;
+        }
+
+        $credentials = $this->fetchBankApiCredentialForGeneration($bankAccountId);
+
+        return $credentials !== null
+            && (string) ($credentials['provider'] ?? '') === BankProviderRegistry::PROVIDER_SICOOB_API;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $companies
+     * @return list<array{company_id:int,razao_social:string,cnpj:string,issues:list<array{code:string,label:string,field:string}>}>
+     */
+    private function invalidSicoobPayers(array $companies): array
+    {
+        $readiness = new CompanyBankingReadinessService();
+        $invalid = [];
+
+        foreach ($companies as $company) {
+            $issues = $readiness->validateSicoobBoletoPayer($company);
+            if ($issues === []) {
+                continue;
+            }
+
+            $invalid[] = [
+                'company_id' => (int) ($company['id'] ?? 0),
+                'razao_social' => (string) ($company['razao_social'] ?? ''),
+                'cnpj' => DataMasker::maskDocument((string) ($company['cnpj'] ?? '')),
+                'issues' => $issues,
+            ];
+        }
+
+        return $invalid;
+    }
+
+    /**
+     * @param list<array{company_id:int,razao_social:string,cnpj:string,issues:list<array<string,mixed>>}> $invalidCompanies
+     * @return list<array{company_id:int,razao_social:string,cnpj:string,issues:list<array<string,mixed>>}>
+     */
+    private function formatEligibilityInvalidCompanies(array $invalidCompanies): array
+    {
+        return array_map(static function (array $company): array {
+            $company['cnpj'] = DataMasker::maskDocument((string) ($company['cnpj'] ?? ''));
+            $company['issues'] = array_map(static function (array $issue): array {
+                return array_filter([
+                    'code' => (string) ($issue['code'] ?? ''),
+                    'label' => (string) ($issue['label'] ?? 'Pendência cadastral'),
+                    'field' => (string) ($issue['field'] ?? ''),
+                    'flag' => (string) ($issue['flag'] ?? ''),
+                    'bank_code' => (string) ($issue['bank_code'] ?? ''),
+                ], static fn ($value): bool => $value !== '');
+            }, $company['issues'] ?? []);
+
+            return $company;
+        }, $invalidCompanies);
+    }
+
+    /**
+     * @param array<string, mixed> $type
+     * @param array<string, mixed> $account
+     * @param array<int, array<string, mixed>> $companies
+     * @return array{
+     *     valid_company_ids:list<int>,
+     *     valid_count:int,
+     *     invalid_companies:list<array{company_id:int,razao_social:string,cnpj:string,issues:list<array<string,mixed>>}>
+     * }
+     */
+    private function sitcsGenerationEligibility(
+        int $tenantId,
+        array $type,
+        array $account,
+        int $contributionTypeId,
+        int $exerciseYear,
+        string $dueDate,
+        array $companies
+    ): array {
+        $pdo = Database::getInstance()->getConnection();
+        $calculator = new CalculationService();
+        $repository = new BoletoGenerationRepository();
+        $eligibility = new BankingEligibilityService();
+        $issuesByCompany = [];
+        $candidateCompanies = [];
+        $validCompanyIds = [];
+
+        foreach ($companies as $company) {
+            $companyId = (int) ($company['id'] ?? 0);
+            if ($companyId <= 0) {
+                continue;
+            }
+
+            $calculation = $calculator->calculate($companyId, $contributionTypeId, $exerciseYear, $pdo, $tenantId);
+            if ($calculation === null) {
+                continue;
+            }
+
+            $rateId = (int) ($calculation['rate']['id'] ?? 0);
+            if ($rateId <= 0 || $repository->hasExistingBoleto($tenantId, $companyId, $contributionTypeId, $exerciseYear, $rateId, (int) $type['bank_account_id'])) {
+                continue;
+            }
+
+            $candidateCompanies[] = $company;
+            $issues = $eligibility->validate(
+                BankingEligibilityService::PROVIDER_CAIXA_SITCS,
+                $company,
+                $account,
+                $exerciseYear,
+                $dueDate,
+                $calculation
+            );
+            $issuesByCompany[$companyId] = $issues;
+            if ($issues === []) {
+                $validCompanyIds[] = $companyId;
+            }
+        }
+
+        $eligibility->syncQualityFlags($pdo, $tenantId, BankingEligibilityService::PROVIDER_CAIXA_SITCS, $candidateCompanies, $issuesByCompany);
+
+        return [
+            'valid_company_ids' => $validCompanyIds,
+            'valid_count' => count($validCompanyIds),
+            'invalid_companies' => $this->formatEligibilityInvalidCompanies($eligibility->invalidCompanies($candidateCompanies, $issuesByCompany)),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $type
+     * @param array<int, array<string, mixed>> $companies
+     * @return array<int, array<string, mixed>>
+     */
+    private function companiesRequiringBankRegistrationValidation(
+        int $tenantId,
+        array $type,
+        int $contributionTypeId,
+        int $exerciseYear,
+        array $companies
+    ): array {
+        $pdo = Database::getInstance()->getConnection();
+        $calculator = new CalculationService();
+        $repository = new BoletoGenerationRepository();
+        $bankAccountId = (int) ($type['bank_account_id'] ?? 0);
+        $candidates = [];
+
+        foreach ($companies as $company) {
+            $calculation = $calculator->calculate((int) $company['id'], $contributionTypeId, $exerciseYear, $pdo, $tenantId);
+            if ($calculation === null) {
+                continue;
+            }
+
+            $rateId = (int) ($calculation['rate']['id'] ?? 0);
+            if ($rateId <= 0 || $repository->hasExistingBoleto($tenantId, (int) $company['id'], $contributionTypeId, $exerciseYear, $rateId, $bankAccountId)) {
+                continue;
+            }
+
+            $candidates[] = $company;
+        }
+
+        return $candidates;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function fetchBankApiCredentialForGeneration(int $bankAccountId): ?array
+    {
+        if ($bankAccountId <= 0) {
+            return null;
+        }
+
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT provider, status
+             FROM bank_api_credentials
+             WHERE bank_account_id = :bank_account_id
+             LIMIT 1'
+        );
+        $statement->execute(['bank_account_id' => $bankAccountId]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+
+        return $row !== false ? $row : null;
+    }
+
     private function fetchChargeRules(int $typeId, int $tenantId): array
     {
         $statement = Database::getInstance()->getConnection()->prepare(
@@ -4061,99 +5314,6 @@ final class BoletoController extends Controller
             'fine_percent' => (float) ($row['fine_percent'] ?? 0),
             'monthly_interest_percent' => (float) ($row['monthly_interest_percent'] ?? 0),
         ];
-    }
-
-    private function activeCompanies(int $tenantId): array
-    {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, cnpj, razao_social, capital_social, id_contador AS accountant_id
-             FROM companies
-             WHERE tenant_id = :tenant_id
-                AND status = 1
-                AND certificate_blocked = 0
-                AND capital_social IS NOT NULL
-             ORDER BY razao_social ASC'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-
-        return $statement->fetchAll(PDO::FETCH_ASSOC);
-    }
-
-    private function activeAccountants(int $tenantId): array
-    {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, name, document, email
-             FROM accountants
-             WHERE tenant_id = :tenant_id
-                AND status = 1
-             ORDER BY name ASC'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-
-        return $statement->fetchAll(PDO::FETCH_ASSOC);
-    }
-
-    private function contributionTypeYears(int $tenantId): array
-    {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT contribution_type_id, exercise_year
-             FROM contribution_rates
-             WHERE tenant_id = :tenant_id
-                AND status = 1
-             GROUP BY contribution_type_id, exercise_year
-             ORDER BY exercise_year DESC'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-
-        $years = [];
-        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $typeId = (string) (int) $row['contribution_type_id'];
-            $years[$typeId] ??= [];
-            $years[$typeId][] = (int) $row['exercise_year'];
-        }
-
-        return $years;
-    }
-
-    private function activeContributionTypes(int $tenantId): array
-    {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT contribution_types.id, contribution_types.description,
-                    contribution_types.periodicity, contribution_types.calculation_strategy,
-                    contribution_types.is_required_for_certificate, contribution_types.bank_account_id,
-                    bank_accounts.number AS bank_account_number,
-                    bank_accounts.digit AS bank_account_digit,
-                    bank_accounts.agreement_code, bank_accounts.wallet_code,
-                    bank_accounts.wallet_variation,
-                    bank_branches.code AS branch_code,
-                    banks.code_febraban AS bank_code_febraban,
-                    banks.name AS bank_name,
-                    banks.code_febraban AS cnab_support_code,
-                    CASE WHEN bac.id IS NOT NULL AND bac.status IN ("configured","testing","active") THEN 1 ELSE 0 END AS has_api_credentials
-             FROM contribution_types
-             INNER JOIN bank_accounts ON bank_accounts.id = contribution_types.bank_account_id
-                AND bank_accounts.tenant_id = contribution_types.tenant_id
-                AND bank_accounts.status = 1
-                AND bank_accounts.account_type <> "unused"
-             INNER JOIN bank_branches ON bank_branches.id = bank_accounts.branch_id
-                AND bank_branches.tenant_id = contribution_types.tenant_id
-                AND bank_branches.status = 1
-             INNER JOIN banks ON banks.id = bank_branches.bank_id
-                AND banks.tenant_id = contribution_types.tenant_id
-                AND banks.status = 1
-             LEFT JOIN bank_api_credentials bac ON bac.bank_account_id = bank_accounts.id
-             WHERE contribution_types.tenant_id = :tenant_id
-                AND contribution_types.status = 1
-             ORDER BY contribution_types.description ASC'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-
-        return array_map(static function (array $row): array {
-            $row['cnab_supported'] = BankProviderRegistry::supportsCnab((string) ($row['cnab_support_code'] ?? '')) ? 1 : 0;
-            unset($row['cnab_support_code']);
-
-            return $row;
-        }, $statement->fetchAll(PDO::FETCH_ASSOC));
     }
 
     private function processReturnItems(array $items, int $returnFileId, int $tenantId, int $bankAccountId, PDO $pdo): array
@@ -4179,24 +5339,84 @@ final class BoletoController extends Controller
         return $summary;
     }
 
+    private function processSitcsLogItems(array $items, int $returnFileId, int $tenantId, int $bankAccountId, PDO $pdo): array
+    {
+        $summary = [
+            'total_items' => 0,
+            'total_divergent' => 0,
+            'total_ignored' => 0,
+        ];
+
+        foreach ($items as $item) {
+            $summary['total_items']++;
+            $boleto = $this->findBoletoForReturn(
+                $tenantId,
+                (string) ($item['nosso_numero'] ?? ''),
+                (string) ($item['protocol'] ?? ''),
+                (string) ($item['company_identifier'] ?? '')
+            );
+            $accepted = !empty($item['accepted']);
+            $status = $accepted ? 'ignored' : 'divergent';
+            $message = $accepted
+                ? 'Guia SITCS aceita na pré-crítica Caixa. Aguarde retorno D+1 para confirmação/liquidação.'
+                : 'Guia SITCS rejeitada na pré-crítica Caixa: ' . (string) ($item['occurrence_description'] ?? 'rejeição não informada');
+
+            if ($boleto !== null && (int) ($boleto['bank_account_id'] ?? 0) !== $bankAccountId) {
+                $status = 'divergent';
+                $message = 'Guia localizada pertence a outra conta bancária.';
+            }
+
+            if ($boleto !== null && $this->boletoRemovedFromPlatform($boleto)) {
+                $status = 'ignored';
+                $message = 'Boleto removido da plataforma; título no banco não foi alterado.';
+            } elseif ($accepted && $status === 'ignored' && $boleto !== null) {
+                $this->registerSitcsNossoNumero($boleto, (string) ($item['nosso_numero'] ?? ''), $tenantId, $pdo);
+            }
+
+            $this->insertReturnItem($returnFileId, $tenantId, $boleto, $item, $status, $message, $pdo);
+            $summary[$status === 'ignored' ? 'total_ignored' : 'total_divergent']++;
+        }
+
+        return $summary;
+    }
+
     private function applyReturnItem(array $item, int $returnFileId, int $tenantId, int $bankAccountId, PDO $pdo): string
     {
         $nossoNumero = (string) ($item['nosso_numero'] ?? '');
         $protocol = trim((string) ($item['protocol'] ?? ''));
+        $companyIdentifier = trim((string) ($item['company_identifier'] ?? ''));
         $paidAmount = round((float) ($item['paid_amount'] ?? 0), 2);
+        $netCreditAmount = $this->nullableMoney($item['net_credit_amount'] ?? null);
+        $distributionAmount = $netCreditAmount !== null
+            ? round(max(0.0, $paidAmount - $netCreditAmount), 2)
+            : round((float) ($item['distribution_amount'] ?? 0), 2);
         $paidAt = trim((string) ($item['paid_at'] ?? ''));
-        $boleto = $this->findBoletoForReturn($tenantId, $nossoNumero, $protocol);
+        $boleto = $this->findBoletoForReturn($tenantId, $nossoNumero, $protocol, $companyIdentifier);
         $occurrenceCode = (string) ($item['occurrence_code'] ?? '');
         $status = 'divergent';
         $message = '';
         $instructionResult = null;
 
-        if ($nossoNumero === '') {
-            $message = 'Nosso número ausente no retorno.';
+        if ($nossoNumero === '' && $protocol === '' && $companyIdentifier === '') {
+            $message = 'Retorno sem Nosso Número, protocolo ou identificador interno da guia.';
         } elseif ($boleto === null) {
             $message = 'Boleto não localizado pelo nosso número/protocolo.';
         } elseif ((int) $boleto['bank_account_id'] !== $bankAccountId) {
             $message = 'Boleto localizado pertence a outra conta bancária.';
+        } elseif ($this->boletoRemovedFromPlatform($boleto)) {
+            $status = 'ignored';
+            $message = 'Boleto removido da plataforma; baixa não aplicada e o título no banco não foi alterado.';
+        } elseif (in_array($occurrenceCode, ['02', '03'], true)) {
+            $status = $occurrenceCode === '02' ? 'ignored' : 'divergent';
+            if ($occurrenceCode === '02') {
+                $this->registerSitcsNossoNumero($boleto, $nossoNumero, $tenantId, $pdo);
+                $message = 'Entrada confirmada pela Caixa. Nosso Número oficial registrado; boleto aguarda liquidação.';
+            } else {
+                $description = trim((string) ($item['occurrence_description'] ?? ''));
+                $message = $description !== ''
+                    ? $description
+                    : 'Entrada rejeitada pela Caixa.';
+            }
         } elseif (($pendingInstruction = $this->fetchPendingInstructionForBoleto((int) $boleto['id'], $tenantId)) !== null) {
             $status = 'ignored';
             $instructionResult = in_array($occurrenceCode, ['09', '10'], true) ? 'confirmed' : 'rejected';
@@ -4205,13 +5425,29 @@ final class BoletoController extends Controller
                 : 'Instrução bancária rejeitada/sem confirmação pelo retorno.';
         } elseif ($paidAmount <= 0 || !$this->validDate($paidAt)) {
             $message = 'Valor pago ou data de pagamento inválidos.';
-        } elseif ((string) $boleto['status'] === 'cancelled') {
-            $message = 'Boleto cancelado não recebe baixa automática.';
+        } elseif (in_array((string) $boleto['status'], ['cancelled', 'voided'], true)) {
+            $message = (string) $boleto['status'] === 'voided'
+                ? 'Boleto desconsiderado não recebe baixa automática.'
+                : 'Boleto cancelado não recebe baixa automática.';
         } elseif ((string) $boleto['status'] === 'paid') {
             $status = 'ignored';
             $message = 'Boleto já estava quitado.';
         } else {
-            $status = $this->applyBankPayment($boleto, $paidAmount, $paidAt, $returnFileId, $tenantId, $pdo);
+            if ((string) ($boleto['bank_registration_method'] ?? '') === 'caixa_sitcs') {
+                $this->registerSitcsNossoNumero($boleto, $nossoNumero, $tenantId, $pdo);
+            }
+
+            $status = $this->applyBankPayment(
+                $boleto,
+                $paidAmount,
+                $paidAt,
+                $returnFileId,
+                $tenantId,
+                $pdo,
+                $occurrenceCode,
+                $netCreditAmount,
+                $distributionAmount
+            );
             $message = $status === 'applied' ? 'Baixa bancária aplicada.' : 'Pagamento bancário parcial aplicado.';
         }
 
@@ -4277,7 +5513,17 @@ final class BoletoController extends Controller
         return $status;
     }
 
-    private function applyBankPayment(array $boleto, float $paidAmount, string $paidAt, int $returnFileId, int $tenantId, PDO $pdo): string
+    private function applyBankPayment(
+        array $boleto,
+        float $paidAmount,
+        string $paidAt,
+        int $returnFileId,
+        int $tenantId,
+        PDO $pdo,
+        string $occurrenceCode = '',
+        ?float $sitcsNetCreditAmount = null,
+        float $sitcsDistributionAmount = 0.0
+    ): string
     {
         $typeRules = $this->fetchChargeRules((int) $boleto['contribution_type_id'], $tenantId);
         $charges = (new CalculationService())->calculateCharges(
@@ -4291,18 +5537,30 @@ final class BoletoController extends Controller
         );
         $existingPaid = (float) ($boleto['amount_paid'] ?? 0);
         $totalPaid = round($existingPaid + $paidAmount, 2);
-        $newStatus = $totalPaid >= (float) $charges['total_amount'] ? 'paid' : 'partial';
+        $isSitcsLiquidation = (string) ($boleto['bank_registration_method'] ?? '') === 'caixa_sitcs'
+            && in_array($occurrenceCode, ['06', '17'], true);
+        $sitcsNetCreditAmount = $isSitcsLiquidation ? $sitcsNetCreditAmount : null;
+        $sitcsDistributionAmount = $isSitcsLiquidation
+            ? round(max(0.0, $sitcsDistributionAmount), 2)
+            : 0.0;
+        $newStatus = $isSitcsLiquidation || $totalPaid >= (float) $charges['total_amount'] ? 'paid' : 'partial';
 
         $pdo->prepare(
             'UPDATE boletos
-             SET amount_paid = :amount_paid, paid_at = :paid_at, payment_source = "bank_return",
+             SET amount_paid = :amount_paid,
+                 sitcs_net_credit_amount = :sitcs_net_credit_amount,
+                 sitcs_distribution_amount = :sitcs_distribution_amount,
+                 paid_at = :paid_at, payment_source = "bank_return",
                  payment_notes = :payment_notes, status = :status,
                  fine_amount = :fine_amount, interest_amount = :interest_amount,
                  total_due_amount = :total_due_amount, days_late = :days_late,
+                 bank_fee = COALESCE(NULLIF(boletos.bank_fee, 0), (SELECT boleto_fee FROM bank_accounts ba WHERE ba.id = boletos.bank_account_id AND ba.tenant_id = boletos.tenant_id LIMIT 1)),
                  charges_calculated_at = NOW()
-             WHERE id = :id AND tenant_id = :tenant_id'
+             WHERE id = :id AND tenant_id = :tenant_id AND deleted_at IS NULL'
         )->execute([
             'amount_paid' => $totalPaid,
+            'sitcs_net_credit_amount' => $sitcsNetCreditAmount,
+            'sitcs_distribution_amount' => $sitcsDistributionAmount,
             'paid_at' => $paidAt,
             'payment_notes' => mb_substr('Retorno CNAB #' . $returnFileId, 0, 255),
             'status' => $newStatus,
@@ -4448,7 +5706,7 @@ final class BoletoController extends Controller
                 'UPDATE boletos
                  SET status = "cancelled", payment_source = "bank_instruction",
                      payment_notes = :payment_notes
-                 WHERE id = :id AND tenant_id = :tenant_id'
+                 WHERE id = :id AND tenant_id = :tenant_id AND deleted_at IS NULL'
             )->execute([
                 'payment_notes' => mb_substr('Cancelamento confirmado por retorno CNAB item #' . $returnItemId, 0, 255),
                 'id' => (int) $boleto['id'],
@@ -4479,11 +5737,13 @@ final class BoletoController extends Controller
         $pdo->prepare(
             'INSERT INTO cnab_return_items
                 (tenant_id, return_file_id, boleto_id, nosso_numero, protocol,
-                 paid_amount, paid_at, occurrence_code, occurrence_description, status, message,
+                 paid_amount, gross_paid_amount, net_credit_amount, distribution_amount,
+                 paid_at, occurrence_code, occurrence_description, status, message,
                  resolution_status)
              VALUES
                 (:tenant_id, :return_file_id, :boleto_id, :nosso_numero, :protocol,
-                 :paid_amount, :paid_at, :occurrence_code, :occurrence_description, :status, :message,
+                 :paid_amount, :gross_paid_amount, :net_credit_amount, :distribution_amount,
+                 :paid_at, :occurrence_code, :occurrence_description, :status, :message,
                  :resolution_status)'
         )->execute([
             'tenant_id' => $tenantId,
@@ -4492,6 +5752,11 @@ final class BoletoController extends Controller
             'nosso_numero' => (string) ($item['nosso_numero'] ?? ''),
             'protocol' => trim((string) ($item['protocol'] ?? '')) !== '' ? trim((string) $item['protocol']) : null,
             'paid_amount' => round((float) ($item['paid_amount'] ?? 0), 2),
+            'gross_paid_amount' => isset($item['gross_paid_amount'])
+                ? round((float) $item['gross_paid_amount'], 2)
+                : round((float) ($item['paid_amount'] ?? 0), 2),
+            'net_credit_amount' => $this->nullableMoney($item['net_credit_amount'] ?? null),
+            'distribution_amount' => round((float) ($item['distribution_amount'] ?? 0), 2),
             'paid_at' => $this->validDate((string) ($item['paid_at'] ?? '')) ? (string) $item['paid_at'] : null,
             'occurrence_code' => (string) ($item['occurrence_code'] ?? ''),
             'occurrence_description' => (string) ($item['occurrence_description'] ?? ''),
@@ -4503,14 +5768,24 @@ final class BoletoController extends Controller
         return (int) $pdo->lastInsertId();
     }
 
-    private function findBoletoForReturn(int $tenantId, string $nossoNumero, string $protocol = ''): ?array
+    private function findBoletoForReturn(int $tenantId, string $nossoNumero, string $protocol = '', string $companyIdentifier = ''): ?array
     {
+        $nossoNumero = $this->normalizeReturnNossoNumero($nossoNumero);
+
         if ($nossoNumero !== '') {
             $boleto = $this->findSingleBoletoForReturn($tenantId, '(boletos.nosso_numero = :nosso_numero OR LPAD(boletos.nosso_numero, 20, "0") = :nosso_numero_padded)', [
                 'tenant_id' => $tenantId,
                 'nosso_numero' => $nossoNumero,
                 'nosso_numero_padded' => $nossoNumero,
             ]);
+
+            if ($boleto !== null) {
+                return $boleto;
+            }
+        }
+
+        if ($companyIdentifier !== '') {
+            $boleto = $this->findBoletoForSitcsCompanyIdentifier($tenantId, $companyIdentifier);
 
             if ($boleto !== null) {
                 return $boleto;
@@ -4544,13 +5819,133 @@ final class BoletoController extends Controller
         return count($rows) === 1 ? $rows[0] : null;
     }
 
-    private function eligibleRemittanceBoletos(int $tenantId, int $bankAccountId, array $boletoIds = [], bool $lock = false): array
+    private function findBoletoForSitcsCompanyIdentifier(int $tenantId, string $companyIdentifier): ?array
     {
+        if (!preg_match('/^0*(\d+)\/0*(\d+)\/0*(\d+)$/', trim($companyIdentifier), $matches)) {
+            return null;
+        }
+
+        return $this->findSingleBoletoForReturn($tenantId, 'boletos.id = :boleto_id AND boletos.company_id = :company_id AND boletos.exercise_year = :exercise_year', [
+            'tenant_id' => $tenantId,
+            'boleto_id' => (int) $matches[1],
+            'company_id' => (int) $matches[2],
+            'exercise_year' => (int) $matches[3],
+        ]);
+    }
+
+    private function normalizeReturnNossoNumero(string $nossoNumero): string
+    {
+        $digits = preg_replace('/\D+/', '', $nossoNumero) ?? '';
+        $normalized = ltrim($digits, '0');
+
+        return $normalized !== '' ? $normalized : '';
+    }
+
+    private function registerSitcsNossoNumero(array $boleto, string $nossoNumero, int $tenantId, PDO $pdo): void
+    {
+        $nossoNumero = $this->normalizeReturnNossoNumero($nossoNumero);
+
+        if ($nossoNumero === '') {
+            return;
+        }
+
+        $existingNossoNumero = trim((string) ($boleto['nosso_numero'] ?? ''));
+        $barcode = $this->sitcsBarcodeForBoleto($boleto, $nossoNumero, $tenantId, $pdo);
+
+        if ($existingNossoNumero === '') {
+            $pdo->prepare(
+                'UPDATE boletos
+                 SET nosso_numero = :nosso_numero,
+                     bank_registration_method = "caixa_sitcs",
+                     codigo_barras = COALESCE(NULLIF(codigo_barras, ""), :codigo_barras),
+                     linha_digitavel = COALESCE(NULLIF(linha_digitavel, ""), :linha_digitavel)
+                 WHERE id = :id AND tenant_id = :tenant_id AND nosso_numero IS NULL'
+            )->execute([
+                'nosso_numero' => $nossoNumero,
+                'codigo_barras' => $barcode['codigo_barras'],
+                'linha_digitavel' => $barcode['linha_digitavel'],
+                'id' => (int) $boleto['id'],
+                'tenant_id' => $tenantId,
+            ]);
+        } elseif (
+            ((string) ($boleto['codigo_barras'] ?? '') === '' || (string) ($boleto['linha_digitavel'] ?? '') === '')
+            && $barcode['codigo_barras'] !== ''
+            && $barcode['linha_digitavel'] !== ''
+        ) {
+            $pdo->prepare(
+                'UPDATE boletos
+                 SET codigo_barras = COALESCE(NULLIF(codigo_barras, ""), :codigo_barras),
+                     linha_digitavel = COALESCE(NULLIF(linha_digitavel, ""), :linha_digitavel)
+                 WHERE id = :id AND tenant_id = :tenant_id'
+            )->execute([
+                'codigo_barras' => $barcode['codigo_barras'],
+                'linha_digitavel' => $barcode['linha_digitavel'],
+                'id' => (int) $boleto['id'],
+                'tenant_id' => $tenantId,
+            ]);
+        }
+
+        $pdo->prepare(
+            'UPDATE cnab_remittance_items
+             SET nosso_numero = :nosso_numero
+             WHERE boleto_id = :boleto_id
+                AND tenant_id = :tenant_id
+                AND (nosso_numero IS NULL OR nosso_numero = "" OR nosso_numero REGEXP "^0+$")'
+        )->execute([
+            'nosso_numero' => $nossoNumero,
+            'boleto_id' => (int) $boleto['id'],
+            'tenant_id' => $tenantId,
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $boleto
+     * @return array{codigo_barras:string, linha_digitavel:string}
+     */
+    private function sitcsBarcodeForBoleto(array $boleto, string $nossoNumero, int $tenantId, PDO $pdo): array
+    {
+        $statement = $pdo->prepare(
+            'SELECT agreement_code
+             FROM bank_accounts
+             WHERE id = :id AND tenant_id = :tenant_id
+             LIMIT 1'
+        );
+        $statement->execute([
+            'id' => (int) ($boleto['bank_account_id'] ?? 0),
+            'tenant_id' => $tenantId,
+        ]);
+        $account = $statement->fetch(PDO::FETCH_ASSOC);
+
+        if ($account === false) {
+            return ['codigo_barras' => '', 'linha_digitavel' => ''];
+        }
+
+        return (new CaixaSitcsBarcodeService())->calculate(
+            (string) ($account['agreement_code'] ?? ''),
+            $nossoNumero,
+            (string) ($boleto['due_date'] ?? ''),
+            (float) ($boleto['amount_original'] ?? $boleto['total_due_amount'] ?? 0)
+        );
+    }
+
+    // $limit=0 mantém o comportamento original (sem teto) — usado pelo fluxo de geração de
+    // remessa, que precisa de TODOS os boletos selecionados/elegíveis, nunca só uma página.
+    // Paginação só é aplicada quando quem chama (a tela de listagem) passa $limit>0.
+    private function eligibleRemittanceBoletos(
+        int $tenantId,
+        int $bankAccountId,
+        array $boletoIds = [],
+        bool $lock = false,
+        int $limit = 0,
+        int $offset = 0,
+        ?int $exerciseYear = null
+    ): array {
         $params = [
             'tenant_id' => $tenantId,
             'bank_account_id' => $bankAccountId,
         ];
         $idClause = '';
+        $yearClause = '';
 
         if ($boletoIds !== []) {
             $placeholders = [];
@@ -4562,41 +5957,175 @@ final class BoletoController extends Controller
             $idClause = ' AND boletos.id IN (' . implode(',', $placeholders) . ')';
         }
 
+        if ($exerciseYear !== null) {
+            $yearClause = ' AND boletos.exercise_year = :exercise_year';
+            $params['exercise_year'] = $exerciseYear;
+        }
+
         $sql = 'SELECT boletos.id, boletos.protocol, boletos.due_date, boletos.amount_original,
+                    boletos.company_id, boletos.exercise_year,
                     boletos.created_at, boletos.nosso_numero,
                     companies.razao_social, companies.cnpj, companies.address, companies.number,
                     companies.complement, companies.district, companies.zip_code,
+                    companies.capital_social,
                     cities.name AS city_name, cities.uf AS city_uf,
+                    activities.cnae_code AS activity_code,
                     contribution_types.description AS contribution_type_description
                 FROM boletos
                 INNER JOIN companies ON companies.id = boletos.company_id
                     AND companies.tenant_id = boletos.tenant_id
                 LEFT JOIN cities ON cities.id = companies.city_id
                     AND cities.tenant_id = companies.tenant_id
+                LEFT JOIN activities ON activities.id = companies.main_activity_id
+                    AND activities.tenant_id = companies.tenant_id
                 INNER JOIN contribution_types ON contribution_types.id = boletos.contribution_type_id
                     AND contribution_types.tenant_id = boletos.tenant_id
                 LEFT JOIN cnab_remittance_items ON cnab_remittance_items.boleto_id = boletos.id
                     AND cnab_remittance_items.tenant_id = boletos.tenant_id
                 WHERE boletos.tenant_id = :tenant_id
                     AND boletos.bank_account_id = :bank_account_id
+                    AND boletos.deleted_at IS NULL
                     AND boletos.status = "open"
                     AND boletos.nosso_numero IS NULL
                     AND cnab_remittance_items.id IS NULL'
-                . $idClause .
+                . $idClause . $yearClause .
                 ' ORDER BY boletos.due_date ASC, boletos.id ASC';
 
         if ($lock) {
             $sql .= ' FOR UPDATE';
         }
 
+        if ($limit > 0) {
+            $sql .= ' LIMIT :limit OFFSET :offset';
+        }
+
         $statement = Database::getInstance()->getConnection()->prepare($sql);
-        $statement->execute($params);
+        foreach ($params as $key => $value) {
+            $statement->bindValue(':' . $key, $value);
+        }
+        if ($limit > 0) {
+            $statement->bindValue(':limit', $limit, PDO::PARAM_INT);
+            $statement->bindValue(':offset', $offset, PDO::PARAM_INT);
+        }
+        $statement->execute();
 
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    private function eligibleApiCancellationBoletos(int $tenantId, int $bankAccountId, array $boletoIds = []): array
+    /**
+     * @param array<string, mixed> $account
+     * @param list<array<string, mixed>> $boletos
+     * @return array{
+     *     valid_boletos:list<array<string, mixed>>,
+     *     invalid_boletos:list<array{boleto_id:int,company_id:int,razao_social:string,cnpj:string,issues:list<array<string,mixed>>}>
+     * }
+     */
+    private function splitSitcsRemittanceEligibility(int $tenantId, array $account, array $boletos): array
     {
+        $eligibility = new BankingEligibilityService();
+        $valid = [];
+        $invalid = [];
+        $issuesByCompany = [];
+
+        foreach ($boletos as $boleto) {
+            $companyId = (int) ($boleto['company_id'] ?? 0);
+            $issues = $eligibility->validate(
+                BankingEligibilityService::PROVIDER_CAIXA_SITCS,
+                $boleto,
+                $account,
+                (int) ($boleto['exercise_year'] ?? 0),
+                (string) ($boleto['due_date'] ?? ''),
+                ['amount' => (float) ($boleto['amount_original'] ?? 0)]
+            );
+            $issuesByCompany[$companyId] = $issues;
+
+            if ($issues === []) {
+                $valid[] = $boleto;
+                continue;
+            }
+
+            $invalid[] = [
+                'boleto_id' => (int) ($boleto['id'] ?? 0),
+                'company_id' => $companyId,
+                'razao_social' => (string) ($boleto['razao_social'] ?? ''),
+                'cnpj' => DataMasker::maskDocument((string) ($boleto['cnpj'] ?? '')),
+                'issues' => array_map(static function (array $issue): array {
+                    return array_filter([
+                        'code' => (string) ($issue['code'] ?? ''),
+                        'label' => (string) ($issue['label'] ?? 'Pendência cadastral'),
+                        'field' => (string) ($issue['field'] ?? ''),
+                        'flag' => (string) ($issue['flag'] ?? ''),
+                        'bank_code' => (string) ($issue['bank_code'] ?? ''),
+                    ], static fn ($value): bool => $value !== '');
+                }, $issues),
+            ];
+        }
+
+        $eligibility->syncQualityFlags(Database::getInstance()->getConnection(), $tenantId, BankingEligibilityService::PROVIDER_CAIXA_SITCS, $boletos, $issuesByCompany);
+
+        return [
+            'valid_boletos' => $valid,
+            'invalid_boletos' => $invalid,
+        ];
+    }
+
+    private function countEligibleRemittanceBoletos(int $tenantId, int $bankAccountId, ?int $exerciseYear = null): int
+    {
+        $params = ['tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId];
+        $yearClause = '';
+
+        if ($exerciseYear !== null) {
+            $yearClause = ' AND boletos.exercise_year = :exercise_year';
+            $params['exercise_year'] = $exerciseYear;
+        }
+
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT COUNT(*)
+                FROM boletos
+                LEFT JOIN cnab_remittance_items ON cnab_remittance_items.boleto_id = boletos.id
+                    AND cnab_remittance_items.tenant_id = boletos.tenant_id
+                WHERE boletos.tenant_id = :tenant_id
+                    AND boletos.bank_account_id = :bank_account_id
+                    AND boletos.deleted_at IS NULL
+                    AND boletos.status = "open"
+                    AND boletos.nosso_numero IS NULL
+                    AND cnab_remittance_items.id IS NULL'
+            . $yearClause
+        );
+        $statement->execute($params);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    private function eligibleRemittanceYears(int $tenantId, int $bankAccountId): array
+    {
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT DISTINCT boletos.exercise_year
+                FROM boletos
+                LEFT JOIN cnab_remittance_items ON cnab_remittance_items.boleto_id = boletos.id
+                    AND cnab_remittance_items.tenant_id = boletos.tenant_id
+                WHERE boletos.tenant_id = :tenant_id
+                    AND boletos.bank_account_id = :bank_account_id
+                    AND boletos.deleted_at IS NULL
+                    AND boletos.status = "open"
+                    AND boletos.nosso_numero IS NULL
+                    AND cnab_remittance_items.id IS NULL
+                ORDER BY boletos.exercise_year DESC'
+        );
+        $statement->execute(['tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId]);
+
+        return array_column($statement->fetchAll(PDO::FETCH_ASSOC), 'exercise_year');
+    }
+
+    // Mesma regra do método de remessa: $limit=0 preserva o comportamento original (sem teto),
+    // usado pelo fluxo de geração de instrução. Paginação só entra quando a tela de listagem pede.
+    private function eligibleApiCancellationBoletos(
+        int $tenantId,
+        int $bankAccountId,
+        array $boletoIds = [],
+        int $limit = 0,
+        int $offset = 0
+    ): array {
         $params = ['tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId];
         $idClause = '';
 
@@ -4625,20 +6154,55 @@ final class BoletoController extends Controller
                     AND contribution_types.tenant_id = boletos.tenant_id
                 WHERE boletos.tenant_id = :tenant_id
                     AND boletos.bank_account_id = :bank_account_id
+                    AND boletos.deleted_at IS NULL
                     AND boletos.status IN ("open", "partial")
                     AND boletos.nosso_numero IS NOT NULL
                     AND boletos.bank_registration_method = "api"'
                 . $idClause .
                 ' ORDER BY boletos.due_date ASC, boletos.id ASC';
 
+        if ($limit > 0) {
+            $sql .= ' LIMIT :limit OFFSET :offset';
+        }
+
         $statement = Database::getInstance()->getConnection()->prepare($sql);
-        $statement->execute($params);
+        foreach ($params as $key => $value) {
+            $statement->bindValue(':' . $key, $value);
+        }
+        if ($limit > 0) {
+            $statement->bindValue(':limit', $limit, PDO::PARAM_INT);
+            $statement->bindValue(':offset', $offset, PDO::PARAM_INT);
+        }
+        $statement->execute();
 
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    private function eligibleInstructionBoletos(int $tenantId, int $bankAccountId, array $boletoIds = [], bool $lock = false): array
+    private function countEligibleApiCancellationBoletos(int $tenantId, int $bankAccountId): int
     {
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT COUNT(*)
+                FROM boletos
+                WHERE boletos.tenant_id = :tenant_id
+                    AND boletos.bank_account_id = :bank_account_id
+                    AND boletos.deleted_at IS NULL
+                    AND boletos.status IN ("open", "partial")
+                    AND boletos.nosso_numero IS NOT NULL
+                    AND boletos.bank_registration_method = "api"'
+        );
+        $statement->execute(['tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId]);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    private function eligibleInstructionBoletos(
+        int $tenantId,
+        int $bankAccountId,
+        array $boletoIds = [],
+        bool $lock = false,
+        int $limit = 0,
+        int $offset = 0
+    ): array {
         $params = [
             'tenant_id' => $tenantId,
             'bank_account_id' => $bankAccountId,
@@ -4676,6 +6240,7 @@ final class BoletoController extends Controller
                     AND cnab_instruction_items.status = "sent"
                 WHERE boletos.tenant_id = :tenant_id
                     AND boletos.bank_account_id = :bank_account_id
+                    AND boletos.deleted_at IS NULL
                     AND boletos.status IN ("open", "partial")
                     AND boletos.nosso_numero IS NOT NULL
                     AND cnab_instruction_items.id IS NULL'
@@ -4687,96 +6252,54 @@ final class BoletoController extends Controller
             $sql .= ' FOR UPDATE';
         }
 
+        if ($limit > 0) {
+            $sql .= ' LIMIT :limit OFFSET :offset';
+        }
+
         $statement = Database::getInstance()->getConnection()->prepare($sql);
-        $statement->execute($params);
+        foreach ($params as $key => $value) {
+            $statement->bindValue(':' . $key, $value);
+        }
+        if ($limit > 0) {
+            $statement->bindValue(':limit', $limit, PDO::PARAM_INT);
+            $statement->bindValue(':offset', $offset, PDO::PARAM_INT);
+        }
+        $statement->execute();
 
         return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private function countEligibleInstructionBoletos(int $tenantId, int $bankAccountId): int
+    {
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT COUNT(DISTINCT boletos.id)
+                FROM boletos
+                INNER JOIN cnab_remittance_items ON cnab_remittance_items.boleto_id = boletos.id
+                    AND cnab_remittance_items.tenant_id = boletos.tenant_id
+                LEFT JOIN cnab_instruction_items ON cnab_instruction_items.boleto_id = boletos.id
+                    AND cnab_instruction_items.tenant_id = boletos.tenant_id
+                    AND cnab_instruction_items.instruction = "cancel"
+                    AND cnab_instruction_items.status = "sent"
+                WHERE boletos.tenant_id = :tenant_id
+                    AND boletos.bank_account_id = :bank_account_id
+                    AND boletos.deleted_at IS NULL
+                    AND boletos.status IN ("open", "partial")
+                    AND boletos.nosso_numero IS NOT NULL
+                    AND cnab_instruction_items.id IS NULL'
+        );
+        $statement->execute(['tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId]);
+
+        return (int) $statement->fetchColumn();
     }
 
     private function companiesForGeneration(int $tenantId, int $contributionTypeId, array $companyIds, int $accountantId = 0): array
     {
-        $params = [];
-        $companyClause = '';
-        $accountantClause = '';
-
-        if ($companyIds !== []) {
-            $placeholders = implode(',', array_fill(0, count($companyIds), '?'));
-            $companyClause = " AND companies.id IN ({$placeholders})";
-            array_push($params, ...$companyIds);
-        }
-
-        if ($accountantId > 0) {
-            $accountantClause = ' AND companies.id_contador = ?';
-            $params[] = $accountantId;
-        }
-
-        $statement = Database::getInstance()->getConnection()->prepare(
-            "SELECT companies.id, companies.razao_social, companies.cnpj,
-                    companies.capital_social, companies.company_size_id, companies.city_id,
-                    companies.address, companies.number, companies.zip_code, companies.district,
-                    companies.email_1,
-                    cities.name AS city_name, cities.uf AS city_uf
-             FROM companies
-             LEFT JOIN cities ON cities.id = companies.city_id
-                AND cities.tenant_id = companies.tenant_id
-             INNER JOIN company_contribution_types ON company_contribution_types.company_id = companies.id
-                AND company_contribution_types.tenant_id = companies.tenant_id
-                AND company_contribution_types.contribution_type_id = ?
-                AND company_contribution_types.status = 1
-             WHERE companies.tenant_id = ?
-                AND companies.status = 1
-                AND companies.certificate_blocked = 0
-                {$companyClause}
-                {$accountantClause}
-             ORDER BY companies.id ASC"
-        );
-
-        $statement->execute([$contributionTypeId, $tenantId, ...$params]);
-
-        return $statement->fetchAll(PDO::FETCH_ASSOC);
+        return (new BoletoGenerationRepository())->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantId);
     }
 
     private function companiesForGenerationDiagnostics(int $tenantId, int $contributionTypeId, int $accountantId = 0): array
     {
-        $params = [
-            'tenant_id' => $tenantId,
-            'contribution_type_id' => $contributionTypeId,
-        ];
-        $accountantClause = '';
-
-        if ($accountantId > 0) {
-            $accountantClause = ' AND companies.id_contador = :accountant_id';
-            $params['accountant_id'] = $accountantId;
-        }
-
-        $statement = Database::getInstance()->getConnection()->prepare(
-            "SELECT companies.id, companies.razao_social, companies.cnpj,
-                    companies.capital_social, companies.company_size_id,
-                    companies.id_contador, companies.city_id,
-                    accountants.name AS accountant_name,
-                    cities.name AS city_name, cities.uf AS city_uf,
-                    company_sizes.acronym AS company_size_acronym,
-                    company_sizes.name AS company_size_name
-             FROM companies
-             INNER JOIN company_contribution_types ON company_contribution_types.company_id = companies.id
-                AND company_contribution_types.tenant_id = companies.tenant_id
-                AND company_contribution_types.contribution_type_id = :contribution_type_id
-                AND company_contribution_types.status = 1
-             LEFT JOIN accountants ON accountants.id = companies.id_contador
-                AND accountants.tenant_id = companies.tenant_id
-             LEFT JOIN cities ON cities.id = companies.city_id
-                AND cities.tenant_id = companies.tenant_id
-             LEFT JOIN company_sizes ON company_sizes.id = companies.company_size_id
-                AND company_sizes.tenant_id = companies.tenant_id
-             WHERE companies.tenant_id = :tenant_id
-                AND companies.status = 1
-                AND companies.certificate_blocked = 0
-                {$accountantClause}
-             ORDER BY accountants.name ASC, companies.razao_social ASC, companies.id ASC"
-        );
-        $statement->execute($params);
-
-        return $statement->fetchAll(PDO::FETCH_ASSOC);
+        return (new BoletoGenerationRepository())->companiesForDiagnostics($tenantId, $contributionTypeId, $accountantId);
     }
 
     /**
@@ -4785,49 +6308,7 @@ final class BoletoController extends Controller
      */
     private function existingBoletosByCompany(int $tenantId, int $typeId, int $exerciseYear, array $companyIds): array
     {
-        $companyIds = array_values(array_unique(array_filter($companyIds, static fn (int $id): bool => $id > 0)));
-
-        if ($companyIds === []) {
-            return [];
-        }
-
-        $placeholders = [];
-        $params = [
-            'tenant_id' => $tenantId,
-            'contribution_type_id' => $typeId,
-            'exercise_year' => $exerciseYear,
-        ];
-
-        foreach ($companyIds as $index => $companyId) {
-            $key = 'company_id_' . $index;
-            $placeholders[] = ':' . $key;
-            $params[$key] = $companyId;
-        }
-
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT company_id,
-                    COUNT(*) AS boleto_count,
-                    GROUP_CONCAT(protocol ORDER BY id ASC SEPARATOR ", ") AS protocols,
-                    GROUP_CONCAT(DISTINCT status ORDER BY status ASC SEPARATOR ", ") AS statuses
-             FROM boletos
-             WHERE tenant_id = :tenant_id
-                AND contribution_type_id = :contribution_type_id
-                AND exercise_year = :exercise_year
-                AND company_id IN (' . implode(',', $placeholders) . ')
-             GROUP BY company_id'
-        );
-        $statement->execute($params);
-
-        $rows = [];
-        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $rows[(int) $row['company_id']] = [
-                'count' => (int) $row['boleto_count'],
-                'protocols' => (string) ($row['protocols'] ?? ''),
-                'statuses' => (string) ($row['statuses'] ?? ''),
-            ];
-        }
-
-        return $rows;
+        return (new BoletoGenerationRepository())->existingBoletosByCompany($tenantId, $typeId, $exerciseYear, $companyIds);
     }
 
     /**
@@ -4853,48 +6334,7 @@ final class BoletoController extends Controller
 
     private function hasActiveRateForTypeYear(int $tenantId, int $typeId, int $exerciseYear): bool
     {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT COUNT(*)
-             FROM contribution_rates
-             WHERE tenant_id = :tenant_id
-                AND contribution_type_id = :contribution_type_id
-                AND exercise_year = :exercise_year
-                AND status = 1'
-        );
-        $statement->execute([
-            'tenant_id' => $tenantId,
-            'contribution_type_id' => $typeId,
-            'exercise_year' => $exerciseYear,
-        ]);
-
-        return (int) $statement->fetchColumn() > 0;
-    }
-
-    private function hasExistingBoleto(int $tenantId, int $companyId, int $typeId, int $year, int $rateId): bool
-    {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT COUNT(*)
-             FROM boletos
-             WHERE tenant_id = :tenant_id
-                AND company_id = :company_id
-                AND contribution_type_id = :contribution_type_id
-                AND exercise_year = :exercise_year
-                AND contribution_rate_id = :contribution_rate_id'
-        );
-        $statement->execute([
-            'tenant_id' => $tenantId,
-            'company_id' => $companyId,
-            'contribution_type_id' => $typeId,
-            'exercise_year' => $year,
-            'contribution_rate_id' => $rateId,
-        ]);
-
-        return (int) $statement->fetchColumn() > 0;
-    }
-
-    private function newProtocol(int $tenantId, int $exerciseYear): string
-    {
-        return sprintf('BOL-%d-%d-%s', $tenantId, $exerciseYear, strtoupper(bin2hex(random_bytes(4))));
+        return (new BoletoGenerationRepository())->hasActiveRateForTypeYear($tenantId, $typeId, $exerciseYear);
     }
 
     private function newNossoNumero(int $sequence): string
@@ -4979,6 +6419,15 @@ final class BoletoController extends Controller
 
     private function secondCopyTemplatePath(array $data): string
     {
+        $method = (string) ($data['boleto']['bank_registration_method'] ?? '');
+        $bankCode = preg_replace('/\D+/', '', (string) ($data['boleto']['bank_code_febraban'] ?? '')) ?? '';
+        if ($method === 'caixa_sitcs' || $bankCode === '104') {
+            $path = dirname(__DIR__, 2) . '/views/boletos/templates/caixa_sitcs_grcsu.php';
+            if (is_file($path)) {
+                return $path;
+            }
+        }
+
         $templateKey = preg_replace('/[^a-z0-9_\-]/i', '', (string) ($data['boleto']['boleto_template_key'] ?? 'legacy_a4'));
         $templateKey = $templateKey !== '' ? $templateKey : 'legacy_a4';
         $path = dirname(__DIR__, 2) . '/views/boletos/templates/' . $templateKey . '.php';
@@ -5079,8 +6528,11 @@ final class BoletoController extends Controller
     /**
      * @return array<int, array<string, mixed>>
      */
-    private function fetchBoletoRatesTable(int $tenantId, int $contributionTypeId, int $exerciseYear): array
+    private function fetchBoletoRatesTable(int $tenantId, int $contributionTypeId, int $exerciseYear, int $contributionRateId = 0): array
     {
+        // Boleto já emitido usa a versão do contribution_rate_id, mesmo com status = 0.
+        // Sem esse id, a segunda via continua na maior versão ativa.
+        $pinnedVersion = $contributionRateId > 0;
         $statement = Database::getInstance()->getConnection()->prepare(
             'SELECT contribution_rates.row_description,
                     contribution_rates.range_start,
@@ -5091,30 +6543,45 @@ final class BoletoController extends Controller
                     contribution_rates.standard_due_date,
                     contribution_rates.version,
                     company_sizes.acronym AS company_size_acronym,
-                    company_sizes.name AS company_size_name
+                    company_sizes.name AS company_size_name,
+                    company_sizes.display_order AS company_size_display_order
              FROM contribution_rates
              LEFT JOIN company_sizes ON company_sizes.id = contribution_rates.company_size_id
                 AND company_sizes.tenant_id = contribution_rates.tenant_id
              WHERE contribution_rates.tenant_id = :tenant_id
                 AND contribution_rates.contribution_type_id = :contribution_type_id
                 AND contribution_rates.exercise_year = :exercise_year
-                AND contribution_rates.status = 1
-                AND contribution_rates.version = (
-                    SELECT MAX(version)
-                    FROM contribution_rates latest
-                    WHERE latest.tenant_id = contribution_rates.tenant_id
-                        AND latest.contribution_type_id = contribution_rates.contribution_type_id
-                        AND latest.exercise_year = contribution_rates.exercise_year
-                        AND latest.status = 1
-                )
-             ORDER BY COALESCE(company_sizes.acronym, company_sizes.name, contribution_rates.row_description, \'\') ASC,
+                AND contribution_rates.version = (' . ($pinnedVersion
+                    ? 'SELECT pinned.version
+                       FROM contribution_rates pinned
+                       WHERE pinned.id = :contribution_rate_id
+                          AND pinned.tenant_id = :pinned_tenant_id
+                          AND pinned.contribution_type_id = :pinned_type_id
+                          AND pinned.exercise_year = :pinned_exercise_year
+                       LIMIT 1'
+                    : 'SELECT MAX(version)
+                       FROM contribution_rates latest
+                       WHERE latest.tenant_id = contribution_rates.tenant_id
+                          AND latest.contribution_type_id = contribution_rates.contribution_type_id
+                          AND latest.exercise_year = contribution_rates.exercise_year
+                          AND latest.status = 1') . ')
+             ' . ($pinnedVersion ? '' : 'AND contribution_rates.status = 1') . '
+             ORDER BY COALESCE(company_sizes.display_order, 500) ASC,
+                      COALESCE(company_sizes.acronym, company_sizes.name, contribution_rates.row_description, \'\') ASC,
                       contribution_rates.range_start ASC'
         );
-        $statement->execute([
+        $params = [
             'tenant_id' => $tenantId,
             'contribution_type_id' => $contributionTypeId,
             'exercise_year' => $exerciseYear,
-        ]);
+        ];
+        if ($pinnedVersion) {
+            $params['contribution_rate_id'] = $contributionRateId;
+            $params['pinned_tenant_id'] = $tenantId;
+            $params['pinned_type_id'] = $contributionTypeId;
+            $params['pinned_exercise_year'] = $exerciseYear;
+        }
+        $statement->execute($params);
 
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
@@ -5176,6 +6643,22 @@ final class BoletoController extends Controller
         $agreement = trim((string) ($boleto['agreement_code'] ?? ''));
 
         return trim($branch . ($agreement !== '' ? '/' . $agreement : ''));
+    }
+
+    private function formatUnionCode(string $value): string
+    {
+        $value = trim($value);
+        $digits = preg_replace('/\D+/', '', $value) ?? '';
+
+        if (strlen($digits) >= 12) {
+            return substr($digits, 0, 3) . '.' . substr($digits, 3, 3) . '.' . substr($digits, 6, 5) . '-' . substr($digits, 11, 1);
+        }
+
+        if (preg_match('/^\d{6}\.\d{5}-\d$/', $value) === 1) {
+            return substr($value, 0, 3) . '.' . substr($value, 3);
+        }
+
+        return $value;
     }
 
     /**
@@ -5290,6 +6773,15 @@ final class BoletoController extends Controller
         return round((float) $value, 2);
     }
 
+    private function nullableMoney(mixed $value): ?float
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        return $this->decimalValue($value);
+    }
+
     // -------------------------------------------------------------------------
     // API Retry Queue (Fase 15J)
     // -------------------------------------------------------------------------
@@ -5378,7 +6870,7 @@ final class BoletoController extends Controller
                 $boleto  = $this->fetchBoleto($boletoId, $tenantId);
                 $account = $this->fetchCnabAccount($bankAccountId, $tenantId);
 
-                if ($boleto === null || $account === null) {
+                if ($boleto === null || $account === null || $this->boletoRemovedFromPlatform($boleto)) {
                     $pdo->prepare('UPDATE api_retry_queue SET status = "completed", updated_at = NOW() WHERE id = :id')
                         ->execute(['id' => $queueId]);
                     $processed++;
@@ -5486,6 +6978,7 @@ final class BoletoController extends Controller
              LEFT JOIN boletos b ON b.id = arq.boleto_id AND b.tenant_id = arq.tenant_id
              WHERE arq.tenant_id = :tenant_id
                AND arq.status IN ("pending", "processing", "exhausted")
+               AND b.deleted_at IS NULL
              ORDER BY arq.created_at DESC
              LIMIT 100'
         );
@@ -5548,7 +7041,7 @@ final class BoletoController extends Controller
 
         $boleto = $this->fetchBoleto($boletoId, $tenantId);
 
-        if ($boleto === null) {
+        if ($boleto === null || $this->boletoRemovedFromPlatform($boleto)) {
             $this->respond(false, [], 'Boleto não encontrado.', 404);
             return;
         }
@@ -5585,15 +7078,23 @@ final class BoletoController extends Controller
             $changed = false;
 
             if ($normalized === 'paid' && in_array($currentStatus, ['open', 'partial'], true)) {
-                Database::getInstance()->getConnection()->prepare(
-                    'UPDATE boletos SET status = "paid", amount_paid = amount_original, paid_at = CURDATE(), payment_source = "bank_api"
-                     WHERE id = :id AND tenant_id = :tenant_id AND status IN ("open","partial")'
-                )->execute(['id' => $boletoId, 'tenant_id' => $tenantId]);
+                $valorPago = BankHistoryAmountParser::extractPaidAmount($bankStatus)
+                    ?? round((float) $boleto['amount_original'], 2);
+                $paidAt = $this->parseBankPaymentDate($bankStatus['dataCredito'] ?? $bankStatus['dataPagamento'] ?? '');
+                (new BoletoPaymentService())->apply(
+                    $tenantId,
+                    $nossoNumero,
+                    $valorPago,
+                    $paidAt,
+                    'syncBankStatus',
+                    BankHistoryAmountParser::extractBankFee($bankStatus),
+                    BankHistoryAmountParser::extractBankFeeBreakdown($bankStatus)
+                );
                 $changed = true;
             } elseif ($normalized === 'cancelled' && $currentStatus === 'open') {
                 Database::getInstance()->getConnection()->prepare(
                     'UPDATE boletos SET status = "cancelled"
-                     WHERE id = :id AND tenant_id = :tenant_id AND status = "open"'
+                     WHERE id = :id AND tenant_id = :tenant_id AND status = "open" AND deleted_at IS NULL'
                 )->execute(['id' => $boletoId, 'tenant_id' => $tenantId]);
                 $changed = true;
             }
@@ -5617,6 +7118,41 @@ final class BoletoController extends Controller
             Logger::write('syncBankStatus: erro inesperado', 'ERROR', ['boleto_id' => $boletoId, 'error' => $e->getMessage()]);
             $this->respond(false, [], 'Erro interno ao consultar banco.', 500);
         }
+    }
+
+    public function pollPayments(): void
+    {
+        $user = $this->requireManage(true);
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+
+        try {
+            $result = (new BoletoStatusPollService())->poll($tenantId, 0, 50, 180, 150);
+        } catch (Throwable $e) {
+            Logger::write('pollPayments: erro inesperado', 'ERROR', ['error' => $e->getMessage()]);
+            $this->respond(false, [], 'Erro interno ao consultar status dos boletos.', 500);
+            return;
+        }
+
+        $queried = $result['queried'];
+        $paid    = $result['paid'];
+        $errors  = $result['errors'];
+
+        $msg = $queried > 0
+            ? "{$queried} boleto(s) consultado(s)."
+            : 'Sem boletos registrados via API para consultar.';
+
+        if ($paid > 0) {
+            $msg .= " {$paid} pagamento(s) registrado(s).";
+        }
+        if ($errors > 0) {
+            $msg .= " {$errors} erro(s) ao consultar.";
+        }
+
+        $this->respond(true, $result, $msg);
     }
 
     #[OA\Patch(
@@ -5679,7 +7215,7 @@ final class BoletoController extends Controller
         $tenantId = $this->tenantId($user);
         $boleto   = $this->fetchBoleto($id, $tenantId);
 
-        if ($boleto === null) {
+        if ($boleto === null || $this->boletoRemovedFromPlatform($boleto)) {
             $this->respond(false, [], 'Boleto não encontrado.', 404);
             return;
         }
@@ -5745,523 +7281,58 @@ final class BoletoController extends Controller
         }
     }
 
-    /**
-     * @param array<int, array<string, mixed>> $boletos
-     * @return array{sent:int,failed:int,skipped:int,emails_sent:int,last_error:?string}
-     */
-    private function sendConsolidatedBoletoEmailBatch(
-        int $tenantId,
-        int $userId,
-        array $boletos,
-        array $emailSettings,
-        array $smtp,
-        string $subject,
-        string $message,
-        string $sindicato,
-        string $baseUrl,
-        \PDOStatement $insert
-    ): array {
-        $groups = [];
-        $skipped = 0;
-
-        foreach ($boletos as $boleto) {
-            $recipients = $this->resolveBoletoEmailRecipients($boleto, $emailSettings);
-            if ($recipients === []) {
-                $skipped++;
-                continue;
-            }
-
-            foreach ($recipients as $recipient) {
-                $toEmail = (string) $recipient['email'];
-                $sourceGroup = (string) ($recipient['source_group'] ?? 'company');
-                $key = $sourceGroup === 'accountant'
-                    ? 'accountant|' . mb_strtolower($toEmail)
-                    : 'single|' . (int) $boleto['id'] . '|' . mb_strtolower($toEmail);
-
-                if (!isset($groups[$key])) {
-                    $groups[$key] = [
-                        'email' => $toEmail,
-                        'source_group' => $sourceGroup,
-                        'name' => $sourceGroup === 'accountant'
-                            ? (string) (($boleto['accountant_name'] ?? '') ?: 'Escritório')
-                            : (string) ($boleto['razao_social'] ?? $toEmail),
-                        'boletos' => [],
-                    ];
-                }
-                $groups[$key]['boletos'][] = $boleto;
-            }
-        }
-
-        $sent = 0;
-        $failed = 0;
-        $emailsSent = 0;
-        $lastError = null;
-
-        foreach ($groups as $group) {
-            $items = [];
-            foreach ($group['boletos'] as $boleto) {
-                $id = (int) $boleto['id'];
-                $token = $this->generatePublicToken($tenantId, $id);
-                $url = $baseUrl . '/boleto/?token=' . $token;
-                $vars = $this->buildEmailVars($boleto, (string) ($boleto['razao_social'] ?? ''), $url, $sindicato);
-                $items[] = ['boleto' => $boleto, 'vars' => $vars, 'url' => $url];
-            }
-
-            if ($items === []) {
-                continue;
-            }
-
-            $first = $items[0];
-            $toName = (string) $group['name'];
-            $subjectVars = $first['vars'];
-            $subjectVars['contribuinte'] = $toName;
-            $subjectRendered = $this->renderEmailVars($subject, $subjectVars);
-            $introText = $message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? '');
-            $introText = $this->renderEmailVars($introText, $subjectVars);
-            $buttonLabel = $this->renderEmailVars((string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'), $subjectVars);
-            $signatureText = $this->renderEmailVars((string) ($emailSettings['signature_text'] ?? ''), $subjectVars);
-
-            $html = $group['source_group'] === 'accountant'
-                ? $this->buildConsolidatedBoletoEmailHtml($toName, $introText, $buttonLabel, $signatureText, $items)
-                : $this->buildEmailHtml($first['vars'], $introText, $buttonLabel, $signatureText);
-
-            $status = 'sent';
-            $errorMessage = null;
-            $messageId = null;
-
-            try {
-                $messageId = (new SmtpMailerService($smtp))->send((string) $group['email'], $toName, $subjectRendered, $html);
-                $emailsSent++;
-                $sent += count($items);
-            } catch (Throwable $e) {
-                $status = 'failed';
-                $technicalError = $e->getMessage();
-                $errorMessage = SmtpMailerService::friendlyError($e);
-                $lastError = $errorMessage;
-                $failed += count($items);
-                Logger::write('Falha ao enviar boleto por e-mail (lote consolidado)', 'ERROR', [
-                    'tenant_id' => $tenantId,
-                    'boleto_ids' => array_map(static fn (array $item): int => (int) $item['boleto']['id'], $items),
-                    'error' => $technicalError,
-                    'friendly_error' => $errorMessage,
-                ]);
-            }
-
-            foreach ($items as $item) {
-                $boleto = $item['boleto'];
-                $insert->execute([
-                    'tenant_id' => $tenantId,
-                    'boleto_id' => (int) $boleto['id'],
-                    'user_id' => $userId,
-                    'recipient_email_masked' => DataMasker::maskEmail((string) $group['email']) ?? '',
-                    'recipient_name' => mb_substr($toName, 0, 255),
-                    'subject' => mb_substr($subjectRendered, 0, 255),
-                    'status' => $status,
-                    'error_message' => $errorMessage,
-                    'message_id' => $messageId,
-                ]);
-            }
-        }
-
-        return [
-            'sent' => $sent,
-            'failed' => $failed,
-            'skipped' => $skipped,
-            'emails_sent' => $emailsSent,
-            'last_error' => $lastError,
-        ];
-    }
-
     private function emailBatchCandidates(int $tenantId, array $filters, array $settings, bool $onlySendable = true, ?int $limit = null): array
     {
         $limit = max(1, min(2000, $limit ?? self::DEFAULT_EMAIL_BATCH_LIMIT));
-        $sql = "SELECT boletos.id, boletos.protocol, boletos.due_date, boletos.amount_original,
-                    boletos.exercise_year, boletos.contribution_type_id,
-                    companies.id AS company_id,
-                    accountants.id AS accountant_id,
-                    accountants.name AS accountant_name,
-                    companies.razao_social, companies.email_1, companies.email_2, companies.email_3, companies.cnpj,
-                    accountants.email AS accountant_general_email,
-                    (SELECT GROUP_CONCAT(ac.email ORDER BY ac.is_primary DESC, ac.id ASC SEPARATOR ',')
-                     FROM accountant_contacts ac
-                     WHERE ac.accountant_id = companies.id_contador
-                       AND ac.tenant_id = companies.tenant_id
-                       AND ac.status = 1
-                       AND ac.email IS NOT NULL
-                       AND ac.email <> '') AS accountant_contact_emails,
-                    contribution_types.description AS contribution_type_description
-                FROM boletos
-                INNER JOIN companies ON companies.id = boletos.company_id
-                    AND companies.tenant_id = boletos.tenant_id
-                LEFT JOIN accountants ON accountants.id = companies.id_contador
-                    AND accountants.tenant_id = companies.tenant_id
-                LEFT JOIN contribution_types ON contribution_types.id = boletos.contribution_type_id
-                    AND contribution_types.tenant_id = boletos.tenant_id
-                WHERE boletos.tenant_id = :tenant_id
-                  AND boletos.status IN ('open', 'partial')";
-        $params = ['tenant_id' => $tenantId];
-
-        if ($filters['exercise_year'] > 0) {
-            $sql .= ' AND boletos.exercise_year = :exercise_year';
-            $params['exercise_year'] = $filters['exercise_year'];
-        }
-
-        if ($filters['contribution_type_id'] > 0) {
-            $sql .= ' AND boletos.contribution_type_id = :contribution_type_id';
-            $params['contribution_type_id'] = $filters['contribution_type_id'];
-        }
-
-        if ($filters['company_id'] > 0) {
-            $sql .= ' AND boletos.company_id = :company_id';
-            $params['company_id'] = $filters['company_id'];
-        }
-
-        if (($filters['accountant_id'] ?? 0) > 0) {
-            $sql .= ' AND companies.id_contador = :accountant_id';
-            $params['accountant_id'] = (int) $filters['accountant_id'];
-        }
-
-        $sql .= ' ORDER BY boletos.id ASC LIMIT ' . $limit;
-        $statement = Database::getInstance()->getConnection()->prepare($sql);
-        $statement->execute($params);
-
-        $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+        $rows = (new BoletoEmailRepository())->batchCandidates($tenantId, $filters, $limit);
         if (!$onlySendable) {
             return $rows;
         }
 
+        $recipientService = new BoletoEmailRecipientService();
+
         return array_values(array_filter(
             $rows,
-            fn (array $row): bool => $this->resolveBoletoEmailRecipients($row, $settings) !== []
+            fn (array $row): bool => $recipientService->recipients($row, $settings) !== []
         ));
-    }
-
-    private function buildEmailBatchPreview(array $rows, array $settings, int $limit = self::DEFAULT_EMAIL_BATCH_LIMIT, bool $consolidateByAccountant = false): array
-    {
-        $sendable = [];
-        $ignored = [];
-        $usingAccountant = 0;
-        $usingCompany = 0;
-        $usingCompanyCopy = 0;
-        $recipientKeys = [];
-
-        foreach ($rows as $row) {
-            $recipients = $this->resolveBoletoEmailRecipients($row, $settings);
-            if ($recipients === []) {
-                $ignored[] = [
-                    'boleto_id' => (int) $row['id'],
-                    'company_id' => (int) ($row['company_id'] ?? 0),
-                    'accountant_id' => (int) ($row['accountant_id'] ?? 0),
-                    'protocol' => (string) ($row['protocol'] ?? ''),
-                    'contribuinte' => (string) ($row['razao_social'] ?? ''),
-                    'cnpj' => DataMasker::maskDocument((string) ($row['cnpj'] ?? '')) ?? '',
-                    'reason' => $this->emailSkipReason($row, $settings),
-                ];
-                continue;
-            }
-
-            foreach ($recipients as $recipient) {
-                $sourceGroup = (string) ($recipient['source_group'] ?? '');
-                $email = mb_strtolower(trim((string) ($recipient['email'] ?? '')));
-                $recipientKey = $consolidateByAccountant && $sourceGroup === 'accountant'
-                    ? 'accountant|' . $email
-                    : 'single|' . (int) $row['id'] . '|' . $email;
-                if (isset($recipientKeys[$recipientKey])) {
-                    continue;
-                }
-                $recipientKeys[$recipientKey] = true;
-
-                if ($sourceGroup === 'accountant') {
-                    $usingAccountant++;
-                } elseif ($sourceGroup === 'company_copy') {
-                    $usingCompanyCopy++;
-                } else {
-                    $usingCompany++;
-                }
-            }
-
-            $sendable[] = [
-                'boleto_id' => (int) $row['id'],
-                'company_id' => (int) ($row['company_id'] ?? 0),
-                'accountant_id' => (int) ($row['accountant_id'] ?? 0),
-                'protocol' => (string) ($row['protocol'] ?? ''),
-                'contribuinte' => (string) ($row['razao_social'] ?? ''),
-                'cnpj' => DataMasker::maskDocument((string) ($row['cnpj'] ?? '')) ?? '',
-                'recipients' => array_map(static fn (array $r): array => [
-                    'email' => DataMasker::maskEmail((string) $r['email']) ?? '',
-                    'source' => (string) $r['source'],
-                ], $recipients),
-            ];
-        }
-
-        return [
-            'total_open_partial' => count($rows),
-            'will_send' => count($sendable),
-            'recipient_count' => $usingAccountant + $usingCompany + $usingCompanyCopy,
-            'using_accountant' => $usingAccountant,
-            'using_company' => $usingCompany,
-            'using_company_copy' => $usingCompanyCopy,
-            'consolidate_by_accountant' => $consolidateByAccountant ? 1 : 0,
-            'ignored_count' => count($ignored),
-            'without_any_email' => count($ignored),
-            'capped_at' => $limit,
-            'sendable_preview' => array_slice($sendable, 0, 30),
-            'ignored_preview' => array_slice($ignored, 0, 30),
-        ];
-    }
-
-    private function resolveBoletoEmailRecipients(array $row, array $settings): array
-    {
-        $recipients = [];
-        $preference = (string) ($settings['email_recipient'] ?? 'company');
-
-        if ($preference === 'accountant') {
-            foreach ($this->accountantEmails($row, (string) ($settings['accountant_email_policy'] ?? 'primary')) as $email) {
-                $recipients[] = ['email' => $email, 'source' => 'Escritório', 'source_group' => 'accountant'];
-            }
-            if ((int) ($settings['include_company_copy'] ?? 0) === 1) {
-                foreach ($this->companyEmails($row, (string) ($settings['company_email_policy'] ?? 'email_1')) as $email) {
-                    $recipients[] = ['email' => $email, 'source' => 'Cópia contribuinte', 'source_group' => 'company_copy'];
-                }
-            }
-            if ($recipients === []) {
-                foreach ($this->companyEmails($row, (string) ($settings['company_email_policy'] ?? 'email_1')) as $email) {
-                    $recipients[] = ['email' => $email, 'source' => 'Contribuinte (fallback)', 'source_group' => 'company'];
-                }
-            }
-        } else {
-            foreach ($this->companyEmails($row, (string) ($settings['company_email_policy'] ?? 'email_1')) as $email) {
-                $recipients[] = ['email' => $email, 'source' => 'Contribuinte', 'source_group' => 'company'];
-            }
-        }
-
-        $seen = [];
-        return array_values(array_filter($recipients, static function (array $recipient) use (&$seen): bool {
-            $email = mb_strtolower(trim((string) $recipient['email']));
-            if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || isset($seen[$email])) {
-                return false;
-            }
-            $seen[$email] = true;
-            return true;
-        }));
-    }
-
-    private function companyEmails(array $row, string $policy): array
-    {
-        $fields = $policy === 'all' ? ['email_1', 'email_2', 'email_3'] : [$policy];
-        return $this->validEmailsFromFields($row, $fields);
-    }
-
-    private function accountantEmails(array $row, string $policy): array
-    {
-        $contacts = array_filter(array_map('trim', explode(',', (string) ($row['accountant_contact_emails'] ?? ''))));
-        $general = trim((string) ($row['accountant_general_email'] ?? $row['accountant_email'] ?? ''));
-        if ($policy === 'general') {
-            return $this->uniqueValidEmails([$general]);
-        }
-        if ($policy === 'all') {
-            return $this->uniqueValidEmails([...$contacts, $general]);
-        }
-        return $this->uniqueValidEmails([$contacts[0] ?? $general]);
-    }
-
-    private function validEmailsFromFields(array $row, array $fields): array
-    {
-        $emails = [];
-        foreach ($fields as $field) {
-            $emails[] = (string) ($row[$field] ?? '');
-        }
-        return $this->uniqueValidEmails($emails);
-    }
-
-    private function uniqueValidEmails(array $emails): array
-    {
-        $result = [];
-        foreach ($emails as $email) {
-            $email = trim((string) $email);
-            $key = mb_strtolower($email);
-            if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) && !isset($result[$key])) {
-                $result[$key] = $email;
-            }
-        }
-        return array_values($result);
-    }
-
-    private function parseEmailList(string $value): array
-    {
-        return $this->uniqueValidEmails(preg_split('/[;,]+/', $value) ?: []);
-    }
-
-    private function emailSkipReason(array $row, array $settings): string
-    {
-        if (($settings['email_recipient'] ?? 'company') === 'accountant') {
-            $accountant = $this->accountantEmails($row, (string) ($settings['accountant_email_policy'] ?? 'primary'));
-            $company = $this->companyEmails($row, (string) ($settings['company_email_policy'] ?? 'email_1'));
-            if ($accountant === [] && $company === []) {
-                return 'Sem e-mail válido no escritório e no contribuinte.';
-            }
-            return 'E-mails encontrados são inválidos ou duplicados.';
-        }
-
-        return 'Sem e-mail válido no contribuinte conforme a política selecionada.';
     }
 
     private function smtpSettings(int $tenantId): array
     {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT *
-             FROM tenant_smtp_settings
-             WHERE tenant_id = :tenant_id
-             LIMIT 1'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-
-        return $statement->fetch(PDO::FETCH_ASSOC) ?: [];
+        return (new TenantSmtpRepository())->settings($tenantId);
     }
 
     private function boletoEmailBatchLimit(int $tenantId): int
     {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT boleto_email_batch_limit
-             FROM tenant_smtp_settings
-             WHERE tenant_id = :tenant_id
-             LIMIT 1'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-        $limit = (int) ($statement->fetchColumn() ?: self::DEFAULT_EMAIL_BATCH_LIMIT);
-
-        return max(1, min(2000, $limit));
+        return (new BoletoEmailRepository())->batchLimit($tenantId, self::DEFAULT_EMAIL_BATCH_LIMIT);
     }
 
     private function boletoEmailSettings(int $tenantId): array
     {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT default_subject, intro_text, button_label, signature_text, email_recipient,
-                    company_email_policy, accountant_email_policy, include_company_copy
-             FROM tenant_boleto_email_settings
-             WHERE tenant_id = :tenant_id
-             LIMIT 1'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-        $row = $statement->fetch(PDO::FETCH_ASSOC);
-
-        return $row !== false ? $row : [
-            'default_subject' => 'Boleto de Contribuição — Vcto {vencimento}',
-            'intro_text'      => null,
-            'button_label'    => 'Visualizar / Imprimir Boleto',
-            'signature_text'  => null,
-            'email_recipient' => 'company',
-            'company_email_policy' => 'email_1',
-            'accountant_email_policy' => 'primary',
-            'include_company_copy' => 0,
-        ];
+        return (new BoletoEmailRepository())->settings($tenantId);
     }
 
-    private function renderEmailVars(string $text, array $vars): string
-    {
-        $keys   = array_map(static fn (string $k): string => '{' . $k . '}', array_keys($vars));
-        $values = array_values($vars);
-
-        return str_replace($keys, $values, $text);
-    }
-
-    private function buildEmailVars(array $boleto, string $toName, string $secondCopyUrl, string $sindicato): array
-    {
-        $dueDateFormatted = '';
-        if (!empty($boleto['due_date'])) {
-            $dt = DateTimeImmutable::createFromFormat('Y-m-d', $boleto['due_date']);
-            $dueDateFormatted = $dt !== false ? $dt->format('d/m/Y') : $boleto['due_date'];
-        }
-        $amountFormatted = number_format((float) ($boleto['amount_original'] ?? 0), 2, ',', '.');
-
-        return [
-            'contribuinte'      => $toName ?: (string) ($boleto['razao_social'] ?? ''),
-            'cnpj'              => (string) ($boleto['cnpj'] ?? ''),
-            'protocolo'         => (string) ($boleto['protocol'] ?? ''),
-            'vencimento'        => $dueDateFormatted,
-            'valor'             => 'R$ ' . $amountFormatted,
-            'exercicio'         => (string) ($boleto['exercise_year'] ?? ''),
-            'tipo_contribuicao' => (string) ($boleto['contribution_type_description'] ?? ''),
-            'sindicato'         => $sindicato,
-            'link_segunda_via'  => $secondCopyUrl,
-        ];
-    }
-
-    private function buildEmailHtml(
-        array  $vars,
-        string $introText,
-        string $buttonLabel,
-        string $signatureText
-    ): string {
-        $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-
-        $introHtml     = $introText !== ''     ? '<p>' . nl2br($e($introText))     . '</p>' : '';
-        $signatureHtml = $signatureText !== '' ? '<p>' . nl2br($e($signatureText)) . '</p>' : '';
-
-        return '<!doctype html><html><head><meta charset="utf-8"></head>'
-            . '<body style="font-family:Arial,sans-serif;color:#333;max-width:600px;margin:0 auto;padding:24px">'
-            . '<p>Prezado(a) <strong>' . $e($vars['contribuinte']) . '</strong>,</p>'
-            . $introHtml
-            . '<table style="border-collapse:collapse;width:100%;margin:16px 0">'
-            . '<tr><td style="padding:6px 8px;border:1px solid #ddd;font-weight:bold">Protocolo</td>'
-            .     '<td style="padding:6px 8px;border:1px solid #ddd">' . $e($vars['protocolo']) . '</td></tr>'
-            . '<tr><td style="padding:6px 8px;border:1px solid #ddd;font-weight:bold">Vencimento</td>'
-            .     '<td style="padding:6px 8px;border:1px solid #ddd">' . $e($vars['vencimento']) . '</td></tr>'
-            . '<tr><td style="padding:6px 8px;border:1px solid #ddd;font-weight:bold">Valor</td>'
-            .     '<td style="padding:6px 8px;border:1px solid #ddd">' . $e($vars['valor']) . '</td></tr>'
-            . '</table>'
-            . '<p><a href="' . $e($vars['link_segunda_via']) . '" style="display:inline-block;padding:10px 20px;background:#F97316;color:#fff;text-decoration:none;border-radius:4px">'
-            .     $e($buttonLabel)
-            . '</a></p>'
-            . $signatureHtml
-            . '<p style="color:#888;font-size:12px">Este link é válido para impressão da segunda via com encargos atualizados na data de acesso.</p>'
-            . '</body></html>';
-    }
-
-    /** @param array<int, array{boleto:array<string,mixed>,vars:array<string,string>,url:string}> $items */
-    private function buildConsolidatedBoletoEmailHtml(
-        string $toName,
-        string $introText,
-        string $buttonLabel,
-        string $signatureText,
-        array $items
-    ): string {
-        $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $introHtml = $introText !== '' ? '<p>' . nl2br($e($introText)) . '</p>' : '';
-        $signatureHtml = $signatureText !== '' ? '<p>' . nl2br($e($signatureText)) . '</p>' : '';
-        $rows = '';
-
-        foreach ($items as $item) {
-            $vars = $item['vars'];
-            $rows .= '<tr>'
-                . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e((string) ($vars['contribuinte'] ?? '')) . '</td>'
-                . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e((string) ($vars['cnpj'] ?? '')) . '</td>'
-                . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e((string) ($vars['protocolo'] ?? '')) . '</td>'
-                . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e((string) ($vars['vencimento'] ?? '')) . '</td>'
-                . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e((string) ($vars['valor'] ?? '')) . '</td>'
-                . '<td style="padding:6px 8px;border:1px solid #ddd"><a href="' . $e((string) $item['url']) . '">' . $e($buttonLabel) . '</a></td>'
-                . '</tr>';
-        }
-
-        return '<!doctype html><html><head><meta charset="utf-8"></head>'
-            . '<body style="font-family:Arial,sans-serif;color:#333;max-width:860px;margin:0 auto;padding:24px">'
-            . '<p>Prezado(a) <strong>' . $e($toName) . '</strong>,</p>'
-            . $introHtml
-            . '<p>Segue a relação de boletos disponíveis para os contribuintes vinculados a este escritório.</p>'
-            . '<table style="border-collapse:collapse;width:100%;margin:16px 0;font-size:13px">'
-            . '<thead><tr>'
-            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Contribuinte</th>'
-            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">CNPJ</th>'
-            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Protocolo</th>'
-            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Vencimento</th>'
-            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Valor</th>'
-            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Segunda via</th>'
-            . '</tr></thead><tbody>' . $rows . '</tbody></table>'
-            . $signatureHtml
-            . '<p style="color:#888;font-size:12px">Cada link é individual e válido para impressão da segunda via com encargos atualizados na data de acesso.</p>'
-            . '</body></html>';
-    }
-
+    #[OA\Get(
+        path: '/boleto',
+        operationId: 'boletoPublicSecondCopy',
+        summary: 'Segunda via publica do boleto enviada por e-mail (sem autenticacao)',
+        description: 'Endpoint publico acessado pelo link enviado ao contribuinte via e-mail. Valida o token de uso unico (60 dias), incrementa o contador de acessos e renderiza o boleto atualizado com encargos do dia. Nao requer sessao.',
+        tags: ['Boletos'],
+        security: [],
+        parameters: [
+            new OA\Parameter(name: 'token', in: 'query', required: true,
+                schema: new OA\Schema(type: 'string', pattern: '^[a-f0-9]{64}$'),
+                description: 'Token SHA-256 de 64 caracteres gerado no envio do e-mail'),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'HTML da segunda via do boleto com encargos atualizados.',
+                content: new OA\MediaType(mediaType: 'text/html')),
+            new OA\Response(response: 404, description: 'Token invalido.',
+                content: new OA\MediaType(mediaType: 'text/html')),
+            new OA\Response(response: 410, description: 'Token expirado (60 dias). Solicite novo envio ao sindicato.',
+                content: new OA\MediaType(mediaType: 'text/html')),
+        ]
+    )]
     public function publicSecondCopy(array $params = []): void
     {
         $token = preg_replace('/[^a-f0-9]/i', '', (string) ($_GET['token'] ?? ''));
@@ -6313,31 +7384,17 @@ final class BoletoController extends Controller
 
     private function generatePublicToken(int $tenantId, int $boletoId): string
     {
-        $pdo = Database::getInstance()->getConnection();
-        $stmt = $pdo->prepare(
-            'SELECT token
-             FROM boleto_public_tokens
-             WHERE tenant_id = :tenant_id AND boleto_id = :boleto_id AND expires_at > NOW()
-             ORDER BY created_at DESC
-             LIMIT 1'
-        );
-        $stmt->execute(['tenant_id' => $tenantId, 'boleto_id' => $boletoId]);
-        $existing = $stmt->fetchColumn();
+        return (new \App\Services\BoletoPublicTokenService())->getOrCreate($tenantId, $boletoId);
+    }
 
-        if ($existing !== false) {
-            return (string) $existing;
+    private function parseBankPaymentDate(mixed $raw): string
+    {
+        $date = trim((string) $raw);
+        if ($date !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            return $date;
         }
 
-        $token = bin2hex(random_bytes(32));
-        $pdo->prepare(
-            'INSERT INTO boleto_public_tokens (tenant_id, boleto_id, token, expires_at)
-             VALUES (:tenant_id, :boleto_id, :token, DATE_ADD(NOW(), INTERVAL 60 DAY))'
-        )->execute([
-            'tenant_id' => $tenantId,
-            'boleto_id' => $boletoId,
-            'token'     => $token,
-        ]);
-
-        return $token;
+        return date('Y-m-d');
     }
+
 }

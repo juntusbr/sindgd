@@ -21,37 +21,51 @@ final class ConfiguracoesController extends Controller
 {
     public function index(): void
     {
-        $user = $this->requireBankingSettingsAccess();
+        $user = $this->requireTenantPanelContext();
         if ($user === null) {
             return;
         }
 
-        $providerRows = Database::getInstance()->getConnection()
-            ->query('SELECT provider, enabled, portal_url, portal_label, docs_url FROM provider_settings')
-            ->fetchAll(PDO::FETCH_ASSOC);
+        $isSupportMode = (string) ($user['role'] ?? '') === Roles::SUPER_ADMIN
+            && !empty($_SESSION['is_impersonating']);
+
+        $canViewBanking = $isSupportMode || $this->hasPermission(Permissions::TENANT_CONFIGURACOES_API_BANKING, $user);
+        $canViewSindgCertificates = $isSupportMode || $this->hasPermission(Permissions::TENANT_CONFIGURACOES_API_SINDG_CERTIFICATES, $user);
+
+        if (!$canViewBanking && !$canViewSindgCertificates) {
+            $this->forbid();
+            return;
+        }
 
         $providerSettings = [];
-        foreach ($providerRows as $row) {
-            $providerSettings[$row['provider']] = [
-                'enabled'      => (bool) $row['enabled'],
-                'portal_url'   => $row['portal_url'],
-                'portal_label' => $row['portal_label'],
-                'docs_url'     => $row['docs_url'],
-            ];
+        if ($canViewBanking) {
+            foreach ($this->providerSettingsRows() as $row) {
+                $providerSettings[$row['provider']] = [
+                    'enabled'                        => (bool) $row['enabled'],
+                    'portal_url'                     => $row['portal_url'],
+                    'portal_label'                   => $row['portal_label'],
+                    'docs_url'                       => $row['docs_url'],
+                    'certificate_mode'               => $row['certificate_mode'] ?? 'tenant',
+                    'has_partner_certificate'        => !empty($row['partner_certificate_path']),
+                    'partner_certificate_expires_at' => $row['partner_certificate_expires_at'] ?? null,
+                ];
+            }
         }
 
         $this->render('pages/configuracoes.php', [
-            'title'            => 'Configurações — Integrações Bancárias',
-            'user'             => $user,
-            'panel'            => 'tenant',
-            'theme'            => 'light',
-            'providerSettings' => $providerSettings,
+            'title'                    => 'Configurações — Integrações',
+            'user'                     => $user,
+            'panel'                    => 'tenant',
+            'theme'                    => 'light',
+            'providerSettings'         => $providerSettings,
+            'canViewBanking'           => $canViewBanking,
+            'canViewSindgCertificates' => $canViewSindgCertificates,
         ]);
     }
 
     #[OA\Get(
         path: '/api/configuracoes/banking-accounts',
-        operationId: 'configuracoesGankingAccounts',
+        operationId: 'configuracoesBankingAccounts',
         summary: 'Contas bancarias com status de credencial de API',
         tags: ['Configuracoes Bancarias'],
         security: [['session' => []]],
@@ -111,7 +125,12 @@ final class ConfiguracoesController extends Controller
         $statement->execute(['tenant_id' => $tenantId]);
 
         $credential = new CredentialService();
-        $accounts = array_map(function (array $row) use ($credential): array {
+        $providerSettings = [];
+        foreach ($this->providerSettingsRows() as $providerRow) {
+            $providerSettings[(string) $providerRow['provider']] = $providerRow;
+        }
+
+        $accounts = array_map(function (array $row) use ($credential, $providerSettings): array {
             $row['has_credentials']      = $row['credential_id'] !== null;
             $row['has_client_id']        = !empty($row['client_id_enc']);
             $row['client_id_hint']       = null;
@@ -125,6 +144,10 @@ final class ConfiguracoesController extends Controller
                 }
             }
             $row['environment']          = $row['environment'] ?? 'production';
+            $providerSetting = $providerSettings[(string) ($row['provider'] ?? '')] ?? [];
+            $row['provider_certificate_mode'] = $providerSetting['certificate_mode'] ?? 'tenant';
+            $row['has_partner_certificate'] = !empty($providerSetting['partner_certificate_path']);
+            $row['partner_certificate_expires_at'] = $providerSetting['partner_certificate_expires_at'] ?? null;
             $row['certificate_filename'] = $row['certificate_path'] !== null
                 ? basename((string) $row['certificate_path']) : null;
             unset($row['certificate_path']); // nunca expor caminho real
@@ -137,7 +160,7 @@ final class ConfiguracoesController extends Controller
 
     #[OA\Post(
         path: '/api/configuracoes/banking-credentials',
-        operationId: 'configuracoesGaveCredentials',
+        operationId: 'configuracoesSaveCredentials',
         summary: 'Salvar credenciais de API bancaria para uma conta',
         tags: ['Configuracoes Bancarias'],
         security: [['session' => []]],
@@ -206,8 +229,11 @@ final class ConfiguracoesController extends Controller
         if (!in_array($environment, $allowedEnvs, true)) {
             $environment = 'production';
         }
-        // token_type=static só faz sentido no sandbox; Caixa não usa OAuth2 mas armazenamos 'oauth2'
-        if ($environment !== 'sandbox') {
+        // token_type=static normalmente só faz sentido no sandbox; Sicoob é exceção — o banco também
+        // emite Access Token estático em produção, não só no sandbox. Caixa não usa OAuth2, mas
+        // armazenamos 'oauth2' por padrão de coluna.
+        $allowsStaticToken = $environment === 'sandbox' || $provider === BankProviderRegistry::PROVIDER_SICOOB_API;
+        if (!$allowsStaticToken) {
             $tokenType = 'oauth2';
         }
 
@@ -311,7 +337,7 @@ final class ConfiguracoesController extends Controller
                 return;
             }
 
-            if ($isNew && $tokenType === 'oauth2' && $clientSecret === '') {
+            if ($isNew && $tokenType === 'oauth2' && $provider !== BankProviderRegistry::PROVIDER_SICOOB_API && $clientSecret === '') {
                 $this->respond(false, [], 'Client Secret é obrigatório para o fluxo OAuth2.', 422);
                 return;
             }
@@ -532,6 +558,19 @@ final class ConfiguracoesController extends Controller
                 if ($pemContent === false) {
                     throw new RuntimeException('Não foi possível ler o arquivo .pem.');
                 }
+
+                // mTLS exige certificado + chave privada juntos. Um .pem com só a chave pública
+                // (ex.: exportado de um .cer) é aceito aqui sem erro, mas falha de forma confusa
+                // só na hora da requisição à API do banco — por isso a validação explícita.
+                if (openssl_x509_read($pemContent) === false) {
+                    $this->respond(false, [], 'O arquivo .pem não contém um certificado válido.', 422);
+                    return;
+                }
+                if (openssl_pkey_get_private($pemContent, $certPassword) === false) {
+                    $this->respond(false, [], 'O arquivo .pem não contém a chave privada (ou a senha informada não corresponde a ela). Recebemos só a chave pública? Peça o arquivo .pfx/.p12 original (com senha) de quem emitiu o certificado — um .cer isolado nunca tem a chave privada.', 422);
+                    return;
+                }
+
                 $destPath = $certDir . '/cert.pem';
                 file_put_contents($destPath, $pemContent);
                 chmod($destPath, 0600);
@@ -631,6 +670,224 @@ final class ConfiguracoesController extends Controller
         ]);
 
         $this->respond(true, [], 'Credenciais removidas.');
+    }
+
+    private function requireSindgCertificatesAccess(bool $json = false): ?array
+    {
+        $user = $this->requireTenantPanelContext($json);
+
+        if ($user === null) {
+            return null;
+        }
+
+        $isSupportMode = (string) ($user['role'] ?? '') === Roles::SUPER_ADMIN
+            && !empty($_SESSION['is_impersonating']);
+
+        if ($isSupportMode || $this->hasPermission(Permissions::TENANT_CONFIGURACOES_API_SINDG_CERTIFICATES, $user)) {
+            return $user;
+        }
+
+        $this->forbid($json);
+        return null;
+    }
+
+    /**
+     * GET /api/configuracoes/sindg-certificates/
+     * Status da integração (Direção 2 — SindG consulta o histórico de
+     * certificados no sistema de certificados deste tenant). Nunca
+     * retorna o token, só se está configurado.
+     */
+    #[OA\Get(
+        path: '/api/configuracoes/sindg-certificates',
+        operationId: 'configuracoesSindgCertificatesStatus',
+        summary: 'Status da credencial de integracao com o sistema de certificados',
+        tags: ['Configuracoes Integracao Certificados'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Status retornado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function sindgCertificatesStatus(): void
+    {
+        $user = $this->requireSindgCertificatesAccess(true);
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT base_url, status, last_error, updated_at, sincronizar_data_convencao
+             FROM sindg_certificates_credentials
+             WHERE tenant_id = :tenant_id
+             LIMIT 1'
+        );
+        $statement->execute(['tenant_id' => $tenantId]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+
+        $cursorStatement = Database::getInstance()->getConnection()->prepare(
+            'SELECT last_run_at, last_run_status FROM sindg_certificates_sync_cursor WHERE tenant_id = :tenant_id LIMIT 1'
+        );
+        $cursorStatement->execute(['tenant_id' => $tenantId]);
+        $cursor = $cursorStatement->fetch(PDO::FETCH_ASSOC);
+
+        $this->respond(true, [
+            'configured' => $row !== false,
+            'base_url' => $row['base_url'] ?? null,
+            'status' => $row['status'] ?? null,
+            'last_error' => $row['last_error'] ?? null,
+            'last_run_at' => $cursor['last_run_at'] ?? null,
+            'last_run_status' => $cursor['last_run_status'] ?? null,
+            'sincronizar_data_convencao' => (bool) ($row['sincronizar_data_convencao'] ?? false),
+        ], 'Status carregado.');
+    }
+
+    /**
+     * POST /api/configuracoes/sindg-certificates/
+     * Salva (ou atualiza) a credencial de saída para o sistema de
+     * certificados deste tenant — token write-only (em branco preserva o
+     * já salvo), cifrado via CredentialService.
+     */
+    #[OA\Post(
+        path: '/api/configuracoes/sindg-certificates',
+        operationId: 'configuracoesSindgCertificatesStore',
+        summary: 'Salvar credencial de integracao com o sistema de certificados',
+        tags: ['Configuracoes Integracao Certificados'],
+        security: [['session' => []]],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['base_url'],
+                properties: [
+                    new OA\Property(property: 'base_url', type: 'string'),
+                    new OA\Property(property: 'token', type: 'string', nullable: true, description: 'Em branco preserva o token já salvo'),
+                    new OA\Property(property: 'sincronizar_data_convencao', type: 'boolean', description: 'Quando true, o endpoint de exercício atual também retorna a data da assembleia/CCT'),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Credencial salva.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Campos invalidos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function sindgCertificatesStore(): void
+    {
+        $user = $this->requireSindgCertificatesAccess(true);
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $payload = $this->jsonPayload();
+        $baseUrl = trim((string) ($payload['base_url'] ?? ''));
+        $token = trim((string) ($payload['token'] ?? ''));
+        $sincronizarDataConvencao = !empty($payload['sincronizar_data_convencao']) ? 1 : 0;
+
+        if ($baseUrl === '' || filter_var($baseUrl, FILTER_VALIDATE_URL) === false) {
+            $this->respond(false, [], 'Informe uma URL base válida (ex.: https://sindicato.exemplo.com.br).', 422);
+            return;
+        }
+
+        $pdo = Database::getInstance()->getConnection();
+        $existingStatement = $pdo->prepare('SELECT id, token_enc FROM sindg_certificates_credentials WHERE tenant_id = :tenant_id LIMIT 1');
+        $existingStatement->execute(['tenant_id' => $tenantId]);
+        $existing = $existingStatement->fetch(PDO::FETCH_ASSOC);
+
+        if ($existing === false && $token === '') {
+            $this->respond(false, [], 'Token é obrigatório na primeira configuração.', 422);
+            return;
+        }
+
+        try {
+            $credentialService = new CredentialService();
+            $tokenEnc = $token !== ''
+                ? $credentialService->encrypt($token)
+                : (string) ($existing['token_enc'] ?? '');
+
+            $pdo->prepare(
+                'INSERT INTO sindg_certificates_credentials (tenant_id, base_url, token_enc, status, sincronizar_data_convencao)
+                 VALUES (:tenant_id, :base_url, :token_enc, "configured", :sincronizar_data_convencao)
+                 ON DUPLICATE KEY UPDATE
+                    base_url = VALUES(base_url),
+                    token_enc = VALUES(token_enc),
+                    status = "configured",
+                    last_error = NULL,
+                    sincronizar_data_convencao = VALUES(sincronizar_data_convencao)'
+            )->execute([
+                'tenant_id' => $tenantId,
+                'base_url' => $baseUrl,
+                'token_enc' => $tokenEnc,
+                'sincronizar_data_convencao' => $sincronizarDataConvencao,
+            ]);
+
+            $this->auditLog('SINDG_CERTIFICATES_CREDENTIALS_SAVE', 'sindg_certificates_credentials', $tenantId, [], [
+                'base_url' => $baseUrl,
+                'token_rotacionado' => $token !== '',
+                'sincronizar_data_convencao' => (bool) $sincronizarDataConvencao,
+            ], $tenantId);
+            Logger::write('Credencial de integração com o sistema de certificados salva', 'INFO', [
+                'tenant_id' => $tenantId,
+                'token_rotacionado' => $token !== '',
+            ]);
+
+            $this->respond(true, [], 'Credencial salva com sucesso.');
+        } catch (Throwable $exception) {
+            Logger::write('Falha ao salvar credencial do sistema de certificados', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'message' => $exception->getMessage(),
+            ]);
+            $this->respond(false, [], 'Erro ao salvar credencial.', 500);
+        }
+    }
+
+    /**
+     * DELETE /api/configuracoes/sindg-certificates/
+     * Remove a credencial deste tenant — a sincronização para de rodar
+     * para ele (o job consumidor pula tenants sem credencial configurada).
+     */
+    #[OA\Delete(
+        path: '/api/configuracoes/sindg-certificates',
+        operationId: 'configuracoesSindgCertificatesDelete',
+        summary: 'Remover credencial de integracao com o sistema de certificados',
+        tags: ['Configuracoes Integracao Certificados'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Credencial removida.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function sindgCertificatesDelete(): void
+    {
+        $user = $this->requireSindgCertificatesAccess(true);
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+
+        Database::getInstance()->getConnection()->prepare(
+            'DELETE FROM sindg_certificates_credentials WHERE tenant_id = :tenant_id'
+        )->execute(['tenant_id' => $tenantId]);
+
+        $this->auditLog('SINDG_CERTIFICATES_CREDENTIALS_DELETE', 'sindg_certificates_credentials', $tenantId, [], [], $tenantId);
+        Logger::write('Credencial de integração com o sistema de certificados removida', 'INFO', ['tenant_id' => $tenantId]);
+
+        $this->respond(true, [], 'Credencial removida.');
     }
 
     private function jsonPayload(): array
@@ -868,7 +1125,7 @@ final class ConfiguracoesController extends Controller
      */
     #[OA\Get(
         path: '/api/configuracoes/banking-logs',
-        operationId: 'configuracoesGankingLogs',
+        operationId: 'configuracoesBankingLogs',
         summary: 'Logs de comunicacao bancaria via API',
         tags: ['Configuracoes Bancarias'],
         security: [['session' => []]],
@@ -957,5 +1214,36 @@ final class ConfiguracoesController extends Controller
                 'pages'    => (int) ceil($total / $perPage),
             ],
         ], 'Logs carregados.');
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function providerSettingsRows(): array
+    {
+        $pdo = Database::getInstance()->getConnection();
+        $hasCertificateColumns = $this->providerPartnerCertificateColumnsExist($pdo);
+        $columns = $hasCertificateColumns
+            ? 'provider, enabled, portal_url, portal_label, docs_url,
+               certificate_mode, partner_certificate_path, partner_certificate_expires_at'
+            : 'provider, enabled, portal_url, portal_label, docs_url';
+
+        $rows = $pdo->query("SELECT {$columns} FROM provider_settings")
+            ->fetchAll(PDO::FETCH_ASSOC);
+
+        return array_map(static function (array $row): array {
+            $row['certificate_mode'] = $row['certificate_mode'] ?? 'tenant';
+            $row['partner_certificate_path'] = $row['partner_certificate_path'] ?? null;
+            $row['partner_certificate_expires_at'] = $row['partner_certificate_expires_at'] ?? null;
+            return $row;
+        }, $rows);
+    }
+
+    private function providerPartnerCertificateColumnsExist(PDO $pdo): bool
+    {
+        try {
+            $statement = $pdo->query("SHOW COLUMNS FROM provider_settings LIKE 'certificate_mode'");
+            return $statement !== false && $statement->fetch(PDO::FETCH_ASSOC) !== false;
+        } catch (Throwable) {
+            return false;
+        }
     }
 }

@@ -121,9 +121,10 @@
                         <label class="form-label" for="tenant_admin_email">Admin Sindicato - E-mail</label>
                         <input class="form-control" id="tenant_admin_email" name="admin_email" type="email" required>
                     </div>
-                    <div class="col-md-6">
-                        <label class="form-label" for="tenant_admin_password">Admin Sindicato - Senha Inicial</label>
-                        <input class="form-control" id="tenant_admin_password" name="admin_password" type="password" minlength="8" required>
+                    <div class="col-12">
+                        <div class="alert alert-info mb-0">
+                            O administrador receberá um convite de uso único, válido por um período configurável (7 dias por padrão), para definir a própria senha e ativar a conta.
+                        </div>
                     </div>
                     <div class="col-12">
                         <div class="form-label">Módulos Ativos</div>
@@ -155,14 +156,59 @@
     </div>
 </div>
 
+<div class="modal modal-blur fade" id="tenantProvisionConfirmationModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" id="tenantProvisionConfirmationForm">
+            <div class="modal-header">
+                <h5 class="modal-title">Confirmar criação do sindicato</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <dl class="row mb-3 small">
+                    <dt class="col-4">Sindicato</dt><dd class="col-8" id="tenantProvisionConfirmationName"></dd>
+                    <dt class="col-4">Administrador</dt><dd class="col-8" id="tenantProvisionConfirmationAdmin"></dd>
+                    <dt class="col-4">Limites</dt><dd class="col-8" id="tenantProvisionConfirmationLimits"></dd>
+                    <dt class="col-4">Módulos</dt><dd class="col-8" id="tenantProvisionConfirmationFeatures"></dd>
+                </dl>
+                <div class="alert alert-warning">
+                    O sindicato será criado ativo com os módulos e limites informados. A conta administrativa ficará
+                    pendente até o titular aceitar o convite e definir a própria senha.
+                </div>
+                <div class="alert alert-info mb-0">
+                    Esta é uma operação sensível. Se sua autenticação completa tiver mais de 15 minutos, o sistema
+                    pedirá sua senha e o código de segundo fator. Isso não reduz nem encerra as 6 horas do login normal.
+                </div>
+                <div class="alert alert-danger d-none mb-0 mt-3" id="tenantProvisionConfirmationError" role="alert"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-warning" id="tenantProvisionConfirmationSubmit">
+                    Confirmar e criar sindicato
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
     const tenantsTableBody = document.getElementById('tenantsTableBody');
     const tenantSearchInput = document.getElementById('tenantSearchInput');
     const tenantStatusFilter = document.getElementById('tenantStatusFilter');
     const newTenantForm = document.getElementById('newTenantForm');
-    const saveTenantButton = document.getElementById('saveTenantButton');
+    const newTenantModalElement = document.getElementById('newTenantModal');
+    const newTenantModal = bootstrap.Modal.getOrCreateInstance(newTenantModalElement);
     const tenantCnpjLookupHint = document.getElementById('tenantCnpjLookupHint');
+    const provisionConfirmationElement = document.getElementById('tenantProvisionConfirmationModal');
+    const provisionConfirmationModal = bootstrap.Modal.getOrCreateInstance(provisionConfirmationElement);
+    const provisionConfirmationForm = document.getElementById('tenantProvisionConfirmationForm');
+    const provisionConfirmationError = document.getElementById('tenantProvisionConfirmationError');
+    const provisionConfirmationSubmit = document.getElementById('tenantProvisionConfirmationSubmit');
+    const provisionConfirmationName = document.getElementById('tenantProvisionConfirmationName');
+    const provisionConfirmationAdmin = document.getElementById('tenantProvisionConfirmationAdmin');
+    const provisionConfirmationLimits = document.getElementById('tenantProvisionConfirmationLimits');
+    const provisionConfirmationFeatures = document.getElementById('tenantProvisionConfirmationFeatures');
     let allTenants = [];
+    let pendingProvision = null;
 
     function setKpis(tenants) {
         const total = tenants.length;
@@ -182,46 +228,112 @@
         return new Date(value).toLocaleDateString('pt-BR');
     }
 
-    function statusBadge(status) {
-        if (Number(status) === 1) {
-            return '<span class="status-pill status-pill-active">Ativo</span>';
-        }
-
-        return '<span class="status-pill status-pill-suspended">Suspenso</span>';
-    }
-
-    function documentInline(value, label = 'CNPJ') {
-        return window.SindGCopy ? window.SindGCopy.inlineDocument(value, label) : (value || '-');
-    }
-
-    function renderTenants(tenants) {
-        if (!tenants.length) {
-            tenantsTableBody.innerHTML = `
-                <tr>
-                    <td colspan="6" class="text-muted py-4">Nenhum sindicato encontrado para o filtro atual.</td>
-                </tr>
-            `;
+    function appendDocument(cell, value, label = 'CNPJ') {
+        const documentValue = String(value || '');
+        if (documentValue === '') {
+            cell.textContent = '-';
+            cell.classList.add('text-muted');
             return;
         }
 
-        tenantsTableBody.innerHTML = tenants.map((tenant) => `
-            <tr data-tenant-id="${tenant.id}">
-                <td>
-                    <div class="fw-semibold">${tenant.name}</div>
-                    <div class="text-muted small">ID #${tenant.id}</div>
-                </td>
-                <td>${documentInline(tenant.cnpj, 'CNPJ')}</td>
-                <td>${tenant.subdominio || '-'}</td>
-                <td>${formatDate(tenant.created_at)}</td>
-                <td>${statusBadge(tenant.status)}</td>
-                <td>
-                    <div class="sindg-actions">
-                        ${window.SindGAction ? window.SindGAction.link(`/admin/shz/sindicato/detalhes/?id=${tenant.id}`, 'i', 'Detalhes', 'btn-outline-primary') : `<a class="btn btn-sm btn-outline-primary" href="/admin/shz/sindicato/detalhes/?id=${tenant.id}">Detalhes</a>`}
-                        <button class="btn btn-sm btn-icon sindg-action-btn btn-primary js-impersonate-button" data-tenant-id="${tenant.id}" title="Acessar painel" data-bs-toggle="tooltip" aria-label="Acessar painel">↪</button>
-                    </div>
-                </td>
-            </tr>
-        `).join('');
+        const wrapper = document.createElement('span');
+        wrapper.className = 'd-inline-flex align-items-center gap-1 sindg-document-inline';
+        const text = document.createElement('span');
+        text.textContent = documentValue;
+        wrapper.appendChild(text);
+
+        const cleaned = window.SindGCopy?.cleanDocument(documentValue) || '';
+        if (cleaned !== '') {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn btn-sm btn-icon btn-ghost-secondary sindg-copy-document';
+            button.dataset.copyDocument = cleaned;
+            button.dataset.copyLabel = label;
+            button.title = `Copiar ${label}`;
+            button.setAttribute('data-bs-toggle', 'tooltip');
+            button.setAttribute('aria-label', `Copiar ${label}`);
+            button.textContent = '⧉';
+            wrapper.appendChild(button);
+        }
+
+        cell.appendChild(wrapper);
+    }
+
+    function renderTenants(tenants) {
+        tenantsTableBody.replaceChildren();
+
+        if (!tenants.length) {
+            const row = document.createElement('tr');
+            const cell = document.createElement('td');
+            cell.colSpan = 6;
+            cell.className = 'text-muted py-4';
+            cell.textContent = 'Nenhum sindicato encontrado para o filtro atual.';
+            row.appendChild(cell);
+            tenantsTableBody.appendChild(row);
+            return;
+        }
+
+        const fragment = document.createDocumentFragment();
+        tenants.forEach((tenant) => {
+            const tenantId = Number(tenant.id || 0);
+            const row = document.createElement('tr');
+            row.dataset.tenantId = String(tenantId);
+
+            const identityCell = document.createElement('td');
+            const name = document.createElement('div');
+            name.className = 'fw-semibold';
+            name.textContent = String(tenant.name || '');
+            const id = document.createElement('div');
+            id.className = 'text-muted small';
+            id.textContent = `ID #${tenantId}`;
+            identityCell.append(name, id);
+            row.appendChild(identityCell);
+
+            const documentCell = document.createElement('td');
+            appendDocument(documentCell, tenant.cnpj, 'CNPJ');
+            row.appendChild(documentCell);
+
+            const subdomainCell = document.createElement('td');
+            subdomainCell.textContent = String(tenant.subdominio || '-');
+            row.appendChild(subdomainCell);
+
+            const dateCell = document.createElement('td');
+            dateCell.textContent = formatDate(tenant.created_at);
+            row.appendChild(dateCell);
+
+            const statusCell = document.createElement('td');
+            const status = document.createElement('span');
+            const active = Number(tenant.status) === 1;
+            status.className = `status-pill ${active ? 'status-pill-active' : 'status-pill-suspended'}`;
+            status.textContent = active ? 'Ativo' : 'Suspenso';
+            statusCell.appendChild(status);
+            row.appendChild(statusCell);
+
+            const actionsCell = document.createElement('td');
+            const actions = document.createElement('div');
+            actions.className = 'sindg-actions';
+            const details = document.createElement('a');
+            details.className = 'btn btn-sm btn-icon sindg-action-btn btn-outline-primary';
+            details.href = `/admin/shz/sindicato/detalhes/?id=${encodeURIComponent(String(tenantId))}`;
+            details.title = 'Detalhes';
+            details.setAttribute('data-bs-toggle', 'tooltip');
+            details.setAttribute('aria-label', 'Detalhes');
+            details.textContent = 'i';
+            const impersonate = document.createElement('button');
+            impersonate.type = 'button';
+            impersonate.className = 'btn btn-sm btn-icon sindg-action-btn btn-primary js-impersonate-button';
+            impersonate.dataset.tenantId = String(tenantId);
+            impersonate.dataset.tenantName = String(tenant.name || '');
+            impersonate.title = 'Acessar painel';
+            impersonate.setAttribute('data-bs-toggle', 'tooltip');
+            impersonate.setAttribute('aria-label', 'Acessar painel');
+            impersonate.textContent = '↪';
+            actions.append(details, impersonate);
+            actionsCell.appendChild(actions);
+            row.appendChild(actionsCell);
+            fragment.appendChild(row);
+        });
+        tenantsTableBody.appendChild(fragment);
         window.SindGCopy?.refresh(tenantsTableBody);
         window.SindGAction?.refresh(tenantsTableBody);
     }
@@ -274,28 +386,15 @@
             return;
         }
 
-        button.classList.add('btn-loading');
-        button.disabled = true;
+        if (!window.SindGSupportMode) {
+            showToast('A confirmação segura do modo suporte não está disponível. Recarregue a página.');
+            return;
+        }
 
-        fetch('/admin/shz/impersonate/', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({tenant_id: tenantId}),
-        })
-            .then((response) => response.json())
-            .then((payload) => {
-                if (!payload.success) {
-                    showToast(payload.message || 'Não foi possível iniciar modo suporte.');
-                    return;
-                }
-
-                window.location.href = payload.data?.redirect || '/app/dashboard/';
-            })
-            .catch(() => showToast('Não foi possível iniciar modo suporte.'))
-            .finally(() => {
-                button.classList.remove('btn-loading');
-                button.disabled = false;
-            });
+        window.SindGSupportMode.open({
+            tenantId,
+            tenantName: button.dataset.tenantName || '',
+        });
     });
 
     tenantSearchInput.addEventListener('input', applyFilters);
@@ -359,6 +458,71 @@
         return '';
     }
 
+    function showProvisionError(message) {
+        if (!provisionConfirmationElement.classList.contains('show')) {
+            provisionConfirmationModal.show();
+        }
+        provisionConfirmationError.textContent = String(message || 'Não foi possível criar o sindicato.');
+        provisionConfirmationError.classList.remove('d-none');
+    }
+
+    function setProvisionBusy(busy) {
+        provisionConfirmationSubmit.disabled = busy;
+        provisionConfirmationSubmit.classList.toggle('btn-loading', busy);
+    }
+
+    async function submitProvision() {
+        if (!pendingProvision) return;
+
+        provisionConfirmationError.classList.add('d-none');
+        setProvisionBusy(true);
+        try {
+            const response = await fetch('/admin/shz/api/sindicatos/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+                body: JSON.stringify({...pendingProvision, confirmed: true}),
+            });
+            const payloadResponse = await response.json();
+
+            if (response.status === 428 && payloadResponse.data?.step_up_required) {
+                if (!window.SindGRecentAuthentication) {
+                    showProvisionError('A confirmação segura não está disponível. Recarregue a página.');
+                    return;
+                }
+
+                provisionConfirmationElement.addEventListener('hidden.bs.modal', function () {
+                    window.SindGRecentAuthentication.request({
+                        reason: 'Para criar um sindicato ativo e sua conta administrativa, confirme sua senha e o segundo fator.',
+                        onVerified: submitProvision,
+                    });
+                }, {once: true});
+                provisionConfirmationModal.hide();
+                return;
+            }
+
+            if (!payloadResponse.success) {
+                showProvisionError(payloadResponse.message);
+                return;
+            }
+
+            pendingProvision = null;
+            provisionConfirmationModal.hide();
+            newTenantForm.reset();
+            tenantCnpjLookupHint.textContent = 'Ao informar um CNPJ válido, o sistema pode sugerir o nome oficial pela BrasilAPI.';
+            showToast(payloadResponse.message || 'Sindicato criado.');
+            loadTenants();
+        } catch (error) {
+            showProvisionError('Erro de comunicação. Nenhuma confirmação de criação foi recebida.');
+        } finally {
+            setProvisionBusy(false);
+        }
+    }
+
+    provisionConfirmationForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        submitProvision();
+    });
+
     newTenantForm.addEventListener('submit', (event) => {
         event.preventDefault();
 
@@ -376,36 +540,23 @@
             subdominio: String(formData.get('subdominio') || '').trim().toLowerCase(),
             admin_name: String(formData.get('admin_name') || '').trim(),
             admin_email: String(formData.get('admin_email') || '').trim().toLowerCase(),
-            admin_password: String(formData.get('admin_password') || ''),
             max_users: formData.get('max_users') === '' ? null : Number(formData.get('max_users') || 10),
             max_companies: formData.get('max_companies') === '' ? null : Number(formData.get('max_companies')),
             features,
         };
 
-        saveTenantButton.classList.add('btn-loading');
-        saveTenantButton.disabled = true;
-
-        fetch('/admin/shz/api/sindicatos/', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(payload),
-        })
-            .then((response) => response.json())
-            .then((payloadResponse) => {
-                showToast(payloadResponse.message || 'Operação concluída.');
-
-                if (payloadResponse.success) {
-                    bootstrap.Modal.getOrCreateInstance(document.getElementById('newTenantModal')).hide();
-                    newTenantForm.reset();
-                    tenantCnpjLookupHint.textContent = 'Ao informar um CNPJ válido, o sistema pode sugerir o nome oficial pela BrasilAPI.';
-                    loadTenants();
-                }
-            })
-            .catch(() => showToast('Não foi possível criar o sindicato.'))
-            .finally(() => {
-                saveTenantButton.classList.remove('btn-loading');
-                saveTenantButton.disabled = false;
-            });
+        pendingProvision = payload;
+        provisionConfirmationName.textContent = payload.name;
+        provisionConfirmationAdmin.textContent = `${payload.admin_name} (${payload.admin_email})`;
+        provisionConfirmationLimits.textContent = `Usuários: ${payload.max_users === null ? 'ilimitado' : payload.max_users}; contribuintes: ${payload.max_companies === null ? 'ilimitado' : payload.max_companies}`;
+        provisionConfirmationFeatures.textContent = features.length > 0
+            ? features.map((feature) => featureLabels[feature] || feature).join(', ')
+            : 'Nenhum módulo adicional';
+        provisionConfirmationError.classList.add('d-none');
+        newTenantModalElement.addEventListener('hidden.bs.modal', function () {
+            provisionConfirmationModal.show();
+        }, {once: true});
+        newTenantModal.hide();
     });
 
     loadTenants();

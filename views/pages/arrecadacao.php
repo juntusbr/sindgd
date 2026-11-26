@@ -12,18 +12,8 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
         color: #fff;
     }
 
-    .arrecadacao-toolbar {
-        display: grid;
-        grid-template-columns: repeat(5, minmax(130px, 1fr)) auto;
-        gap: .75rem;
-        align-items: end;
-    }
-
     .arrecadacao-advanced-toolbar {
         border-top: 1px solid var(--tblr-border-color);
-        display: grid;
-        grid-template-columns: repeat(5, minmax(130px, 1fr));
-        gap: .75rem;
         margin-top: 1rem;
         padding-top: 1rem;
     }
@@ -41,25 +31,6 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
         padding-top: 1rem;
     }
 
-    @media (max-width: 1200px) {
-        .arrecadacao-toolbar {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-
-        .arrecadacao-advanced-toolbar {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-    }
-
-    @media (max-width: 768px) {
-        .arrecadacao-toolbar {
-            grid-template-columns: 1fr;
-        }
-
-        .arrecadacao-advanced-toolbar {
-            grid-template-columns: 1fr;
-        }
-    }
 </style>
 
 <div class="page-header d-print-none">
@@ -80,7 +51,7 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
     <div class="container-xl">
         <div class="card mb-3">
             <div class="card-body">
-                <div class="arrecadacao-toolbar">
+                <div class="arrecadacao-toolbar sindg-filter-grid">
                     <div>
                         <label class="form-label" for="filterYear">Exercício</label>
                         <select class="form-select" id="filterYear"></select>
@@ -112,7 +83,7 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
                     </div>
                 </div>
                 <div class="collapse" id="advancedFilters">
-                    <div class="arrecadacao-advanced-toolbar">
+                    <div class="arrecadacao-advanced-toolbar sindg-filter-grid">
                         <div>
                             <label class="form-label" for="filterCity">Cidade/Base</label>
                             <select class="form-select" id="filterCity"></select>
@@ -213,6 +184,7 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
                     <li class="nav-item"><a href="#tab-pagamentos" class="nav-link" data-bs-toggle="tab">Contribuições pagas</a></li>
                     <li class="nav-item"><a href="#tab-extrato" class="nav-link" data-bs-toggle="tab">Extrato Bancário</a></li>
                     <li class="nav-item"><a href="#tab-conciliacao" class="nav-link" data-bs-toggle="tab">Conciliação</a></li>
+                    <li class="nav-item"><a href="#tab-balanco" class="nav-link" data-bs-toggle="tab">Balan&ccedil;o</a></li>
                 </ul>
             </div>
             <div class="card-body">
@@ -381,6 +353,44 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
                             </div>
                         </div>
                     </div>
+                    <div class="tab-pane" id="tab-balanco">
+                        <div class="row g-2 p-3 border-bottom align-items-end">
+                            <div class="col-auto">
+                                <label class="form-label mb-1">Exerc&iacute;cio A</label>
+                                <select class="form-select form-select-sm" id="balancYearA" style="min-width:90px"></select>
+                            </div>
+                            <div class="col-auto">
+                                <label class="form-label mb-1">Exerc&iacute;cio B</label>
+                                <select class="form-select form-select-sm" id="balancYearB" style="min-width:90px"></select>
+                            </div>
+                            <div class="col-auto">
+                                <button class="btn btn-primary btn-sm" id="balancLoadBtn">Gerar</button>
+                                <button class="btn btn-outline-secondary btn-sm ms-2" id="balancPrintBtn">Imprimir</button>
+                            </div>
+                        </div>
+                        <div class="row g-2 px-3 py-2 border-bottom align-items-end">
+                            <div class="col-auto">
+                                <label class="form-label mb-1 small text-muted">REPIS Protocoladas</label>
+                                <input type="number" class="form-control form-control-sm" id="balancRepisProtoc" value="0" min="0" style="width:110px">
+                                <div class="fw-bold fs-5 d-none" id="balancRepisProtocTexto"></div>
+                            </div>
+                            <div class="col-auto">
+                                <label class="form-label mb-1 small text-muted">Cert. Expedidos</label>
+                                <input type="number" class="form-control form-control-sm" id="balancRepisExped" value="0" min="0" style="width:110px">
+                                <div class="fw-bold fs-5 d-none" id="balancRepisExpedTexto"></div>
+                            </div>
+                            <div class="col-auto">
+                                <label class="form-label mb-1 small text-muted">Indeferidos</label>
+                                <input type="number" class="form-control form-control-sm" id="balancRepisIndefer" value="0" min="0" style="width:110px">
+                                <div class="fw-bold fs-5 d-none" id="balancRepisIndeferTexto"></div>
+                            </div>
+                            <div class="col-auto">
+                                <label class="form-label mb-1 small text-muted">Contribuintes</label>
+                                <input type="number" class="form-control form-control-sm" id="balancRepisContribuintes" value="0" min="0" style="width:110px">
+                            </div>
+                        </div>
+                        <div id="balancContent" class="p-3"></div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -428,10 +438,31 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
     const canBankStatement = <?= json_encode($canBankStatement) ?>;
     const canReconcile = <?= json_encode($canReconcile) ?>;
     const moneyFormatter = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
+    const currentCalendarYear = String(new Date().getFullYear());
     let statementAccounts = [];
     let activeStatementQueryId = null;
     let activeReconciliationRunId = null;
     let reconciliationModal = null;
+    let defaultExerciseYear = currentCalendarYear;
+    let useDefaultExerciseYear = true;
+    let sindgCertificatesActive = false;
+
+    function runWithLoading(action, message, options = {}) {
+        if (window.SindGLoading) {
+            return window.SindGLoading.withOverlay(action, message, options);
+        }
+
+        return Promise.resolve(typeof action === 'function' ? action() : action);
+    }
+
+    function runButtonLoading(button, action, message, options = {}) {
+        const task = () => runWithLoading(action, message, options);
+        if (window.SindGLoading && button) {
+            return window.SindGLoading.withButton(button, task);
+        }
+
+        return task();
+    }
 
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -492,9 +523,12 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
 
         Object.entries(mapping).forEach(([key, id]) => {
             const value = document.getElementById(id).value;
+            const resolvedValue = key === 'exercise_year' && !value && useDefaultExerciseYear
+                ? defaultExerciseYear
+                : value;
 
-            if (value) {
-                params.set(key, value);
+            if (resolvedValue) {
+                params.set(key, resolvedValue);
             }
         });
 
@@ -546,8 +580,12 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
 
     function fillFilterOptions(data) {
         const yearSelect = document.getElementById('filterYear');
-        const selectedYear = yearSelect.value;
         const years = data.years || [new Date().getFullYear()];
+        const preferredYear = years.map(String).includes(currentCalendarYear)
+            ? currentCalendarYear
+            : String(years[0] || currentCalendarYear);
+        defaultExerciseYear = preferredYear;
+        const selectedYear = yearSelect.value || (useDefaultExerciseYear ? preferredYear : '');
         yearSelect.innerHTML = '<option value="">Todos</option>' + years.map((year) => {
             const selected = String(year) === selectedYear ? ' selected' : '';
             return `<option value="${escapeHtml(year)}"${selected}>${escapeHtml(year)}</option>`;
@@ -571,6 +609,16 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
         fillOptionSelect(document.getElementById('filterCompany'), data.companies || [], companyLabel, document.getElementById('filterCompany').value);
         fillOptionSelect(document.getElementById('filterCity'), data.cities || [], cityLabel, document.getElementById('filterCity').value);
 
+        const balancYears = data.years || [];
+        ['balancYearA', 'balancYearB'].forEach((id, i) => {
+            const sel = document.getElementById(id);
+            if (!sel || sel.options.length > 0) return;
+            const defaultYear = new Date().getFullYear() - (i === 0 ? 1 : 0);
+            sel.innerHTML = balancYears.map((y) =>
+                `<option value="${y}"${y == defaultYear ? ' selected' : ''}>${y}</option>`
+            ).join('');
+        });
+
         if (window.SindGSearchableSelect) {
             window.SindGSearchableSelect.enhance(typeSelect, {
                 placeholder: 'Buscar tipo',
@@ -593,6 +641,46 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
                 allowClear: true,
             });
         }
+
+        // Aba Balanço — quando a integração com o sistema de Certificados
+        // está ativa, Protocoladas/Expedidos/Indeferidos vêm de
+        // /api/repis/sindg-balance (mesmo dado da aba "Balanço SindG" da
+        // página REPIS) em vez de digitação manual. "Contribuintes" nunca
+        // vem automático (ver applyRepisFieldsMode).
+        sindgCertificatesActive = !!data.sindg_certificates_active;
+        applyRepisFieldsMode();
+    }
+
+    function applyRepisFieldsMode() {
+        ['Protoc', 'Exped', 'Indefer'].forEach((suffix) => {
+            const input = document.getElementById(`balancRepis${suffix}`);
+            const texto = document.getElementById(`balancRepis${suffix}Texto`);
+            if (!input || !texto) return;
+            input.classList.toggle('d-none', sindgCertificatesActive);
+            texto.classList.toggle('d-none', !sindgCertificatesActive);
+        });
+    }
+
+    async function carregarRepisSindgBalance(exerciseYear) {
+        try {
+            // Não usa apiUrl() de propósito — aquele helper anexa os filtros
+            // da própria página de Arrecadação (tipo, datas, etc.), que não
+            // se aplicam a este endpoint (só aceita exercise_year). Barra
+            // final antes da query string, mesmo padrão já usado em
+            // repis.php::loadSindgBalance() — evita 301 do roteador.
+            const response = await fetch(`/api/repis/sindg-balance/?exercise_year=${encodeURIComponent(exerciseYear)}`);
+            const payload = await response.json();
+            const summary = (payload && payload.success && payload.data && payload.data.summary) || {};
+
+            document.getElementById('balancRepisProtoc').value = summary.protocoladas || 0;
+            document.getElementById('balancRepisExped').value = summary.expedidos || 0;
+            document.getElementById('balancRepisIndefer').value = summary.indeferidos || 0;
+            document.getElementById('balancRepisProtocTexto').textContent = summary.protocoladas || 0;
+            document.getElementById('balancRepisExpedTexto').textContent = summary.expedidos || 0;
+            document.getElementById('balancRepisIndeferTexto').textContent = summary.indeferidos || 0;
+        } catch (error) {
+            console.error('Falha ao carregar balanço REPIS da integração SindG', error);
+        }
     }
 
     function renderByType(rows) {
@@ -614,6 +702,133 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
                 <td>${money(row.valor_em_aberto)}</td>
             </tr>
         `).join('');
+    }
+
+    function renderBalanco(payload) {
+        const yA      = payload.year_a;
+        const yB      = payload.year_b;
+        const summary = payload.summary || [];
+        const monthly = payload.monthly || [];
+        const rowA    = summary.find((r) => Number(r.exercise_year) === Number(yA)) || {};
+        const rowB    = summary.find((r) => Number(r.exercise_year) === Number(yB)) || {};
+
+        const n = (v) => Number(v || 0);
+        const monthNames = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+
+        function pct(a, b) {
+            const na = n(a), nb = n(b);
+            if (na === 0) return nb === 0 ? '–' : '+∞';
+            const v = ((nb - na) / na * 100).toFixed(1).replace('.', ',');
+            return `${nb >= na ? '+' : ''}${v}%`;
+        }
+
+        function monthPt(ym) {
+            const parts = String(ym).split('-');
+            const m = parseInt(parts[1] || '1') - 1;
+            return `${monthNames[m] || ym} ${parts[0] || ''}`;
+        }
+
+        function monthTable(rows) {
+            if (!rows.length) return '<p class="text-muted small mb-0">Sem recuperados no período.</p>';
+            const totalEmp = rows.reduce((s, r) => s + n(r.empresas), 0);
+            const totalVal = rows.reduce((s, r) => s + n(r.valor), 0);
+            return `<table class="table table-sm table-vcenter table-bordered">
+                <thead class="table-light"><tr><th>Mês</th><th class="text-end">Empresas</th><th class="text-end">Valor</th></tr></thead>
+                <tbody>${rows.map((r) => `<tr>
+                    <td>${monthPt(r.month_label)}</td>
+                    <td class="text-end">${n(r.empresas).toLocaleString('pt-BR')}</td>
+                    <td class="text-end">${money(r.valor)}</td>
+                </tr>`).join('')}</tbody>
+                <tfoot><tr class="fw-bold bg-light">
+                    <td>Total</td>
+                    <td class="text-end">${totalEmp.toLocaleString('pt-BR')}</td>
+                    <td class="text-end">${money(totalVal)}</td>
+                </tr></tfoot>
+            </table>`;
+        }
+
+        const empA_prazo = n(rowA.empresas_no_prazo),  valA_prazo = n(rowA.valor_no_prazo);
+        const empA_rec   = n(rowA.empresas_recuperados), valA_rec  = n(rowA.valor_recuperados);
+        const empA_total = empA_prazo + empA_rec,       valA_total = valA_prazo + valA_rec;
+
+        const empB_prazo = n(rowB.empresas_no_prazo),  valB_prazo = n(rowB.valor_no_prazo);
+        const empB_rec   = n(rowB.empresas_recuperados), valB_rec  = n(rowB.valor_recuperados);
+        const empB_total = empB_prazo + empB_rec,       valB_total = valB_prazo + valB_rec;
+
+        const monthlyA = monthly.filter((r) => Number(r.exercise_year) === Number(yA));
+        const monthlyB = monthly.filter((r) => Number(r.exercise_year) === Number(yB));
+
+        document.getElementById('balancContent').innerHTML = `
+            <div class="row g-3 mb-3">
+                <div class="col-12"><div class="subheader">1. Até o Vencimento</div></div>
+                <div class="col-12">
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-sm">
+                            <thead class="table-light"><tr><th></th><th class="text-end">Ex. ${yA}</th><th class="text-end">Ex. ${yB}</th><th class="text-end">Δ%</th></tr></thead>
+                            <tbody>
+                                <tr><td>Empresas</td><td class="text-end">${empA_prazo.toLocaleString('pt-BR')}</td><td class="text-end">${empB_prazo.toLocaleString('pt-BR')}</td><td class="text-end">${pct(empA_prazo, empB_prazo)}</td></tr>
+                                <tr><td>Arrecadação</td><td class="text-end">${money(valA_prazo)}</td><td class="text-end">${money(valB_prazo)}</td><td class="text-end">${pct(valA_prazo, valB_prazo)}</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="row g-3 mb-3">
+                <div class="col-12"><div class="subheader">2. Recuperados Após Vencimento</div></div>
+                <div class="col-md-6">
+                    <div class="card card-sm"><div class="card-body">
+                        <div class="subheader">Ex. ${yA}</div>
+                        <div class="mt-1"><strong>${empA_rec.toLocaleString('pt-BR')}</strong> empresas &middot; ${money(valA_rec)}</div>
+                    </div></div>
+                </div>
+                <div class="col-md-6">
+                    <div class="card card-sm"><div class="card-body">
+                        <div class="subheader">Ex. ${yB}</div>
+                        <div class="mt-1"><strong>${empB_rec.toLocaleString('pt-BR')}</strong> empresas &middot; ${money(valB_rec)}</div>
+                    </div></div>
+                </div>
+            </div>
+            <div class="row g-3 mb-3">
+                <div class="col-12"><div class="subheader">3. Total Geral (No Prazo + Recuperados)</div></div>
+                <div class="col-md-6">
+                    <div class="card card-sm"><div class="card-body">
+                        <div class="subheader">Ex. ${yA}</div>
+                        <div class="mt-1"><strong>${empA_total.toLocaleString('pt-BR')}</strong> empresas &middot; ${money(valA_total)}</div>
+                    </div></div>
+                </div>
+                <div class="col-md-6">
+                    <div class="card card-sm"><div class="card-body">
+                        <div class="subheader">Ex. ${yB} <span class="text-muted small">(${pct(empA_total, empB_total)} emp. &middot; ${pct(valA_total, valB_total)} val.)</span></div>
+                        <div class="mt-1"><strong>${empB_total.toLocaleString('pt-BR')}</strong> empresas &middot; ${money(valB_total)}</div>
+                    </div></div>
+                </div>
+            </div>
+            <div class="row g-3 mb-3">
+                <div class="col-12"><div class="subheader">4. Comparativo Total Ano a Ano</div></div>
+                <div class="col-12">
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-sm">
+                            <thead class="table-light"><tr><th></th><th class="text-end">Ex. ${yA}</th><th class="text-end">Ex. ${yB}</th><th class="text-end">Δ%</th></tr></thead>
+                            <tbody>
+                                <tr><td>Empresas (total)</td><td class="text-end">${empA_total.toLocaleString('pt-BR')}</td><td class="text-end">${empB_total.toLocaleString('pt-BR')}</td><td class="text-end">${pct(empA_total, empB_total)}</td></tr>
+                                <tr><td>Arrecadação total</td><td class="text-end">${money(valA_total)}</td><td class="text-end">${money(valB_total)}</td><td class="text-end">${pct(valA_total, valB_total)}</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="row g-3">
+                <div class="col-12"><div class="subheader">5. Recuperados Mês a Mês</div></div>
+                <div class="col-md-6">
+                    <div class="fw-bold small mb-2">Ex. ${yA}</div>
+                    ${monthTable(monthlyA)}
+                </div>
+                <div class="col-md-6">
+                    <div class="fw-bold small mb-2">Ex. ${yB}</div>
+                    ${monthTable(monthlyB)}
+                </div>
+            </div>
+        `;
     }
 
     function renderOverdue(rows) {
@@ -882,18 +1097,13 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
             showToast('Informe conta, data inicial e data final.');
             return;
         }
-        const original = btn.textContent;
-        btn.disabled = true;
-        btn.textContent = 'Consultando...';
-        fetch('/api/arrecadacao/bank-statements/query/', {
+        return runButtonLoading(btn, () => fetch('/api/arrecadacao/bank-statements/query/', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload),
         })
             .then((response) => response.json())
             .then((responsePayload) => {
-                btn.disabled = false;
-                btn.textContent = original;
                 if (!responsePayload.success) {
                     showToast(bankErrorMessage(responsePayload, 'Não foi possível consultar o extrato.'));
                     loadStatementHistory();
@@ -908,10 +1118,8 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
                 showToast(responsePayload.message || 'Extrato consultado.');
             })
             .catch(() => {
-                btn.disabled = false;
-                btn.textContent = original;
                 showToast('Erro de rede ao consultar extrato.');
-            });
+            }), 'Consultando extrato bancário...');
     }
 
     function exportBankStatement() {
@@ -992,17 +1200,12 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
             showToast('Informe conta, data inicial e data final.');
             return;
         }
-        const original = btn.textContent;
-        btn.disabled = true;
-        btn.textContent = 'Conciliando...';
-        fetch('/api/arrecadacao/reconciliation/run/', {
+        return runButtonLoading(btn, () => fetch('/api/arrecadacao/reconciliation/run/', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload),
         }).then((response) => response.json())
             .then((payloadResponse) => {
-                btn.disabled = false;
-                btn.textContent = original;
                 if (!payloadResponse.success) { showToast(payloadResponse.message || 'Não foi possível conciliar.'); return; }
                 activeReconciliationRunId = payloadResponse.data.id;
                 showToast(payloadResponse.message || 'Conciliação executada.');
@@ -1011,10 +1214,8 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
                 loadAll();
             })
             .catch(() => {
-                btn.disabled = false;
-                btn.textContent = original;
                 showToast('Erro de rede ao conciliar.');
-            });
+            }), 'Conciliando período...');
     }
 
     function openReconciliationResolve(itemId) {
@@ -1040,7 +1241,7 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
             boleto_id: Number(document.getElementById('reconciliationBoletoId').value || 0) || null,
             reason: document.getElementById('reconciliationReason').value.trim(),
         };
-        fetch(`/api/arrecadacao/reconciliation/resolve/?item_id=${encodeURIComponent(itemId)}`, {
+        return runWithLoading(() => fetch(`/api/arrecadacao/reconciliation/resolve/?item_id=${encodeURIComponent(itemId)}`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload),
@@ -1052,7 +1253,7 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
                 if (activeReconciliationRunId) loadReconciliationItems(activeReconciliationRunId);
                 loadAll();
             })
-            .catch(() => showToast('Erro de rede ao resolver conciliação.'));
+            .catch(() => showToast('Erro de rede ao resolver conciliação.')), 'Resolvendo conciliação...');
     }
 
     function loadJson(path, renderer, message) {
@@ -1094,12 +1295,18 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
             .catch(() => showToast('Não foi possível carregar o módulo de arrecadação.'));
     }
 
-    document.getElementById('applyFiltersButton').addEventListener('click', loadAll);
+    document.getElementById('applyFiltersButton').addEventListener('click', (event) => {
+        runButtonLoading(event.currentTarget, loadAll, 'Carregando arrecadação...');
+    });
     document.getElementById('clearFiltersButton').addEventListener('click', () => {
         ['filterYear', 'filterType', 'filterStatus', 'filterAccountant', 'filterCompany', 'filterCity', 'filterDueFrom', 'filterDueTo', 'filterPaidFrom', 'filterPaidTo'].forEach((id) => {
             document.getElementById(id).value = '';
         });
-        loadAll();
+        useDefaultExerciseYear = true;
+        runWithLoading(loadAll, 'Carregando arrecadação...');
+    });
+    document.getElementById('filterYear')?.addEventListener('change', () => {
+        useDefaultExerciseYear = false;
     });
     document.getElementById('advancedFilters')?.addEventListener('shown.bs.collapse', () => {
         document.getElementById('toggleAdvancedFiltersButton').textContent = 'Ocultar filtros';
@@ -1144,8 +1351,45 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
         if (button) openReconciliationResolve(button.dataset.reconciliationResolve);
     });
 
+    document.getElementById('balancLoadBtn')?.addEventListener('click', () => {
+        const yearB = document.getElementById('balancYearB').value;
+        const params = new URLSearchParams({
+            year_a: document.getElementById('balancYearA').value,
+            year_b: yearB,
+            contribution_type_id: document.getElementById('filterType').value,
+        });
+        fetch(`/api/arrecadacao/collection-balance?${params}`)
+            .then((r) => r.json())
+            .then((d) => {
+                if (d.success) renderBalanco(d.data);
+                else showToast(d.message || 'Não foi possível carregar o balanço.');
+            })
+            .catch(() => showToast('Não foi possível carregar o balanço de arrecadação.'));
+
+        // REPIS Protocoladas/Expedidos/Indeferidos: quando a integração com
+        // o sistema de Certificados está ativa, vêm de sindg-balance pro
+        // exercício de "Exercício B" (o mais recente dos dois comparados)
+        // em vez de digitação manual.
+        if (sindgCertificatesActive && yearB) {
+            carregarRepisSindgBalance(yearB);
+        }
+    });
+
+    document.getElementById('balancPrintBtn')?.addEventListener('click', () => {
+        const params = new URLSearchParams({
+            year_a: document.getElementById('balancYearA').value,
+            year_b: document.getElementById('balancYearB').value,
+            contribution_type_id: document.getElementById('filterType').value,
+            repis_protoc: document.getElementById('balancRepisProtoc').value,
+            repis_exped: document.getElementById('balancRepisExped').value,
+            repis_indefer: document.getElementById('balancRepisIndefer').value,
+            repis_contribuintes: document.getElementById('balancRepisContribuintes').value,
+        });
+        window.open(`/app/arrecadacao/print-balance?${params}`, '_blank', 'noopener');
+    });
+
     document.addEventListener('DOMContentLoaded', () => {
         reconciliationModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('reconciliationResolveModal'));
-        loadAll();
+        runWithLoading(loadAll, 'Carregando arrecadação...');
     });
 </script>

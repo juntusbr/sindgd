@@ -109,7 +109,7 @@ abstract class Model
         $data = $this->databaseAttributes();
         unset($data[$this->primaryKey]);
 
-        if ($this->shouldScopeByTenant() && !isset($data['tenant_id'])) {
+        if ($this->shouldScopeByTenant()) {
             $data['tenant_id'] = $this->currentTenantId();
         }
 

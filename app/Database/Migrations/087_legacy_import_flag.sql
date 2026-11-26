@@ -1,0 +1,8 @@
+ALTER TABLE companies
+    ADD COLUMN IF NOT EXISTS is_legacy_import TINYINT(1) NOT NULL DEFAULT 0 AFTER quality_flags;
+
+ALTER TABLE accountants
+    ADD COLUMN IF NOT EXISTS is_legacy_import TINYINT(1) NOT NULL DEFAULT 0 AFTER notes;
+
+ALTER TABLE cities
+    ADD COLUMN IF NOT EXISTS is_legacy_import TINYINT(1) NOT NULL DEFAULT 0 AFTER notes;

@@ -20,11 +20,15 @@ use App\Controllers\MasterDataController;
 use App\Controllers\RepisController;
 use App\Controllers\RelatoriosController;
 use App\Controllers\ShzAdminController;
+use App\Controllers\PublicController;
 use App\Controllers\TenantDashboardController;
 use App\Controllers\TenantModuleController;
 use App\Controllers\UserController;
 use App\Controllers\CsvImportController;
+use App\Controllers\CertificateIntegrationController;
+use App\Controllers\HomeController;
 use App\Controllers\WebhookController;
+use App\Controllers\ProspeccaoRfController;
 
 define('BASE_PATH', dirname(__DIR__));
 define('APP_PATH', BASE_PATH . '/app');
@@ -43,6 +47,13 @@ if (is_file($_envFile)) {
     }
 }
 unset($_envFile, $_parsed, $_k, $_v);
+
+$appTimezone = (string) (getenv('APP_TIMEZONE') ?: 'America/Sao_Paulo');
+if (!in_array($appTimezone, timezone_identifiers_list(), true)) {
+    $appTimezone = 'America/Sao_Paulo';
+}
+date_default_timezone_set($appTimezone);
+unset($appTimezone);
 
 define('BASE_URL', rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/'));
 
@@ -163,34 +174,101 @@ Session::start();
 $requestMethod = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 $requestPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/';
 
+if (in_array($requestMethod, ['GET', 'HEAD'], true) && $requestPath === '/favicon.ico') {
+    $faviconPath = BASE_PATH . '/public/favicon.svg';
+    if (is_file($faviconPath)) {
+        header('Content-Type: image/svg+xml; charset=utf-8');
+        header('Cache-Control: public, max-age=604800');
+        header('Content-Length: ' . filesize($faviconPath));
+        if ($requestMethod !== 'HEAD') {
+            readfile($faviconPath);
+        }
+        exit;
+    }
+
+    http_response_code(204);
+    exit;
+}
+
 if (
     in_array($requestMethod, ['POST', 'PUT', 'PATCH', 'DELETE'], true)
     && !str_starts_with($requestPath, '/assets/')
 ) {
-    Logger::write('Operational request received', 'INFO', Logger::operationalRequestContext(file_get_contents('php://input') ?: ''));
+    $requestBodyForLog = str_starts_with($requestPath, '/auth/') || rtrim($requestPath, '/') === '/logout'
+        ? ''
+        : (file_get_contents('php://input') ?: '');
+    Logger::write('Operational request received', 'INFO', Logger::operationalRequestContext($requestBodyForLog));
 }
 
 $router = new Router();
-$authController = new AuthController();
-$dashboardController = new DashboardController();
-$shzAdminController = new ShzAdminController();
-$tenantDashboardController = new TenantDashboardController();
-$tenantModuleController = new TenantModuleController();
-$userController = new UserController();
-$masterDataController = new MasterDataController();
-$bankInfraController = new BankInfraController();
-$boletoController = new BoletoController();
-$contributionRulesController = new ContributionRulesController();
-$companyController = new CompanyController();
-$escritorioController = new EscritorioController();
-$repisController = new RepisController();
-$arrecadacaoController = new ArrecadacaoController();
-$relatoriosController = new RelatoriosController();
-$mailingController = new MailingController();
-$holidayController = new HolidayController();
-$configuracoesController = new ConfiguracoesController();
-$csvImportController = new CsvImportController();
-$webhookController = new WebhookController();
+
+if (!function_exists('lazyController')) {
+    /**
+     * Builds controllers only when the matched route invokes them.
+     *
+     * The project still uses a single front controller, but eager-loading every
+     * module here makes unrelated routes sensitive to constructor failures in
+     * distant modules. This proxy keeps the route table stable while reducing
+     * the blast radius of module-specific changes.
+     *
+     * @template T of object
+     * @param class-string<T> $controllerClass
+     */
+    function lazyController(string $controllerClass): object
+    {
+        return new class ($controllerClass) {
+            private string $controllerClass;
+            private ?object $instance = null;
+
+            public function __construct(string $controllerClass)
+            {
+                $this->controllerClass = $controllerClass;
+            }
+
+            public function __call(string $method, array $arguments): mixed
+            {
+                $controller = $this->instance();
+
+                return $controller->{$method}(...$arguments);
+            }
+
+            private function instance(): object
+            {
+                if ($this->instance === null) {
+                    $class = $this->controllerClass;
+                    $this->instance = new $class();
+                }
+
+                return $this->instance;
+            }
+        };
+    }
+}
+
+$authController = lazyController(AuthController::class);
+$dashboardController = lazyController(DashboardController::class);
+$shzAdminController = lazyController(ShzAdminController::class);
+$tenantDashboardController = lazyController(TenantDashboardController::class);
+$tenantModuleController = lazyController(TenantModuleController::class);
+$userController = lazyController(UserController::class);
+$masterDataController = lazyController(MasterDataController::class);
+$prospeccaoRfController = lazyController(ProspeccaoRfController::class);
+$bankInfraController = lazyController(BankInfraController::class);
+$boletoController = lazyController(BoletoController::class);
+$contributionRulesController = lazyController(ContributionRulesController::class);
+$companyController = lazyController(CompanyController::class);
+$escritorioController = lazyController(EscritorioController::class);
+$repisController = lazyController(RepisController::class);
+$arrecadacaoController = lazyController(ArrecadacaoController::class);
+$relatoriosController = lazyController(RelatoriosController::class);
+$mailingController = lazyController(MailingController::class);
+$holidayController = lazyController(HolidayController::class);
+$configuracoesController = lazyController(ConfiguracoesController::class);
+$csvImportController = lazyController(CsvImportController::class);
+$certificateIntegrationController = lazyController(CertificateIntegrationController::class);
+$webhookController = lazyController(WebhookController::class);
+$homeController = lazyController(HomeController::class);
+$publicController = lazyController(PublicController::class);
 
 /*
  * Rotas iniciais do sistema.
@@ -202,7 +280,24 @@ $router->get('/', function (): void {
 
 $router->get('/login', [$authController, 'login']);
 $router->post('/auth/login', [$authController, 'authenticate']);
-$router->get('/logout', [$authController, 'logout']);
+$router->post('/auth/recent-auth', static fn (): mixed => $authController->startRecentAuthentication());
+$router->post('/auth/recent-auth/verify', static fn (): mixed => $authController->verifyRecentAuthentication());
+$router->post('/logout', [$authController, 'logout']);
+$router->get('/auth/2fa', [$authController, 'twoFactorForm']);
+$router->post('/auth/2fa/verificar', static fn (): mixed => $authController->verify2fa());
+$router->post('/auth/2fa/reenviar', static fn (): mixed => $authController->resend2fa());
+$router->get('/senha/recuperar', [$authController, 'forgotPasswordForm']);
+$router->post('/auth/senha/recuperar', static fn (): mixed => $authController->requestReset());
+$router->get('/senha/redefinir', [$authController, 'resetForm']);
+$router->post('/auth/senha/redefinir', static fn (): mixed => $authController->doReset());
+$router->get('/app/perfil', [$userController, 'profilePage']);
+$router->post('/api/perfil', static fn (): mixed => $userController->updateOwnProfile());
+$router->post('/api/perfil/senha', static fn (): mixed => $userController->changeOwnPassword());
+$router->get('/privacidade/{subdominio}', static fn (array $params): mixed => $publicController->privacy($params));
+$router->get('/privacidade', static fn (): mixed => $publicController->privacy([]));
+$router->get('/portal/{subdominio}/boletos', static fn (array $params): mixed => $publicController->boletoPortal($params));
+$router->get('/portal/boletos', static fn (): mixed => $publicController->boletoPortal([]));
+$router->post('/api/public/boletos/search', static fn (): mixed => $publicController->boletoPortalSearch());
 
 $router->get('/api/health', function (): void {
     Router::json([
@@ -216,6 +311,12 @@ $router->get('/api/health', function (): void {
 });
 
 $router->get('/api/dashboard/stats', [$dashboardController, 'stats']);
+$router->get('/api/integrations/certificates/repis/eligibility', [$certificateIntegrationController, 'repisEligibility']);
+$router->get('/api/integrations/certificates/exercise/current', [$certificateIntegrationController, 'exerciseCurrent']);
+$router->get('/api/integrations/certificates/companies/changes', [$certificateIntegrationController, 'companiesChanges']);
+$router->get('/api/integrations/certificates/accountants/changes', [$certificateIntegrationController, 'accountantsChanges']);
+$router->get('/api/integrations/certificates/companies', [$certificateIntegrationController, 'companiesDetail']);
+$router->get('/api/integrations/certificates/accountants', [$certificateIntegrationController, 'accountantsDetail']);
 
 $router->get('/admin/shz', [$shzAdminController, 'index']);
 $router->get('/admin/shz/users', [$userController, 'masterIndex']);
@@ -260,20 +361,73 @@ $router->get('/admin/shz/api/sindicato/{id}/auditoria', static fn (array $params
 $router->get('/admin/shz/api/sindicato/auditoria', static fn (): mixed => $shzAdminController->sindicatoAudit([]));
 $router->post('/admin/shz/api/sindicato/{id}/quick-action', static fn (array $params): mixed => $shzAdminController->sindicatoQuickAction($params));
 $router->post('/admin/shz/api/sindicato/quick-action', static fn (): mixed => $shzAdminController->sindicatoQuickAction([]));
+$router->get('/admin/shz/api/sindicato/{tenant_id}/integration-tokens', static fn (array $params): mixed => $certificateIntegrationController->tokensList($params));
+$router->get('/admin/shz/api/sindicato/integration-tokens', static fn (): mixed => $certificateIntegrationController->tokensList([]));
+$router->post('/admin/shz/api/sindicato/{tenant_id}/integration-tokens', static fn (array $params): mixed => $certificateIntegrationController->tokensStore($params));
+$router->post('/admin/shz/api/sindicato/integration-tokens', static fn (): mixed => $certificateIntegrationController->tokensStore([]));
+$router->post('/admin/shz/api/sindicato/{tenant_id}/integration-tokens/{token_id}/revoke', static fn (array $params): mixed => $certificateIntegrationController->tokensRevoke($params));
+$router->post('/admin/shz/api/sindicato/integration-tokens/revoke', static fn (): mixed => $certificateIntegrationController->tokensRevoke([]));
+$router->post('/admin/shz/api/sindicato/{tenant_id}/integration-tokens/{token_id}/rotate', static fn (array $params): mixed => $certificateIntegrationController->tokensRotate($params));
+$router->post('/admin/shz/api/sindicato/integration-tokens/rotate', static fn (): mixed => $certificateIntegrationController->tokensRotate([]));
+$router->get('/admin/shz/api/sindicato/{tenant_id}/integration-logs', static fn (array $params): mixed => $certificateIntegrationController->integrationLogsList($params));
+$router->get('/admin/shz/api/sindicato/integration-logs', static fn (): mixed => $certificateIntegrationController->integrationLogsList([]));
+$router->get('/admin/shz/api/sindicato/{tenant_id}/sindg-certificates', static fn (array $params): mixed => $certificateIntegrationController->sindgCertificatesStatus($params));
+$router->get('/admin/shz/api/sindicato/sindg-certificates', static fn (): mixed => $certificateIntegrationController->sindgCertificatesStatus([]));
+$router->post('/admin/shz/api/sindicato/{tenant_id}/sindg-certificates', static fn (array $params): mixed => $certificateIntegrationController->sindgCertificatesStore($params));
+$router->post('/admin/shz/api/sindicato/sindg-certificates', static fn (): mixed => $certificateIntegrationController->sindgCertificatesStore([]));
+$router->delete('/admin/shz/api/sindicato/{tenant_id}/sindg-certificates', static fn (array $params): mixed => $certificateIntegrationController->sindgCertificatesDelete($params));
+$router->delete('/admin/shz/api/sindicato/sindg-certificates', static fn (): mixed => $certificateIntegrationController->sindgCertificatesDelete([]));
+$router->get('/admin/shz/api/sindicato/{id}/public-boleto-portal', static fn (array $params): mixed => $shzAdminController->sindicatoPublicBoletoPortal($params));
+$router->get('/admin/shz/api/sindicato/public-boleto-portal', static fn (): mixed => $shzAdminController->sindicatoPublicBoletoPortal([]));
+$router->post('/admin/shz/api/sindicato/{id}/public-boleto-portal', static fn (array $params): mixed => $shzAdminController->sindicatoSavePublicBoletoPortal($params));
+$router->post('/admin/shz/api/sindicato/public-boleto-portal', static fn (): mixed => $shzAdminController->sindicatoSavePublicBoletoPortal([]));
+$router->get('/admin/shz/api/sindicato/{id}/ui-preferences', static fn (array $params): mixed => $shzAdminController->sindicatoUiPreferences($params));
+$router->get('/admin/shz/api/sindicato/ui-preferences', static fn (): mixed => $shzAdminController->sindicatoUiPreferences([]));
+$router->post('/admin/shz/api/sindicato/{id}/ui-preferences', static fn (array $params): mixed => $shzAdminController->sindicatoSaveUiPreferences($params));
+$router->post('/admin/shz/api/sindicato/ui-preferences', static fn (): mixed => $shzAdminController->sindicatoSaveUiPreferences([]));
 $router->post('/admin/shz/impersonate', [$shzAdminController, 'impersonate']);
 $router->post('/admin/shz/stop-impersonate', [$shzAdminController, 'stopImpersonating']);
+$router->get('/admin/shz/privacy-notices', [$shzAdminController, 'privacyNoticesPage']);
+$router->get('/admin/shz/api/privacy-notices', [$shzAdminController, 'privacyNoticesList']);
+$router->post('/admin/shz/api/privacy-notices', static fn (): mixed => $shzAdminController->privacyNoticesSave());
+$router->delete('/admin/shz/api/privacy-notices', static fn (): mixed => $shzAdminController->privacyNoticesDelete());
+$router->get('/admin/shz/email', [$shzAdminController, 'smtpPage']);
+$router->get('/api/admin/shz/smtp', [$shzAdminController, 'getSmtp']);
+$router->post('/api/admin/shz/smtp', static fn (): mixed => $shzAdminController->saveSmtp());
+$router->post('/api/admin/shz/smtp/test', static fn (): mixed => $shzAdminController->testSmtp());
+$router->get('/admin/shz/security', [$shzAdminController, 'antiBotPage']);
+$router->get('/admin/shz/api/security/antibot', [$shzAdminController, 'antiBotSettings']);
+$router->post('/admin/shz/api/security/antibot', static fn (): mixed => $shzAdminController->saveAntiBotSettings());
 $router->get('/admin/shz/provider-settings', [$shzAdminController, 'providerSettingsPage']);
 $router->get('/admin/shz/api/provider-settings', [$shzAdminController, 'providerSettingsList']);
 $router->post('/admin/shz/api/provider-settings', static fn (): mixed => $shzAdminController->providerSettingsUpdate());
 $router->put('/admin/shz/api/provider-settings', static fn (): mixed => $shzAdminController->providerSettingsUpdate());
+$router->post('/admin/shz/api/provider-settings/certificate', [$shzAdminController, 'providerSettingsUploadCertificate']);
 $router->get('/admin/shz/api/bank-logos', [$shzAdminController, 'bankLogosList']);
 $router->put('/admin/shz/api/bank-logos', static fn (): mixed => $shzAdminController->bankLogosUpdate());
 $router->get('/admin/shz/api/boleto-templates', [$shzAdminController, 'boletoTemplatesList']);
 $router->put('/admin/shz/api/boleto-templates', static fn (): mixed => $shzAdminController->boletoTemplatesUpdate());
 
+$router->get('/app/home', [$homeController, 'index']);
 $router->get('/app/dashboard', [$tenantDashboardController, 'index']);
 $router->get('/app/repis', [$repisController, 'index']);
 $router->get('/app/contribuintes', [$tenantModuleController, 'companies']);
+$router->get('/app/contribuintes/duplicatas', [$tenantModuleController, 'duplicatasReview']);
+
+// Prospecção RF (base da Receita Federal via API CNPJ) — fase 1, somente consulta
+$router->get('/app/prospeccao-rf', [$prospeccaoRfController, 'index']);
+$router->get('/api/prospeccao-rf/settings', [$prospeccaoRfController, 'settings']);
+$router->post('/api/prospeccao-rf/settings', [$prospeccaoRfController, 'settingsSave']);
+$router->get('/api/prospeccao-rf/suggest-cities', [$prospeccaoRfController, 'suggestCities']);
+$router->get('/api/prospeccao-rf/municipios', [$prospeccaoRfController, 'municipios']);
+$router->get('/api/prospeccao-rf/conferencia', [$prospeccaoRfController, 'conferencia']);
+$router->get('/api/prospeccao-rf/search', [$prospeccaoRfController, 'search']);
+$router->post('/api/prospeccao-rf/status', [$prospeccaoRfController, 'statusSave']);
+$router->get('/api/prospeccao-rf/empresa', [$prospeccaoRfController, 'empresa']);
+$router->get('/api/prospeccao-rf/competencia', [$prospeccaoRfController, 'competencia']);
+$router->get('/api/contribuintes/duplicatas', [$tenantModuleController, 'duplicatasDecisoes']);
+$router->post('/api/contribuintes/duplicatas', static fn (): mixed => $tenantModuleController->duplicatasDecisao([]));
+$router->post('/api/contribuintes/duplicatas/arquivar', static fn (): mixed => $tenantModuleController->duplicatasArquivar([]));
 $router->get('/app/escritorios', [$escritorioController, 'index']);
 $router->get('/app/regions', [$tenantModuleController, 'regions']);
 $router->get('/app/cnaes', [$tenantModuleController, 'cnaes']);
@@ -283,6 +437,7 @@ $router->get('/app/relatorios', [$tenantDashboardController, 'relatorios']);
 $router->get('/app/relatorios/imprimir', [$relatoriosController, 'printReport']);
 $router->get('/app/mala-direta', [$mailingController, 'index']);
 $router->get('/app/mala-direta/etiquetas', [$mailingController, 'labels']);
+$router->get('/app/malling', [$mailingController, 'mailingIndex']);
 $router->get('/mala-direta/descadastro', [$mailingController, 'optOut']);
 $router->get('/app/boletos', [$tenantModuleController, 'boletos']);
 $router->get('/app/calculator', [$tenantModuleController, 'calculator']);
@@ -318,6 +473,8 @@ $router->post('/api/escritorios', [$escritorioController, 'store']);
 $router->put('/api/escritorios', static fn (): mixed => $escritorioController->update([]));
 $router->patch('/api/escritorios/status', static fn (): mixed => $escritorioController->toggleStatus([]));
 $router->delete('/api/escritorios', static fn (): mixed => $escritorioController->destroy([]));
+$router->get('/api/escritorios/active-companies', static fn (): mixed => $escritorioController->activeCompanies([]));
+$router->post('/api/escritorios/reassign-companies', static fn (): mixed => $escritorioController->reassignCompanies([]));
 $router->get('/api/regions', [$tenantModuleController, 'regionsList']);
 $router->get('/api/cnaes', [$tenantModuleController, 'cnaesList']);
 $router->post('/api/cnaes', [$tenantModuleController, 'cnaesStore']);
@@ -340,12 +497,15 @@ $router->post('/api/arrecadacao/reconciliation/run', [$arrecadacaoController, 'r
 $router->get('/api/arrecadacao/reconciliation/items', [$arrecadacaoController, 'reconciliationItems']);
 $router->get('/api/arrecadacao/reconciliation/candidates', [$arrecadacaoController, 'reconciliationCandidates']);
 $router->post('/api/arrecadacao/reconciliation/resolve', [$arrecadacaoController, 'reconciliationResolve']);
+$router->get('/api/arrecadacao/collection-balance',        [$arrecadacaoController, 'collectionBalance']);
+$router->get('/app/arrecadacao/print-balance',             [$arrecadacaoController, 'printBalance']);
 $router->get('/api/relatorios/form-data', [$relatoriosController, 'formData']);
 $router->get('/api/relatorios/financial', [$relatoriosController, 'financial']);
 $router->get('/api/relatorios/payments', [$relatoriosController, 'payments']);
 $router->get('/api/relatorios/open', [$relatoriosController, 'open']);
 $router->get('/api/relatorios/overdue', [$relatoriosController, 'overdue']);
 $router->get('/api/relatorios/by-dimension', [$relatoriosController, 'byDimension']);
+$router->get('/api/relatorios/company-summary', [$relatoriosController, 'companySummary']);
 $router->get('/api/relatorios/contribuintes', [$relatoriosController, 'contribuintes']);
 $router->get('/api/relatorios/escritorios', [$relatoriosController, 'escritorios']);
 $router->get('/api/relatorios/master-data', [$relatoriosController, 'masterData']);
@@ -366,6 +526,8 @@ $router->get('/api/mailing/campaigns', [$mailingController, 'campaigns']);
 $router->get('/api/mailing/campaigns/preview', [$mailingController, 'campaignPreview']);
 $router->post('/api/mailing/campaigns', [$mailingController, 'campaignCreate']);
 $router->get('/api/mailing/queue', [$mailingController, 'queue']);
+$router->delete('/api/mailing/campaigns', static fn (): mixed => $mailingController->campaignCancel([]));
+$router->post('/api/mailing/email-templates/preview', [$mailingController, 'emailTemplatePreview']);
 $router->post('/api/mailing/process', [$mailingController, 'processEmailQueue']);
 $router->get('/api/contribution-types', [$contributionRulesController, 'typesList']);
 $router->post('/api/contribution-types', [$contributionRulesController, 'typesStore']);
@@ -378,15 +540,25 @@ $router->get('/api/contribution-rates', [$contributionRulesController, 'ratesLis
 $router->post('/api/contribution-rates', [$contributionRulesController, 'ratesStore']);
 $router->put('/api/contribution-rates', static fn (): mixed => $contributionRulesController->ratesUpdate([]));
 $router->delete('/api/contribution-rates', static fn (): mixed => $contributionRulesController->ratesDestroy([]));
+$router->patch('/api/contribution-rates/description', static fn (): mixed => $contributionRulesController->ratesDescriptionUpdate([]));
 $router->patch('/api/contribution-rates/status', static fn (): mixed => $contributionRulesController->ratesToggleStatus([]));
 $router->get('/api/contribution-rates/form-data', [$contributionRulesController, 'ratesFormData']);
 $router->get('/api/boletos', [$boletoController, 'list']);
 $router->post('/api/boletos/generate', [$boletoController, 'generate']);
 $router->get('/api/boletos/generation-diagnostics', [$boletoController, 'generationDiagnostics']);
+$router->get('/api/boletos/generation-jobs/status', [$boletoController, 'generationJobStatus']);
+$router->post('/api/boletos/generation-jobs/process', [$boletoController, 'processGenerationJob']);
 $router->get('/api/boletos/tools/print-list', [$boletoController, 'toolsPrintList']);
+$router->get('/api/boletos/tools/print-batches', [$boletoController, 'toolsPrintBatches']);
+$router->post('/api/boletos/tools/print-batch-mark', [$boletoController, 'toolsPrintBatchMark']);
+$router->post('/api/boletos/tools/print-batch-clear-marks', [$boletoController, 'toolsPrintBatchClearMarks']);
 $router->post('/api/boletos/tools/cancel-batch', [$boletoController, 'toolsCancelBatch']);
+$router->get('/api/boletos/payment-preview', [$boletoController, 'paymentPreview']);
 $router->patch('/api/boletos/payment', static fn (): mixed => $boletoController->payment([]));
+$router->patch('/api/boletos/void', static fn (): mixed => $boletoController->voidPayment([]));
+$router->patch('/api/boletos/void/restore', static fn (): mixed => $boletoController->restoreVoidedPayment([]));
 $router->patch('/api/boletos/status', static fn (): mixed => $boletoController->status([]));
+$router->post('/api/boletos/delete', static fn (): mixed => $boletoController->softDelete([]));
 $router->patch('/api/boletos/due-date', static fn (): mixed => $boletoController->updateDueDate());
 $router->get('/api/boletos/second-copy', [$boletoController, 'secondCopy']);
 $router->get('/api/boletos/remittances', [$boletoController, 'remittances']);
@@ -404,6 +576,7 @@ $router->get('/api/boletos/returns/items', [$boletoController, 'returnItems']);
 $router->get('/api/boletos/returns/divergences', [$boletoController, 'returnDivergences']);
 $router->get('/api/boletos/returns/candidates', [$boletoController, 'returnCandidates']);
 $router->post('/api/boletos/returns/upload', [$boletoController, 'uploadReturn']);
+$router->post('/api/boletos/returns/sitcs-log', [$boletoController, 'uploadSitcsLog']);
 $router->post('/api/boletos/returns/reconcile', [$boletoController, 'reconcileReturnItem']);
 $router->post('/api/boletos/email', [$boletoController, 'sendEmail']);
 $router->get('/api/boletos/email/batch', [$boletoController, 'countEmailBatch']);
@@ -420,16 +593,25 @@ $router->post('/api/repis/validate', [$repisController, 'validate']);
 $router->post('/api/repis/validate-batch', [$repisController, 'validateBatch']);
 $router->post('/api/repis/override', static fn (): mixed => $repisController->override([]));
 $router->post('/api/repis/settings', [$repisController, 'settingsSave']);
+$router->get('/api/repis/companies',    [$repisController, 'companySearch']);
+$router->get('/api/repis/protocols',    [$repisController, 'listProtocols']);
+$router->post('/api/repis/protocols',   [$repisController, 'createProtocol']);
+$router->patch('/api/repis/protocols',  [$repisController, 'updateProtocol']);
+$router->delete('/api/repis/protocols', [$repisController, 'deleteProtocol']);
+$router->get('/api/repis/sindg-balance', [$repisController, 'sindgBalance']);
 $router->get('/api/calculator', [$tenantModuleController, 'calculatorData']);
 $router->get('/api/settings', [$tenantModuleController, 'settingsData']);
 $router->post('/api/settings/profile', [$tenantModuleController, 'profileSave']);
 $router->post('/api/settings/profile-logo', [$tenantModuleController, 'profileLogoUpload']);
+$router->post('/api/settings/public-portal', [$tenantModuleController, 'publicPortalSettingsSave']);
 $router->get('/api/settings/boleto-template', [$tenantModuleController, 'boletoTemplateData']);
 $router->post('/api/settings/boleto-template', [$tenantModuleController, 'boletoTemplateSave']);
 $router->get('/api/settings/boleto-email', [$tenantModuleController, 'boletoEmailSettingsData']);
 $router->post('/api/settings/boleto-email', [$tenantModuleController, 'boletoEmailSettingsSave']);
 $router->get('/api/settings/mailing', [$tenantModuleController, 'mailingSettingsData']);
 $router->post('/api/settings/mailing', [$tenantModuleController, 'mailingSettingsSave']);
+$router->get('/api/settings/operator-permissions', [$tenantModuleController, 'operatorPermissionsData']);
+$router->post('/api/settings/operator-permissions', [$tenantModuleController, 'operatorPermissionsSave']);
 $router->get('/api/settings/smtp', [$tenantModuleController, 'smtpSettingsData']);
 $router->post('/api/settings/smtp', [$tenantModuleController, 'smtpSettingsSave']);
 $router->post('/api/settings/smtp/test', [$tenantModuleController, 'smtpSettingsTest']);
@@ -442,9 +624,23 @@ $router->post('/api/configuracoes/banking-test', [$configuracoesController, 'tes
 $router->delete('/api/configuracoes/banking-credentials', static fn (): mixed => $configuracoesController->deleteCredentials());
 $router->get('/api/configuracoes/banking-logs', [$configuracoesController, 'bankingLogs']);
 
+$router->get('/api/configuracoes/sindg-certificates', [$configuracoesController, 'sindgCertificatesStatus']);
+$router->post('/api/configuracoes/sindg-certificates', [$configuracoesController, 'sindgCertificatesStore']);
+$router->delete('/api/configuracoes/sindg-certificates', static fn (): mixed => $configuracoesController->sindgCertificatesDelete());
+
+// Sentido oposto ao credential acima: token que ESTE tenant gera para o
+// sistema de Certificados usar ao consultar o SindG. Até aqui só existia
+// pela tela interna da SHZ Master (/admin/shz/api/sindicato/{id}/integration-tokens);
+// aqui é o autosserviço do próprio tenant, tenant_id sempre da sessão.
+$router->get('/api/configuracoes/sindg-certificates/tokens', static fn (): mixed => $certificateIntegrationController->tenantTokensList());
+$router->post('/api/configuracoes/sindg-certificates/tokens', static fn (): mixed => $certificateIntegrationController->tenantTokensStore());
+$router->post('/api/configuracoes/sindg-certificates/tokens/revoke', static fn (): mixed => $certificateIntegrationController->tenantTokensRevoke());
+$router->post('/api/configuracoes/sindg-certificates/tokens/rotate', static fn (): mixed => $certificateIntegrationController->tenantTokensRotate());
+
 $router->get('/api/boletos/retry-queue/pending', [$boletoController, 'retryQueuePending']);
 $router->post('/api/boletos/retry-queue/process', [$boletoController, 'processApiRetryQueue']);
 $router->post('/api/boletos/sync-bank-status', [$boletoController, 'syncBankStatus']);
+$router->post('/api/boletos/poll-payments', [$boletoController, 'pollPayments']);
 
 $router->get('/app/master-data', [$masterDataController, 'index']);
 
@@ -504,7 +700,12 @@ $router->delete('/api/master-data/holidays', static fn (): mixed => $holidayCont
 $router->get('/app/importacao-csv', [$csvImportController, 'page']);
 $router->get('/api/csv-import/template', [$csvImportController, 'template']);
 $router->get('/api/csv-import/export', [$csvImportController, 'export']);
+$router->get('/api/csv-import/export-presets', [$csvImportController, 'exportPresetsIndex']);
+$router->post('/api/csv-import/export-presets', [$csvImportController, 'exportPresetsStore']);
+$router->put('/api/csv-import/export-presets/{id}', static fn (array $params): mixed => $csvImportController->exportPresetsUpdate($params));
+$router->delete('/api/csv-import/export-presets/{id}', static fn (array $params): mixed => $csvImportController->exportPresetsDestroy($params));
 $router->post('/api/csv-import/preview', [$csvImportController, 'preview']);
+$router->post('/api/csv-import/revalidate', [$csvImportController, 'revalidate']);
 $router->post('/api/csv-import/apply', [$csvImportController, 'apply']);
 
 $router->post('/webhook/sicoob/{tenant_id}', [$webhookController, 'sicoob']);
@@ -543,7 +744,7 @@ $router->notFound(static function (array $context): void {
     $title = 'Página não encontrada';
     $view = 'errors/404.php';
     $message = 'O endereço informado não existe ou não está disponível neste ambiente.';
-    $primaryUrl = !$isLogged ? '/login/' : ($isSuperAdmin ? '/admin/shz/' : '/app/dashboard/');
+    $primaryUrl = !$isLogged ? '/login/' : ($isSuperAdmin ? '/admin/shz/' : '/app/home/');
     $primaryLabel = !$isLogged ? 'Ir para login' : 'Voltar ao painel';
 
     require VIEW_PATH . '/layouts/main.php';

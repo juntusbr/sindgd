@@ -1,6 +1,6 @@
 # CNAB, Remessa, Retorno e Ecossistema de Integração Bancária
 
-**Status:** Fases 15A–15O entregues. Contingência CNAB Sicoob e Caixa validada internamente em 2026-05-22; homologação bancária externa ainda depende de convênio/canal real de cada banco. Fase 15H — Caixa SIGCB SOAP/XML segue mapeada tecnicamente; implementação online depende de convênio, credencial e certificado real da Caixa.
+**Status:** Fases 15A–15O entregues. Fase 29 adiciona Caixa SITCS CNAB240 como fluxo principal Caixa 104 para Guias de Contribuição Sindical Urbana. Homologação bancária externa ainda depende de convênio/canal real de cada banco.
 
 ---
 
@@ -46,7 +46,7 @@ Evidência interna da contingência: [`docs/test/2026-05-22_cnab-contingencia-si
 
 | Artefato | Detalhe |
 |---|---|
-| `SicoobApiProvider` | OAuth2 Client Credentials; auto-refresh a 60s do vencimento; mTLS opcional |
+| `SicoobApiProvider` | OAuth2 Client Credentials; auto-refresh a 60s do vencimento; certificado A1 do cooperado suportado para o modelo padrão Sicoob |
 | `registerBoleto()` | `POST /cobranca-bancaria/v3/boletos`; retorna `nosso_numero`, `linha_digitavel`, `codigo_barras` |
 | `cancelBoleto()` | `POST /cobranca-bancaria/v3/boletos/{nossoNumero}/baixar` |
 | `queryBoletoStatus()` | `GET /cobranca-bancaria/v3/boletos` com filtros de conta/contrato/nosso número |
@@ -55,6 +55,8 @@ Evidência interna da contingência: [`docs/test/2026-05-22_cnab-contingencia-si
 | `eligibleApiCancellationBoletos()` | Query sem `INNER JOIN cnab_remittance_items`; filtra `bank_registration_method = 'api'` |
 | `activeContributionTypes()` | LEFT JOIN `bank_api_credentials`; retorna `has_api_credentials` por conta |
 | `WebhookController::sicoob()` | `POST /webhook/sicoob/{tenant_id}`; HMAC-SHA256 via `X-Sicoob-Hmac-SHA256`; idempotente |
+
+**Segurança Sicoob:** a documentação de padrões de segurança do Sicoob informa que APIs com fluxo `client_credentials` concedem permissões por Client ID e certificado digital. No modelo atual do SindG, o certificado A1/e-CNPJ do sindicato deve ser cadastrado quando o cooperado operar diretamente pelo Portal Developers Sicoob. A alternativa de SHZ/SindG como parceiro homologado Sicoob pode dispensar certificado por tenant, mas depende de parceria e homologação futura.
 
 ### Fase 15M — Mensagens amigáveis para erros bancários *(2026-05-14)*
 
@@ -173,7 +175,7 @@ Objetivo: transformar as integrações Sicoob API e Banco do Brasil API de "impl
 |---|---|
 | Ciclo de 3 ações manuais por remessa | Resolvido para contas com API ativa (15F/15G); CNAB permanece para contas sem API |
 | Zero visibilidade em tempo real | Resolvido via webhooks Sicoob e BB (15F/15G); idempotência garantida por `webhook_queue` (15I) |
-| Apenas Sicoob (756) implementado | BB (001) entregue em 15G; Caixa (104) mapeada em 15H como SOAP/XML SIGCB, pendente de implementação/homologação |
+| Apenas Sicoob (756) implementado | BB (001) entregue em 15G; Caixa (104) tem SIGCB SOAP/XML implementado para boleto comum e SITCS CNAB240 entregue tecnicamente para Guias Sindicais |
 | Sem mecanismo de credenciais por tenant | Resolvido em 15E — UI de configurações + `bank_api_credentials` criptografadas |
 | Sem diagnóstico de falhas API | Resolvido em 15J — `bank_api_logs` registra cada chamada com payload mascarado |
 | Falhas transitórias marcavam boleto como erro | Resolvido em 15J — `api_retry_queue` com 3 tentativas escalonadas; 4xx falham imediatamente |
@@ -191,8 +193,9 @@ BankingProvider (interface — app/Contracts/)
 ├── SicoobCnabProvider    ← refatoração do CnabSicoob240Service existente (sem regressão)
 ├── SicoobApiProvider     ← OAuth2 + Sicoob Developers API
 ├── BBApiProvider         ← OAuth2 + BB Developers Cobrança V2
-├── CaixaSigcbProvider    ← WebService SIGCB SOAP/XML (mapeado; pendente)
-└── CaixaCnab240Provider  ← CNAB 240 Caixa como contingência operacional
+├── CaixaSigcbProvider    ← WebService SIGCB SOAP/XML para boleto Caixa comum
+├── CaixaSitcsCnabProvider← Guias SITCS CNAB240 (Contribuição Sindical Urbana)
+└── CaixaCnab240Provider  ← CNAB 240 Caixa genérico fora do fluxo padrão SITCS
 
 ProviderFactory::for(array $bankAccount): BankingProvider
   → conta com API habilitada e credenciais → ApiProvider
@@ -209,7 +212,8 @@ Cada operação (`registerBoleto`, `cancelBoleto`, `queryStatus`) é delegada ao
 |---|---|---|---|
 | Sicoob (756) | API RESTful V2 | JSON + OAuth2 + mTLS opcional | Alta — melhor documentação, registro em milissegundos, webhooks robustos |
 | Banco do Brasil (001) | API RESTful V2 | JSON + OAuth2 + `gw-dev-app-key` | Alta — padrão corporativo rigoroso, muito estável |
-| Caixa (104) | WebService SIGCB | SOAP/XML SIBAR + mTLS A1 | Mapeada — pendente de implementação/homologação com convênio real |
+| Caixa (104) | Guias SITCS | CNAB240 + Conexão SITCS/Portal da Entidade | Entregue tecnicamente — fluxo principal para Contribuição Sindical Urbana deste sindicato |
+| Caixa (104) | WebService SIGCB | SOAP/XML SIBAR | Implementado tecnicamente — trilha separada para boleto Caixa comum |
 | Fallback (todos) | CNAB 240 | Arquivo TXT posicional | Legado — processamento em lote, depende de ação manual do operador |
 
 #### Diferenciação estratégica por modelo
@@ -280,7 +284,7 @@ O SindG não trata CNAB ou API bancária como integração genérica. Cada banco
 | FEBRABAN | Banco | Provider API/WebService | Contingência CNAB | Estado |
 |---|---|---|---|---|
 | `001` | Banco do Brasil | `bb_api` | A definir por demanda/homologação | API Cobrança/Extrato entregue; CNAB BB não implementado |
-| `104` | Caixa Econômica Federal | `caixa_sigcb` | `CaixaCnabProvider` | CNAB Caixa fundação testada; SIGCB SOAP/XML pendente |
+| `104` | Caixa Econômica Federal | `caixa_sigcb` para boleto Caixa comum | `CaixaSitcsCnabProvider` quando a conta tiver Guias SITCS habilitadas | SITCS CNAB240 entregue tecnicamente para Guias de Contribuição Sindical Urbana; SIGCB preservado para boleto Caixa comum |
 | `756` | Sicoob | `sicoob_api` | `SicoobCnabProvider` | API e CNAB Sicoob entregues/testados internamente |
 
 Regras de segurança:
@@ -339,16 +343,14 @@ Prontos para 15E sem bloqueios:
 
 ## Fases Planejadas
 
-### Fase 15H — Caixa SIGCB SOAP/XML *(mapeada — pendente de implementação/homologação)*
+### Fase 15H / Fase 29 — Caixa 104: SIGCB preservado, SITCS prioritário
 
-A Caixa Econômica Federal (Banco 104) usa o **WebService SIGCB** sobre o barramento **SIBAR**, com envelopes SOAP/XML via HTTP POST. O caminho técnico está mapeado, mas a implementação real depende de convênio, credencial e certificado digital A1 do sindicato para homologação.
-
-**Dois trilhos operacionais:**
+A Caixa Econômica Federal (Banco 104) tem dois caminhos distintos no SindG:
 
 | Trilha | Uso | Observação |
 |---|---|---|
-| Aba 1 — WebService SIGCB SOAP/XML | Inclusão, consulta e baixa online de títulos | Provider futuro `CaixaSigcbProvider`, dentro do contrato `BankingProvider` |
-| Aba 2 — CNAB 240 Caixa | Remessa/retorno de contingência e operação assistida | Provider futuro `CaixaCnab240Provider`; permanece fallback permanente |
+| WebService SIGCB SOAP/XML | Boleto Caixa comum | `CaixaSigcbProvider` implementado tecnicamente e preservado para convênios de boleto comum. Não é o fluxo operacional das Guias SITCS deste sindicato. |
+| Guias SITCS CNAB240 | Contribuição Sindical Urbana | `CaixaSitcsCnabProvider` é o caminho prioritário Caixa 104 para este sindicato. O operador transmite a remessa manualmente no Conexão SITCS/Portal da Entidade, importa LOG de pré-crítica e depois o retorno D+1/banco de guias. |
 
 **Endpoints oficiais mapeados no manual SIGCB:**
 
@@ -377,22 +379,24 @@ A Caixa Econômica Federal (Banco 104) usa o **WebService SIGCB** sobre o barram
 - Esses dados devem alimentar os campos Pix já existentes em `boletos`: `pix_qr_code`, `pix_copy_paste`, `pix_location_id`, `pix_status` e correlatos quando aplicável.
 
 **Artefatos técnicos mapeados:**
+- `docs/docCAIXA_webservice/SITCS.md`: fluxo de Guias SITCS, LOG de pré-crítica, remessa/retorno e transmissão manual.
 - `docs/docCAIXA_webservice/WEBSERVICE-XML-COBRANCA-BANCARIA.pdf`: envelopes SOAP/XML, `<HEADER>`, `<AUTENTICACAO>`, inclusão, consulta e baixa.
 - `docs/docCAIXA_webservice/Manual_de_Leiaute_de_Arquivo_Eletronico_CNAB_240.pdf`: remessa/retorno de contingência, ocorrências e rejeições.
 - `docs/docCAIXA_webservice/ESP_COD_BARRAS_SIGCB_COBRANCA_CAIXA.pdf`: linha digitável, código de barras SIGCB e dígitos verificadores.
 - `docs/docCAIXA_webservice/Cartilha_Cobranca_Bancaria_Internet_Banking.pdf`: documentação de processo humano, não código core.
 - `docs/docCAIXA_webservice/MANUAL_TRANSMISSAO_ARQUIVOS_COBRANCA_BANCARIA_IBC.pdf`: documentação operacional de contingência, não código core.
 
-**Regras documentadas para implementação futura:**
+**Regras documentadas:**
 - Não tratar Caixa como REST/JSON.
 - Não usar OAuth2 para Caixa SIGCB.
 - Não prometer webhook Caixa.
 - Não implementar envio de boleto por e-mail via banco.
-- CNAB 240 Caixa permanece contingência permanente, mesmo após WebService.
+- Guias SITCS não são boleto SIGCB; a linguagem operacional da UI deve usar “guia” quando `bank_registration_method = caixa_sitcs`.
+- CNAB 240 Caixa/SITCS permanece operação assistida por arquivo, mesmo com SIGCB preservado para outros convênios.
 - Cartilhas de Internet Banking/IBC não viram código core.
 - Produção só pode ser prometida após homologação com convênio, credencial e certificado reais.
 
-**Critério de aceite futuro:** `CaixaSigcbProvider` e `CaixaCnab240Provider` implementados sob `BankingProvider`, com evidências de homologação em conta Caixa real, payloads mascarados em `bank_api_logs` e documentação de operação de contingência atualizada.
+**Critério de aceite externo:** homologação em conta Caixa real, com remessa SITCS aceita no Conexão SITCS/Portal da Entidade, LOG de pré-crítica importado, retorno D+1/banco de guias conciliado e payloads/logs mascarados.
 
 ---
 

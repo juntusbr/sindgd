@@ -9,8 +9,11 @@ final class Permissions
     public const PANEL_SHZ_ACCESS = 'panel.shz.access';
     public const PANEL_TENANT_ACCESS = 'panel.tenant.access';
     public const SHZ_TENANTS_VIEW = 'shz.tenants.view';
+    public const SHZ_TENANTS_CREATE = 'shz.tenants.create';
     public const SHZ_SERVER_VIEW = 'shz.server.view';
     public const SHZ_LICENSES_VIEW = 'shz.licenses.view';
+    public const SHZ_TENANTS_IMPERSONATE = 'shz.tenants.impersonate';
+    public const SHZ_USERS_RESET_PASSWORD = 'shz.users.reset_password';
     public const USERS_VIEW = 'users.view';
     public const USERS_VIEW_ALL_TENANTS = 'users.view.all_tenants';
     public const USERS_CREATE = 'users.create';
@@ -68,6 +71,7 @@ final class Permissions
     public const TENANT_MAILING_EXPORT = 'tenant.mailing.export';
     public const TENANT_MAILING_EMAIL = 'tenant.mailing.email';
     public const TENANT_CONFIGURACOES_API_BANKING = 'tenant.configuracoes.api_banking';
+    public const TENANT_CONFIGURACOES_API_SINDG_CERTIFICATES = 'tenant.configuracoes.api_sindg_certificates';
     public const TENANT_CSV_IMPORT = 'tenant.csv.import';
     public const TENANT_AUDIT_VIEW = 'tenant.audit.view';
     public const TENANT_AUDIT_EXPORT = 'tenant.audit.export';
@@ -78,8 +82,11 @@ final class Permissions
         self::PANEL_SHZ_ACCESS,
         self::PANEL_TENANT_ACCESS,
         self::SHZ_TENANTS_VIEW,
+        self::SHZ_TENANTS_CREATE,
         self::SHZ_SERVER_VIEW,
         self::SHZ_LICENSES_VIEW,
+        self::SHZ_TENANTS_IMPERSONATE,
+        self::SHZ_USERS_RESET_PASSWORD,
         self::USERS_VIEW,
         self::USERS_VIEW_ALL_TENANTS,
         self::USERS_CREATE,
@@ -137,6 +144,7 @@ final class Permissions
         self::TENANT_MAILING_EXPORT,
         self::TENANT_MAILING_EMAIL,
         self::TENANT_CONFIGURACOES_API_BANKING,
+        self::TENANT_CONFIGURACOES_API_SINDG_CERTIFICATES,
         self::TENANT_CSV_IMPORT,
         self::TENANT_AUDIT_VIEW,
         self::TENANT_AUDIT_EXPORT,

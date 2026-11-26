@@ -333,6 +333,34 @@ Exposto via `PATCH /api/boletos/due-date?id={id}` no `BoletoController::updateDu
 
 ---
 
+## Guardrail Operacional — Cancelamento e Reabertura API (2026-07-07)
+
+Para boletos registrados via API, o SindG não pode apresentar uma situação local diferente da situação bancária.
+
+### Cancelamento
+
+- A ação **Cancelar** na tabela de boletos chama primeiro o provider bancário (`cancelBoleto()`).
+- O status local só muda para `cancelled` depois de sucesso do banco.
+- Se o banco rejeitar a baixa/cancelamento, por exemplo Sicoob `5002` com boleto em processo de baixa/liquidação, o boleto permanece com o status anterior e a mensagem bancária é exibida ao operador.
+- O tradutor de erros classifica mensagens como `processo de baixa`/`liquidação` como `processing_window`, orientando nova tentativa após a janela operacional.
+
+### Alteração de vencimento
+
+- Permanece API-first: `PATCH /api/boletos/due-date/?id={id}` chama `alterarVencimento()` e só atualiza `boletos.due_date` depois de resposta positiva do banco.
+- A UI não deve alterar vencimento localmente em boleto API sem confirmação do provider.
+
+### Reabertura
+
+- Reabrir boleto registrado via API é bloqueado.
+- Motivo: reabrir apenas no SindG forjaria um boleto aberto que pode estar baixado/cancelado no banco.
+- Para cobrar novamente, deve-se gerar um novo boleto.
+
+### Identificação de boleto API
+
+Além de `bank_registration_method = 'api'`, o backend trata como API registros legados que têm `nosso_numero` e conta bancária com credencial API ativa/configurada para providers como `sicoob_api`, `bb_api` ou `caixa_sigcb`. A listagem expõe essa decisão como `is_api_registered` para a UI esconder/bloquear ações incompatíveis.
+
+---
+
 ## Como o Ambiente é Selecionado
 
 ```

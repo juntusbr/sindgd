@@ -7,6 +7,7 @@ namespace App\Controllers;
 use App\Core\Database;
 use App\Core\Logger;
 use App\Security\CredentialService;
+use App\Services\BoletoPaymentService;
 use OpenApi\Attributes as OA;
 use PDO;
 use Throwable;
@@ -413,78 +414,9 @@ final class WebhookController extends Controller
         )->execute(['id' => $queueId]);
     }
 
-    /**
-     * Aplica um pagamento recebido via webhook ao boleto correspondente.
-     * Transação com FOR UPDATE para evitar dupla aplicação.
-     */
     private function applyBoletoPayment(int $tenantId, string $nossoNumero, float $valorPago, string $paidAt, string $providerLabel): void
     {
-        $pdo = Database::getInstance()->getConnection();
-
-        $pdo->beginTransaction();
-
-        try {
-            $stmt = $pdo->prepare(
-                'SELECT id, amount_original, status
-                 FROM boletos
-                 WHERE tenant_id = :tenant_id AND nosso_numero = :nosso_numero
-                 LIMIT 1 FOR UPDATE'
-            );
-            $stmt->execute(['tenant_id' => $tenantId, 'nosso_numero' => $nossoNumero]);
-            $boleto = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if ($boleto === false) {
-                $pdo->rollBack();
-                Logger::write("Webhook {$providerLabel}: boleto não localizado", 'WARN', [
-                    'tenant_id'    => $tenantId,
-                    'nosso_numero' => $nossoNumero,
-                ]);
-                throw new \RuntimeException('Boleto não localizado para o nosso_numero informado.');
-            }
-
-            $currentStatus = (string) $boleto['status'];
-
-            if (!in_array($currentStatus, ['open', 'partial'], true)) {
-                $pdo->rollBack();
-                Logger::write("Webhook {$providerLabel}: boleto já liquidado ou cancelado (idempotente)", 'INFO', [
-                    'tenant_id' => $tenantId,
-                    'boleto_id' => (int) $boleto['id'],
-                    'status'    => $currentStatus,
-                ]);
-                return;
-            }
-
-            $amountOriginal = round((float) $boleto['amount_original'], 2);
-            $newStatus      = $valorPago >= $amountOriginal ? 'paid' : 'partial';
-
-            $pdo->prepare(
-                'UPDATE boletos
-                 SET amount_paid = :amount_paid, paid_at = :paid_at,
-                     status = :status, payment_source = "bank_api"
-                 WHERE id = :id AND tenant_id = :tenant_id AND status IN ("open", "partial")'
-            )->execute([
-                'amount_paid' => $valorPago,
-                'paid_at'     => $paidAt,
-                'status'      => $newStatus,
-                'id'          => (int) $boleto['id'],
-                'tenant_id'   => $tenantId,
-            ]);
-
-            $pdo->commit();
-
-            Logger::write("Webhook {$providerLabel}: pagamento aplicado", 'INFO', [
-                'tenant_id'    => $tenantId,
-                'boleto_id'    => (int) $boleto['id'],
-                'nosso_numero' => $nossoNumero,
-                'valor_pago'   => $valorPago,
-                'status'       => $newStatus,
-            ]);
-        } catch (Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
-        }
+        (new BoletoPaymentService())->apply($tenantId, $nossoNumero, $valorPago, $paidAt, "Webhook {$providerLabel}");
     }
 
     private function applyPixPayment(int $tenantId, string $txid, float $valorPago, string $paidAt, string $endToEndId, string $providerLabel): void
@@ -494,7 +426,7 @@ final class WebhookController extends Controller
 
         try {
             $stmt = $pdo->prepare(
-                'SELECT id, amount_original, status
+                'SELECT id, amount_original, status, deleted_at
                  FROM boletos
                  WHERE tenant_id = :tenant_id AND pix_txid = :txid
                  LIMIT 1 FOR UPDATE'
@@ -512,8 +444,16 @@ final class WebhookController extends Controller
             }
 
             $currentStatus = (string) $boleto['status'];
-            if (!in_array($currentStatus, ['open', 'partial'], true)) {
+            $removedFromPlatform = ($boleto['deleted_at'] ?? null) !== null && (string) $boleto['deleted_at'] !== '';
+            if ($removedFromPlatform || !in_array($currentStatus, ['open', 'partial'], true)) {
                 $pdo->rollBack();
+                if ($removedFromPlatform) {
+                    Logger::write("Webhook {$providerLabel}: Pix de boleto removido da plataforma — ignorado", 'INFO', [
+                        'tenant_id' => $tenantId,
+                        'boleto_id' => (int) $boleto['id'],
+                        'pix_txid' => $txid,
+                    ]);
+                }
                 return;
             }
 
@@ -524,9 +464,12 @@ final class WebhookController extends Controller
                 'UPDATE boletos
                  SET amount_paid = :amount_paid, paid_at = :paid_at,
                      status = :status, payment_source = "bank_api",
+                     bank_fee = COALESCE(NULLIF(boletos.bank_fee, 0), (SELECT boleto_fee FROM bank_accounts ba WHERE ba.id = boletos.bank_account_id AND ba.tenant_id = boletos.tenant_id LIMIT 1)),
                      pix_status = :pix_status, pix_paid_at = :pix_paid_at,
                      pix_end_to_end_id = :pix_end_to_end_id
-                 WHERE id = :id AND tenant_id = :tenant_id AND status IN ("open", "partial")'
+                 WHERE id = :id AND tenant_id = :tenant_id
+                   AND deleted_at IS NULL
+                   AND status IN ("open", "partial")'
             )->execute([
                 'amount_paid' => $valorPago,
                 'paid_at' => $paidAt,

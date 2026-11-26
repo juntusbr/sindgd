@@ -41,6 +41,12 @@ php tasks/process_mailing_queue.php --tenant 1 --limit 50
 
 Sem `--tenant`, o worker processa filas pendentes de todos os tenants até o limite informado. Na execução via UI, o limite vem da configuração SMTP do tenant.
 
+## Atualização 2026-07-08 — Cópia técnica SHZ
+
+- E-mails de campanhas da Mala Direta processados pela fila dos tenants agora incluem `ellen@shz.com.br` como BCC técnico.
+- A cópia é oculta para o destinatário e serve para acompanhamento operacional dos disparos reais.
+- A regra é aplicada no envio SMTP da fila, não no cadastro da campanha; portanto campanhas já enfileiradas também passam a copiar a SHZ quando forem processadas após esta atualização.
+
 ## Fora do Escopo
 - Leitura POP/IMAP/caixa de entrada, fora do escopo permanente.
 - Tratamento automático de bounce via leitura de caixa postal. Apenas webhook/API de provedor transacional pode ser avaliado futuramente.

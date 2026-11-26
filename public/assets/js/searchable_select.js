@@ -122,6 +122,10 @@
             return option.textContent.trim();
         }
 
+        function optionSearchText(option) {
+            return `${optionLabel(option)} ${option.dataset.search || ''}`;
+        }
+
         function selectedLabel() {
             const current = selectedOptions(select)[0];
             return current ? optionLabel(current) : '';
@@ -161,7 +165,7 @@
             const term = (!options.enableSearch || showAll) ? '' : normalize(input.value);
             const rows = Array.from(select.options)
                 .filter((option) => option.value !== '')
-                .filter((option) => !term || normalize(optionLabel(option)).includes(term))
+                .filter((option) => !term || normalize(optionSearchText(option)).includes(term))
                 .slice(0, options.maxResults);
             const selected = selectedValues(select);
             const clearButton = options.allowClear && selected.length > 0

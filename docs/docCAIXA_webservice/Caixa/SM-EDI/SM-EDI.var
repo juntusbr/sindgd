@@ -1,0 +1,19 @@
+[HostsAcessados]
+soap.smedi.com.br=
+redisp.smedi.com.br=
+[HostsAcessados.soap.smedi.com.br]
+IP=177.47.8.100
+UltimoAcesso=13/07/2026 08:59:15
+[Perfis.E1E63G]
+Notificação=30/12/1899
+Falhas=0
+[Perfis.E1E63G.Servicos.SITCS]
+Último Retorno=11
+Último Retorno2=0
+Última Remessa=0
+DiaSeq=13/07/2026
+SeqDia=1
+Último Rename=13
+[HostsAcessados.redisp.smedi.com.br]
+IP=177.47.8.100
+UltimoAcesso=07/07/2026 20:06:28

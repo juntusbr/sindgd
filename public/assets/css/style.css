@@ -135,6 +135,12 @@ html[data-bs-theme="dark"] textarea.form-control:disabled:focus {
     min-height: 320px;
 }
 
+@media (max-width: 768px) {
+    .dashboard-chart {
+        min-height: 240px;
+    }
+}
+
 body.panel-tenant .panel-topbar {
     position: sticky;
     top: 0;
@@ -263,11 +269,11 @@ html[data-bs-theme="dark"] .sindg-brand-logo .sindg-brand-logo-dark {
 }
 
 html[data-bs-theme="dark"] .login-clean-brand .sindg-brand-logo .sindg-brand-logo-light {
-    display: block;
+    display: none;
 }
 
 html[data-bs-theme="dark"] .login-clean-brand .sindg-brand-logo .sindg-brand-logo-dark {
-    display: none;
+    display: block;
 }
 
 html[data-bs-theme="dark"] body.panel-shz .master-card {
@@ -825,4 +831,127 @@ html[data-bs-theme="dark"] :is(body.panel-tenant, body.panel-shz) .navbar-vertic
 html[data-bs-theme="dark"] :is(body.panel-tenant, body.panel-shz) .navbar-vertical .nav-item-submenu .nav-sm .nav-link.active {
     color: var(--sind-primary) !important;
     border-left-color: var(--sind-primary);
+}
+
+/* Grid de filtro/toolbar responsivo — fonte única de verdade para todas as telas.
+   auto-fit + minmax deixa o próprio CSS Grid decidir quantas colunas cabem em cada
+   largura, sem precisar de @media por contagem de campos (cada tela tem um número
+   diferente de filtros). O breakpoint abaixo é só rede de segurança para celular. */
+.sindg-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: .75rem;
+    align-items: end;
+}
+
+@media (max-width: 576px) {
+    .sindg-filter-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Régua de classes pra esconder colunas de tabela progressivamente, uma a cada 100px,
+   a partir de 1400px — Bootstrap não tem breakpoint nativo nesses valores (só lg=992 e
+   xl=1200). Cada tabela usa quantos "degraus" precisar, atribuindo a coluna mais
+   dispensável ao degrau mais largo (1400) e a mais importante ao mais estreito (800),
+   pra que o desaparecimento seja gradual conforme a tela encolhe, não em blocos. */
+.d-none-until-1400,
+.d-none-until-1300,
+.d-none-until-1200,
+.d-none-until-1100,
+.d-none-until-1000,
+.d-none-until-900,
+.d-none-until-800 {
+    display: none;
+}
+
+@media (min-width: 1400px) {
+    .d-none-until-1400 {
+        display: table-cell;
+    }
+}
+
+@media (min-width: 800px) {
+    .d-none-until-800 {
+        display: table-cell;
+    }
+}
+
+@media (min-width: 900px) {
+    .d-none-until-900 {
+        display: table-cell;
+    }
+}
+
+@media (min-width: 1000px) {
+    .d-none-until-1000 {
+        display: table-cell;
+    }
+}
+
+@media (min-width: 1100px) {
+    .d-none-until-1100 {
+        display: table-cell;
+    }
+}
+
+@media (min-width: 1200px) {
+    .d-none-until-1200 {
+        display: table-cell;
+    }
+}
+
+@media (min-width: 1300px) {
+    .d-none-until-1300 {
+        display: table-cell;
+    }
+}
+
+/* Grid de "modal de detalhes" — usado em companies.php, escritorios.php e boletos.php
+   pra mostrar pares label/valor de forma consistente. Movido pra global porque já é
+   reusado em mais de uma tela (mesmo motivo do .sindg-filter-grid acima). */
+.details-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .75rem 1rem;
+}
+
+.detail-item {
+    min-width: 0;
+}
+
+.detail-label {
+    color: var(--tblr-muted);
+    font-size: .75rem;
+    text-transform: uppercase;
+    letter-spacing: .02em;
+}
+
+.detail-value {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.cnpj-lookup-section {
+    border-bottom: 1px solid var(--tblr-border-color);
+    margin-bottom: 1rem;
+    padding-bottom: 1rem;
+}
+
+.cnpj-lookup-section:last-of-type {
+    border-bottom: 0;
+}
+
+.cnpj-lookup-section > h6 {
+    color: var(--tblr-muted);
+    font-size: .75rem;
+    letter-spacing: .04em;
+    margin-bottom: .75rem;
+    text-transform: uppercase;
+}
+
+@media (max-width: 768px) {
+    .details-grid {
+        grid-template-columns: 1fr;
+    }
 }

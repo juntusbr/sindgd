@@ -87,12 +87,13 @@ final class EscritorioController extends Controller
             'SELECT accountants.id, accountants.name, accountants.trade_name, accountants.document, accountants.document_type,
                     accountants.crc_number, accountants.crc_status, accountants.responsible_name,
                     accountants.email, accountants.phone, accountants.city, accountants.uf,
-                    accountants.status,
+                    accountants.status, accountants.is_legacy_import,
                     (
                         SELECT COUNT(*)
                         FROM companies
                         WHERE companies.tenant_id = accountants.tenant_id
                           AND companies.id_contador = accountants.id
+                          AND companies.deleted_at IS NULL
                     ) AS total_contribuintes,
                     (
                         SELECT COUNT(*)
@@ -100,6 +101,7 @@ final class EscritorioController extends Controller
                         WHERE companies.tenant_id = accountants.tenant_id
                           AND companies.id_contador = accountants.id
                           AND companies.status = 1
+                          AND companies.deleted_at IS NULL
                     ) AS contribuintes_ativos,
                     (
                         SELECT COUNT(*)
@@ -107,6 +109,7 @@ final class EscritorioController extends Controller
                         WHERE companies.tenant_id = accountants.tenant_id
                           AND companies.id_contador = accountants.id
                           AND companies.certificate_blocked = 1
+                          AND companies.deleted_at IS NULL
                     ) AS certificados_bloqueados,
                     (
                         SELECT COUNT(*)
@@ -114,6 +117,7 @@ final class EscritorioController extends Controller
                         WHERE companies.tenant_id = accountants.tenant_id
                           AND companies.id_contador = accountants.id
                           AND companies.status_repis = 1
+                          AND companies.deleted_at IS NULL
                     ) AS repis_ativos,
                     (
                         SELECT email
@@ -135,6 +139,7 @@ final class EscritorioController extends Controller
                     ) AS primary_phone
              FROM accountants
              WHERE accountants.tenant_id = :tenant_id
+                AND accountants.deleted_at IS NULL
              ORDER BY accountants.name ASC'
         );
         $statement->execute(['tenant_id' => $tenantId]);
@@ -247,6 +252,8 @@ final class EscritorioController extends Controller
             );
             $statement->execute($this->accountantParams($data, $tenantId));
             $id = (int) $pdo->lastInsertId();
+            $pdo->prepare('UPDATE accountants SET external_code = :external_code WHERE id = :id AND tenant_id = :tenant_id AND (external_code IS NULL OR external_code = "")')
+                ->execute(['external_code' => $this->nextExternalCode($pdo, 'accountants', $tenantId), 'id' => $id, 'tenant_id' => $tenantId]);
             $this->syncContacts($id, $tenantId, $data['contacts']);
             $pdo->commit();
         } catch (Throwable $exception) {
@@ -451,8 +458,8 @@ final class EscritorioController extends Controller
     #[OA\Delete(
         path: '/api/escritorios',
         operationId: 'escritoriosDestroy',
-        summary: 'Excluir escritório de contabilidade',
-        description: 'Falha com 409 se o escritório possuir contribuintes vinculados.',
+        summary: 'Arquivar escritório de contabilidade',
+        description: 'Arquiva o escritório por soft delete. Falha com 409 se possuir contribuintes ativos vinculados.',
         tags: ['Escritórios'],
         security: [['session' => []]],
         parameters: [
@@ -460,7 +467,7 @@ final class EscritorioController extends Controller
                 schema: new OA\Schema(type: 'integer'), description: 'ID do escritório.'),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Escritório excluído.',
+            new OA\Response(response: 200, description: 'Escritório arquivado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
             new OA\Response(response: 401, description: 'Não autenticado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
@@ -468,7 +475,7 @@ final class EscritorioController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Escritório não encontrado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Escritório com contribuintes vinculados.',
+            new OA\Response(response: 409, description: 'Escritório com contribuintes ativos vinculados.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -490,24 +497,150 @@ final class EscritorioController extends Controller
         }
 
         if ($this->linkedCompaniesCount($id, $tenantId) > 0) {
-            $this->respond(false, [], 'Não é possível excluir: escritório possui contribuintes vinculados.', 409);
+            $this->respond(false, [], 'Não é possível arquivar: escritório possui contribuintes ativos vinculados.', 409);
             return;
         }
 
         try {
             Database::getInstance()->getConnection()->prepare(
-                'DELETE FROM accountants WHERE id = :id AND tenant_id = :tenant_id'
+                'UPDATE accountants
+                 SET deleted_at = NOW(), status = 0
+                 WHERE id = :id AND tenant_id = :tenant_id AND deleted_at IS NULL'
             )->execute(['id' => $id, 'tenant_id' => $tenantId]);
         } catch (PDOException $exception) {
-            Logger::write('Erro ao excluir escritório', 'ERROR', ['id' => $id, 'tenant_id' => $tenantId, 'error' => $exception->getMessage()]);
-            $this->respond(false, [], 'Erro ao excluir o escritório.', 500);
+            Logger::write('Erro ao arquivar escritório', 'ERROR', ['id' => $id, 'tenant_id' => $tenantId, 'error' => $exception->getMessage()]);
+            $this->respond(false, [], 'Erro ao arquivar o escritório.', 500);
             return;
         }
 
-        $this->auditLog('DELETE', 'accountants', $id, $record, [], $tenantId);
-        Logger::write('Escritório excluído', 'INFO', ['id' => $id, 'tenant_id' => $tenantId]);
+        $this->auditLog('ARCHIVE', 'accountants', $id, $record, ['deleted_at' => date('c'), 'status' => 0], $tenantId);
+        Logger::write('Escritório arquivado', 'INFO', ['id' => $id, 'tenant_id' => $tenantId]);
 
-        $this->respond(true, [], 'Escritório excluído com sucesso.');
+        $this->respond(true, [], 'Escritório arquivado com sucesso.');
+    }
+
+    public function activeCompanies(array $params): void
+    {
+        $user = $this->requireView(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $id = $this->resolveId($params);
+        $tenantId = $this->tenantId($user);
+        $record = $this->fetchOne($id, $tenantId);
+
+        if ($record === null) {
+            $this->respond(false, [], 'Escritório não encontrado.', 404);
+            return;
+        }
+
+        $companies = $this->activeCompaniesForAccountant($id, $tenantId);
+
+        $this->respond(true, [
+            'accountant' => ['id' => $record['id'], 'name' => $record['name'], 'status' => $record['status']],
+            'companies' => $companies,
+            'count' => count($companies),
+        ], 'Contribuintes ativos carregados.');
+    }
+
+    public function reassignCompanies(array $params): void
+    {
+        $user = $this->requireManage(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $id = $this->resolveId($params);
+        $tenantId = $this->tenantId($user);
+        $source = $this->fetchOne($id, $tenantId);
+
+        if ($source === null) {
+            $this->respond(false, [], 'Escritório de origem não encontrado.', 404);
+            return;
+        }
+
+        $destinationId = (int) ($this->jsonPayload()['destination_accountant_id'] ?? 0);
+
+        if ($destinationId <= 0) {
+            $this->respond(false, [], 'Selecione o escritório de destino.', 422);
+            return;
+        }
+
+        if ($destinationId === $id) {
+            $this->respond(false, [], 'O escritório de destino não pode ser o mesmo de origem.', 422);
+            return;
+        }
+
+        $destination = $this->fetchOne($destinationId, $tenantId);
+
+        if ($destination === null || (int) $destination['status'] !== 1) {
+            $this->respond(false, [], 'Escritório de destino inválido, inativo ou de outro tenant.', 422);
+            return;
+        }
+
+        $pdo = Database::getInstance()->getConnection();
+
+        try {
+            $statement = $pdo->prepare(
+                'UPDATE companies
+                 SET id_contador = :destination_id
+                 WHERE tenant_id = :tenant_id AND id_contador = :source_id
+                    AND status = 1 AND deleted_at IS NULL'
+            );
+            $statement->execute([
+                'destination_id' => $destinationId,
+                'tenant_id' => $tenantId,
+                'source_id' => $id,
+            ]);
+            $affected = $statement->rowCount();
+        } catch (PDOException $exception) {
+            Logger::write('Erro ao reatribuir contribuintes em massa', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'source_accountant_id' => $id,
+                'destination_accountant_id' => $destinationId,
+                'error' => $exception->getMessage(),
+            ]);
+            $this->respond(false, [], 'Não foi possível reatribuir os contribuintes.', 500);
+            return;
+        }
+
+        $this->auditLog(
+            'REASSIGN_COMPANIES',
+            'accountants',
+            $id,
+            ['source_accountant_id' => $id],
+            ['destination_accountant_id' => $destinationId, 'affected' => $affected],
+            $tenantId
+        );
+        Logger::write('Contribuintes reatribuídos em massa entre escritórios', 'INFO', [
+            'tenant_id' => $tenantId,
+            'source_accountant_id' => $id,
+            'destination_accountant_id' => $destinationId,
+            'affected' => $affected,
+        ]);
+
+        $this->respond(
+            true,
+            ['affected' => $affected, 'destination_accountant_id' => $destinationId],
+            sprintf('%d contribuinte(s) reatribuído(s) para o escritório selecionado.', $affected)
+        );
+    }
+
+    private function activeCompaniesForAccountant(int $accountantId, int $tenantId): array
+    {
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT id, cnpj, razao_social, nome_fantasia
+             FROM companies
+             WHERE tenant_id = :tenant_id AND id_contador = :accountant_id
+                AND status = 1 AND deleted_at IS NULL
+             ORDER BY razao_social ASC'
+        );
+        $statement->execute(['tenant_id' => $tenantId, 'accountant_id' => $accountantId]);
+
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
     private function detail(int $id, int $tenantId): void
@@ -742,6 +875,7 @@ final class EscritorioController extends Controller
             'SELECT *
              FROM accountants
              WHERE id = :id AND tenant_id = :tenant_id
+                AND deleted_at IS NULL
              LIMIT 1'
         );
         $statement->execute(['id' => $id, 'tenant_id' => $tenantId]);
@@ -772,7 +906,9 @@ final class EscritorioController extends Controller
                 SUM(CASE WHEN certificate_blocked = 1 THEN 1 ELSE 0 END) AS certificados_bloqueados,
                 SUM(CASE WHEN status_repis = 1 THEN 1 ELSE 0 END) AS repis_ativos
              FROM companies
-             WHERE tenant_id = :tenant_id AND id_contador = :accountant_id'
+             WHERE tenant_id = :tenant_id
+                AND id_contador = :accountant_id
+                AND deleted_at IS NULL'
         );
         $statement->execute(['tenant_id' => $tenantId, 'accountant_id' => $accountantId]);
         $row = $statement->fetch(PDO::FETCH_ASSOC) ?: [];
@@ -790,7 +926,9 @@ final class EscritorioController extends Controller
         $statement = Database::getInstance()->getConnection()->prepare(
             'SELECT id, cnpj, razao_social, nome_fantasia, status, status_repis, certificate_blocked
              FROM companies
-             WHERE tenant_id = :tenant_id AND id_contador = :accountant_id
+             WHERE tenant_id = :tenant_id
+                AND id_contador = :accountant_id
+                AND deleted_at IS NULL
              ORDER BY razao_social ASC'
         );
         $statement->execute(['tenant_id' => $tenantId, 'accountant_id' => $accountantId]);
@@ -803,11 +941,29 @@ final class EscritorioController extends Controller
         $statement = Database::getInstance()->getConnection()->prepare(
             'SELECT COUNT(*)
              FROM companies
-             WHERE tenant_id = :tenant_id AND id_contador = :accountant_id'
+             WHERE tenant_id = :tenant_id
+                AND id_contador = :accountant_id
+                AND deleted_at IS NULL'
         );
         $statement->execute(['tenant_id' => $tenantId, 'accountant_id' => $accountantId]);
 
         return (int) $statement->fetchColumn();
+    }
+
+    private function nextExternalCode(PDO $pdo, string $table, int $tenantId): string
+    {
+        if (!in_array($table, ['companies', 'accountants'], true)) {
+            throw new \InvalidArgumentException('Tabela inválida para código externo.');
+        }
+
+        $statement = $pdo->prepare(
+            "SELECT MAX(CAST(external_code AS UNSIGNED))
+             FROM {$table}
+             WHERE tenant_id = :tenant_id
+               AND external_code REGEXP '^[0-9]+$'"
+        );
+        $statement->execute(['tenant_id' => $tenantId]);
+        return (string) (((int) $statement->fetchColumn()) + 1);
     }
 
     private function primaryContact(array $contacts): ?array

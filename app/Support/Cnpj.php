@@ -7,9 +7,9 @@ namespace App\Support;
 /**
  * Validação de CNPJ — formato numérico (pré-2026) e alfanumérico (IN RFB 2229/2024).
  *
- * A partir de julho/2026 a Receita Federal emite CNPJs com letras nos 8 primeiros
- * caracteres da raiz (posições 1-8). O algoritmo de dígito verificador continua
- * sendo mod-11 mas usa valores base-36 (A=10 … Z=35) em vez de dígitos decimais.
+ * A partir de julho/2026 a Receita Federal emite CNPJs com letras nas 12 primeiras
+ * posições. O algoritmo de dígito verificador continua
+ * sendo mod-11 mas usa o valor ASCII do caractere menos 48 (A=17 … Z=42).
  * CNPJs antigos puramente numéricos continuam válidos com o mesmo resultado.
  *
  * Formato aceito: [A-Z0-9]{12}\d{2}  (12 chars alfanum + 2 dígitos verificadores)
@@ -34,9 +34,9 @@ final class Cnpj
             return false;
         }
 
-        // Converte cada caractere para seu valor base-36
+        // Converte cada caractere para o valor oficial: codigo ASCII - 48.
         $values = array_map(
-            static fn (string $c): int => ctype_digit($c) ? (int) $c : (ord($c) - ord('A') + 10),
+            static fn (string $c): int => ord($c) - 48,
             str_split($clean)
         );
 
@@ -58,6 +58,21 @@ final class Cnpj
     public static function normalize(string $raw): string
     {
         return strtoupper(preg_replace('/[^A-Z0-9]+/', '', $raw) ?? '');
+    }
+
+    /**
+     * Aplica a máscara XX.XXX.XXX/XXXX-XX ao CNPJ.
+     * Aceita qualquer formato de entrada (com ou sem máscara).
+     * CNPJs com menos de 14 chars (ex.: placeholders 99...) são retornados sem máscara.
+     */
+    public static function format(string $raw): string
+    {
+        $clean = substr(self::normalize($raw), 0, 14);
+        if (strlen($clean) < 14) {
+            return $clean;
+        }
+        return substr($clean, 0, 2) . '.' . substr($clean, 2, 3) . '.' . substr($clean, 5, 3)
+            . '/' . substr($clean, 8, 4) . '-' . substr($clean, 12, 2);
     }
 
     /** @param list<int> $values @param list<int> $weights */

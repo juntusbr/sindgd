@@ -41,16 +41,17 @@ Outros bancos são adicionados pelo Admin via cadastro manual com lookup BrasilA
 Ver [[2026-05-15_bank-lookup-brasilapi]].
 
 ### 4. Portes de empresa (seed automático)
-| acronym | name |
-|---------|------|
-| MEI | Microempreendedor Individual |
-| ME | Microempresa |
-| EPP | Empresa de Pequeno Porte |
-| DEMAIS | Demais |
-| INDEF | Indefinido |
+| acronym | name | display_order |
+|---------|------|---------------|
+| MEI | Microempreendedor Individual | 10 |
+| ME | Microempresa | 20 |
+| EPP | Empresa de Pequeno Porte | 30 |
+| DEMAIS | Demais | 40 |
+| INDEF | Indefinido | 900 |
 
 Portes são categorias legais (LC 123/2006 + BNDES) — nomes universais, sem
-variação por sindicato. Por isso todos os 5 são pré-populados.
+variação por sindicato. Por isso todos os 5 são pré-populados. A ordem inicial
+controla a sequência de impressão na tabela de valores do boleto.
 
 ## Arquivo alterado
 

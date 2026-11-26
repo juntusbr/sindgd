@@ -15,12 +15,15 @@ final class BankProviderRegistry
 
     public const PROVIDER_BB_API = 'bb_api';
     public const PROVIDER_CAIXA_SIGCB = 'caixa_sigcb';
+    public const PROVIDER_CAIXA_SITCS_CNAB240 = 'caixa_sitcs_cnab240';
     public const PROVIDER_SICOOB_API = 'sicoob_api';
 
     public const LAYOUT_BB_API = 'bb_api_v2';
     public const LAYOUT_SICOOB_API = 'sicoob_api_v3';
     public const LAYOUT_CAIXA_SIGCB = 'caixa_sigcb';
     public const LAYOUT_CAIXA_CNAB240 = 'caixa_cnab240';
+    public const LAYOUT_CAIXA_SITCS_CNAB240 = 'caixa_sitcs_cnab240';
+    public const LAYOUT_CAIXA_SITCS_LOG = 'caixa_sitcs_cnab240_log';
     public const LAYOUT_SICOOB_CNAB240 = 'sicoob_cnab240';
 
     public static function normalizeFebraban(string $febraban): string
@@ -49,6 +52,7 @@ final class BankProviderRegistry
         return [
             self::PROVIDER_BB_API => 'Banco do Brasil API',
             self::PROVIDER_CAIXA_SIGCB => 'Caixa WebService SIGCB',
+            self::PROVIDER_CAIXA_SITCS_CNAB240 => 'Caixa Guias SITCS CNAB240',
             self::PROVIDER_SICOOB_API => 'Sicoob API',
         ];
     }

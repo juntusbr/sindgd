@@ -6,10 +6,20 @@ namespace App\Controllers;
 
 use App\Core\Database;
 use App\Core\Logger;
+use App\Core\Router;
+use App\Repositories\BoletoEmailRepository;
+use App\Repositories\PublicBoletoPortalRepository;
+use App\Repositories\TenantAuditRepository;
+use App\Repositories\TenantBoletoTemplateRepository;
+use App\Repositories\TenantCnaeRepository;
+use App\Repositories\TenantMailingSettingsRepository;
+use App\Repositories\TenantSettingsRepository;
+use App\Repositories\TenantSmtpRepository;
 use App\Security\CredentialService;
-use App\Security\DataMasker;
 use App\Security\Permissions;
+use App\Security\Roles;
 use App\Services\SmtpMailerService;
+use OpenApi\Attributes as OA;
 use PDO;
 
 final class TenantModuleController extends Controller
@@ -38,6 +48,153 @@ final class TenantModuleController extends Controller
         ]);
     }
 
+    public function duplicatasArquivar(array $params): void
+    {
+        $user = $this->requireRole([Roles::SUPER_ADMIN], true);
+        if ($user === null) {
+            return;
+        }
+
+        $body = (string) file_get_contents('php://input');
+        $data = json_decode($body, true);
+
+        $groupCnpj      = trim((string) ($data['group_cnpj']      ?? ''));
+        $placeholderIds = array_map('intval', (array) ($data['placeholder_ids'] ?? []));
+
+        if ($groupCnpj === '' || empty($placeholderIds)) {
+            Router::json(['error' => 'group_cnpj e placeholder_ids são obrigatórios'], 422);
+            return;
+        }
+
+        $pdo      = Database::getInstance()->getConnection();
+        $tenantId = $this->tenantId($user);
+
+        $placeholderIds = array_filter($placeholderIds, static fn (int $id): bool => $id > 0);
+        $in  = implode(',', array_fill(0, count($placeholderIds), '?'));
+        $sql = "UPDATE companies
+                   SET deleted_at = NOW(), updated_at = NOW()
+                 WHERE tenant_id = ?
+                   AND id IN ({$in})
+                   AND cnpj_duplicate_group = ?
+                   AND deleted_at IS NULL";
+
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute(array_merge([$tenantId], array_values($placeholderIds), [$groupCnpj]));
+        $affected = $stmt->rowCount();
+
+        Router::json(['ok' => true, 'archived' => $affected]);
+    }
+
+    public function duplicatasDecisoes(): void
+    {
+        $user = $this->requireRole([Roles::SUPER_ADMIN], true);
+        if ($user === null) {
+            return;
+        }
+
+        $pdo      = Database::getInstance()->getConnection();
+        $tenantId = $this->tenantId($user);
+
+        $rows = $pdo->prepare(
+            'SELECT group_cnpj, decision
+               FROM duplicate_merge_decisions
+              WHERE tenant_id = :tid'
+        );
+        $rows->execute(['tid' => $tenantId]);
+
+        $decisions = [];
+        foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $decisions[$row['group_cnpj']] = $row['decision'];
+        }
+
+        Router::json(['decisions' => $decisions]);
+    }
+
+    public function duplicatasDecisao(array $params): void
+    {
+        $user = $this->requireRole([Roles::SUPER_ADMIN], true);
+        if ($user === null) {
+            return;
+        }
+
+        $body = (string) file_get_contents('php://input');
+        $data = json_decode($body, true);
+
+        $groupCnpj      = trim((string) ($data['group_cnpj']      ?? ''));
+        $canonicalId    = (int)         ($data['canonical_id']    ?? 0);
+        $placeholderIds = (array)        ($data['placeholder_ids'] ?? []);
+        $decision       = (string)       ($data['decision']        ?? '');
+        $notes          = trim((string) ($data['notes']            ?? ''));
+
+        if ($groupCnpj === '' || $canonicalId === 0) {
+            Router::json(['error' => 'group_cnpj e canonical_id são obrigatórios'], 422);
+            return;
+        }
+
+        $pdo      = Database::getInstance()->getConnection();
+        $tenantId = $this->tenantId($user);
+        $userId   = (int) ($user['id'] ?? 0);
+
+        if ($decision === '') {
+            $pdo->prepare(
+                'DELETE FROM duplicate_merge_decisions
+                  WHERE tenant_id = :tid AND group_cnpj = :cnpj'
+            )->execute(['tid' => $tenantId, 'cnpj' => $groupCnpj]);
+
+            Router::json(['ok' => true, 'action' => 'deleted']);
+            return;
+        }
+
+        if (!in_array($decision, ['merge', 'no_merge'], true)) {
+            Router::json(['error' => 'decision inválida'], 422);
+            return;
+        }
+
+        $pdo->prepare(
+            'INSERT INTO duplicate_merge_decisions
+                (tenant_id, group_cnpj, canonical_id, placeholder_ids, decision, notes, decided_by)
+             VALUES
+                (:tid, :cnpj, :can, :phs, :dec, :notes, :uid)
+             ON DUPLICATE KEY UPDATE
+                canonical_id    = VALUES(canonical_id),
+                placeholder_ids = VALUES(placeholder_ids),
+                decision        = VALUES(decision),
+                notes           = VALUES(notes),
+                decided_by      = VALUES(decided_by),
+                decided_at      = CURRENT_TIMESTAMP'
+        )->execute([
+            'tid'   => $tenantId,
+            'cnpj'  => $groupCnpj,
+            'can'   => $canonicalId,
+            'phs'   => json_encode(array_values(array_map('intval', $placeholderIds))),
+            'dec'   => $decision,
+            'notes' => $notes !== '' ? $notes : null,
+            'uid'   => $userId,
+        ]);
+
+        Router::json(['ok' => true, 'action' => 'saved']);
+    }
+
+    public function duplicatasReview(): void
+    {
+        $user = $this->requireRole([Roles::SUPER_ADMIN]);
+
+        if ($user === null) {
+            return;
+        }
+
+        $htmlPath = BASE_PATH . '/storage/imports/duplicates_report.html';
+
+        if (!is_file($htmlPath)) {
+            http_response_code(404);
+            echo '<p>Relatorio nao encontrado. Execute <code>php tasks/analyze_duplicates.php</code>.</p>';
+            return;
+        }
+
+        header('Content-Type: text/html; charset=utf-8');
+        readfile($htmlPath);
+    }
+
     public function regions(): void
     {
         if ($this->requireTenantPanelContext() === null) {
@@ -62,6 +219,21 @@ final class TenantModuleController extends Controller
         ]);
     }
 
+    #[OA\Get(
+        path: '/api/regions',
+        operationId: 'regionsList',
+        summary: 'Lista regioes/base territorial do tenant',
+        tags: ['Master Data'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Regioes carregadas.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao ou recurso nao contratado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function regionsList(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -108,6 +280,21 @@ final class TenantModuleController extends Controller
         ]);
     }
 
+    #[OA\Get(
+        path: '/api/cnaes',
+        operationId: 'legacyCnaesList',
+        summary: 'Lista CNAEs do tenant no modulo legado de CNAEs',
+        tags: ['Master Data'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'CNAEs carregados.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao ou recurso nao contratado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function cnaesList(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -124,18 +311,35 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        $rows = Database::getInstance()->getConnection()
-            ->prepare('SELECT id, cnae_code AS codigo, description AS descricao, status FROM activities WHERE tenant_id = :tid ORDER BY cnae_code ASC');
-        $rows->execute(['tid' => $this->tenantId($user)]);
-        $items = $rows->fetchAll(PDO::FETCH_ASSOC);
-
-        foreach ($items as &$row) {
-            $row['status'] = $row['status'] ? 'Ativo' : 'Inativo';
-        }
-
-        $this->respond(true, $items, 'CNAEs carregados.');
+        $this->respond(true, (new TenantCnaeRepository())->list($this->tenantId($user)), 'CNAEs carregados.');
     }
 
+    #[OA\Post(
+        path: '/api/cnaes',
+        operationId: 'legacyCnaesStore',
+        summary: 'Cria CNAE no modulo legado de CNAEs',
+        tags: ['Master Data'],
+        security: [['session' => []]],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['codigo', 'descricao'],
+                properties: [
+                    new OA\Property(property: 'codigo', type: 'string', example: '47.11-3-02'),
+                    new OA\Property(property: 'descricao', type: 'string', example: 'Comercio varejista'),
+                    new OA\Property(property: 'status', type: 'string', enum: ['Ativo', 'Inativo'], example: 'Ativo'),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'CNAE cadastrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 409, description: 'CNAE duplicado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Dados invalidos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function cnaesStore(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -167,23 +371,37 @@ final class TenantModuleController extends Controller
         }
 
         $status = (string) ($payload['status'] ?? 'Ativo') === 'Ativo' ? 1 : 0;
-        $tid    = $this->tenantId($user);
-        $pdo    = Database::getInstance()->getConnection();
+        $tenantId = $this->tenantId($user);
+        $repository = new TenantCnaeRepository();
 
-        $check = $pdo->prepare('SELECT id FROM activities WHERE tenant_id = :tid AND cnae_code = :code LIMIT 1');
-        $check->execute(['tid' => $tid, 'code' => $code]);
-
-        if ($check->fetch()) {
+        if ($repository->codeExists($tenantId, $code)) {
             $this->respond(false, [], 'Este CNAE já está cadastrado.', 409);
             return;
         }
 
-        $pdo->prepare('INSERT INTO activities (tenant_id, cnae_code, description, status) VALUES (:tid, :code, :desc, :status)')
-            ->execute(['tid' => $tid, 'code' => $code, 'desc' => $desc, 'status' => $status]);
+        $repository->create($tenantId, $code, $desc, $status);
 
         $this->respond(true, [], 'CNAE cadastrado com sucesso.');
     }
 
+    #[OA\Put(
+        path: '/api/cnaes',
+        operationId: 'legacyCnaesUpdate',
+        summary: 'Atualiza CNAE no modulo legado de CNAEs',
+        tags: ['Master Data'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'CNAE atualizado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 404, description: 'CNAE nao encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Dados invalidos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function cnaesUpdate(array $params = []): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -216,13 +434,7 @@ final class TenantModuleController extends Controller
         }
 
         $status = (string) ($payload['status'] ?? 'Ativo') === 'Ativo' ? 1 : 0;
-        $tid    = $this->tenantId($user);
-
-        $affected = Database::getInstance()->getConnection()
-            ->prepare('UPDATE activities SET description = :desc, status = :status WHERE id = :id AND tenant_id = :tid');
-        $affected->execute(['desc' => $desc, 'status' => $status, 'id' => $id, 'tid' => $tid]);
-
-        if ($affected->rowCount() === 0) {
+        if (!(new TenantCnaeRepository())->update($this->tenantId($user), $id, $desc, $status)) {
             $this->respond(false, [], 'CNAE não encontrado.', 404);
             return;
         }
@@ -274,31 +486,12 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        $tenantId = $this->tenantId($user);
-        $emailSettingsStmt = Database::getInstance()->getConnection()->prepare(
-            'SELECT default_subject, intro_text, email_recipient,
-                    company_email_policy, accountant_email_policy, include_company_copy
-             FROM tenant_boleto_email_settings
-             WHERE tenant_id = :tenant_id
-             LIMIT 1'
-        );
-        $emailSettingsStmt->execute(['tenant_id' => $tenantId]);
-        $emailRow = $emailSettingsStmt->fetch(\PDO::FETCH_ASSOC);
-        $boletoEmailDefaults = $emailRow !== false ? $emailRow : [
-            'default_subject' => 'Boleto de Contribuição — Vcto {vencimento}',
-            'intro_text'      => null,
-            'email_recipient' => 'company',
-            'company_email_policy' => 'email_1',
-            'accountant_email_policy' => 'primary',
-            'include_company_copy' => 0,
-        ];
-
         $this->render('pages/boletos.php', [
             'title'               => 'Guias e Boletos',
             'user'                => $user,
             'panel'               => 'tenant',
             'theme'               => 'light',
-            'boletoEmailDefaults' => $boletoEmailDefaults,
+            'boletoEmailDefaults' => (new BoletoEmailRepository())->settings($this->tenantId($user)),
         ]);
     }
 
@@ -348,6 +541,21 @@ final class TenantModuleController extends Controller
         ]);
     }
 
+    #[OA\Get(
+        path: '/api/calculator',
+        operationId: 'calculatorData',
+        summary: 'Parametros da calculadora sindical',
+        tags: ['Tipos de Contribuição'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Parametros carregados.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao ou recurso nao contratado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function calculatorData(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -434,6 +642,31 @@ final class TenantModuleController extends Controller
         ]);
     }
 
+    #[OA\Get(
+        path: '/api/audit',
+        operationId: 'tenantAuditList',
+        summary: 'Lista eventos de auditoria do tenant',
+        tags: ['Auditoria'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'page', in: 'query', required: false, schema: new OA\Schema(type: 'integer', minimum: 1)),
+            new OA\Parameter(name: 'per_page', in: 'query', required: false, schema: new OA\Schema(type: 'integer', minimum: 10, maximum: 100)),
+            new OA\Parameter(name: 'action', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'entity_type', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'user_id', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'from', in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
+            new OA\Parameter(name: 'to', in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
+            new OA\Parameter(name: 'q', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Eventos de auditoria retornados.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao ou recurso nao contratado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function auditList(): void
     {
         $user = $this->requireAuditAccess(true);
@@ -446,51 +679,31 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        [$where, $params] = $this->auditWhere($this->tenantId($user));
-        $limit = min(100, max(10, (int) ($_GET['per_page'] ?? 50)));
-        $page = max(1, (int) ($_GET['page'] ?? 1));
-        $offset = ($page - 1) * $limit;
-
-        $count = Database::getInstance()->getConnection()->prepare(
-            'SELECT COUNT(*)
-             FROM audit_logs
-             LEFT JOIN users ON users.id = audit_logs.user_id
-             LEFT JOIN users support_users ON support_users.id = audit_logs.impersonated_by
-             ' . $where
-        );
-        $count->execute($params);
-
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT audit_logs.id, audit_logs.action AS evento, audit_logs.entity_type,
-                    audit_logs.entity_id, audit_logs.old_values, audit_logs.new_values,
-                    audit_logs.impersonated_by, audit_logs.created_at AS quando,
-                    users.id AS user_id, users.name AS usuario, users.email AS user_email,
-                    support_users.name AS suporte_usuario
-             FROM audit_logs
-             LEFT JOIN users ON users.id = audit_logs.user_id
-             LEFT JOIN users support_users ON support_users.id = audit_logs.impersonated_by
-             ' . $where . '
-             ORDER BY audit_logs.id DESC
-             LIMIT :limit OFFSET :offset'
-        );
-        foreach ($params as $key => $value) {
-            $statement->bindValue(':' . $key, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
-        }
-        $statement->bindValue(':limit', $limit, PDO::PARAM_INT);
-        $statement->bindValue(':offset', $offset, PDO::PARAM_INT);
-        $statement->execute();
-
-        $this->respond(true, [
-            'rows' => array_map([$this, 'normalizeAuditRow'], $statement->fetchAll(PDO::FETCH_ASSOC)),
-            'pagination' => [
-                'page' => $page,
-                'per_page' => $limit,
-                'total' => (int) $count->fetchColumn(),
-            ],
-            'filters' => $this->auditOptions($this->tenantId($user)),
-        ], 'Eventos de auditoria carregados.');
+        $this->respond(true, (new TenantAuditRepository())->paginated($this->tenantId($user), $_GET), 'Eventos de auditoria carregados.');
     }
 
+    #[OA\Get(
+        path: '/api/audit/export',
+        operationId: 'tenantAuditExport',
+        summary: 'Exporta auditoria do tenant em CSV',
+        tags: ['Auditoria'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'action', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'entity_type', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'user_id', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'from', in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
+            new OA\Parameter(name: 'to', in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
+            new OA\Parameter(name: 'q', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'CSV gerado.'),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao ou recurso nao contratado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function auditExport(): void
     {
         $user = $this->requireAuditAccess(true, true);
@@ -503,21 +716,7 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        [$where, $params] = $this->auditWhere($this->tenantId($user));
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT audit_logs.id, audit_logs.action AS evento, audit_logs.entity_type,
-                    audit_logs.entity_id, audit_logs.old_values, audit_logs.new_values,
-                    audit_logs.impersonated_by, audit_logs.created_at AS quando,
-                    users.name AS usuario, users.email AS user_email,
-                    support_users.name AS suporte_usuario
-             FROM audit_logs
-             LEFT JOIN users ON users.id = audit_logs.user_id
-             LEFT JOIN users support_users ON support_users.id = audit_logs.impersonated_by
-             ' . $where . '
-             ORDER BY audit_logs.id DESC
-             LIMIT 10000'
-        );
-        $statement->execute($params);
+        $rows = (new TenantAuditRepository())->exportRows($this->tenantId($user), $_GET, 10000);
 
         $this->auditLog('AUDIT_EXPORT', 'audit_logs', null, [], [
             'filters' => $_GET,
@@ -535,8 +734,7 @@ final class TenantModuleController extends Controller
         fwrite($out, "\xEF\xBB\xBF");
         fputcsv($out, ['Data/Hora', 'Usuário', 'E-mail', 'Suporte', 'Ação', 'Código técnico', 'Entidade', 'Referência técnica', 'Antes', 'Depois'], ';');
 
-        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $normalized = $this->normalizeAuditRow($row);
+        foreach ($rows as $normalized) {
             fputcsv($out, [
                 $normalized['quando'],
                 $normalized['usuario'],
@@ -579,247 +777,6 @@ final class TenantModuleController extends Controller
         return $user;
     }
 
-    /**
-     * @return array{0:string,1:array<string,int|string>}
-     */
-    private function auditWhere(int $tenantId): array
-    {
-        $where = ' WHERE audit_logs.tenant_id = :tenant_id';
-        $params = ['tenant_id' => $tenantId];
-
-        $action = strtoupper(trim((string) ($_GET['action'] ?? '')));
-        if ($action !== '') {
-            $where .= ' AND audit_logs.action = :action';
-            $params['action'] = $action;
-        }
-
-        $entity = trim((string) ($_GET['entity_type'] ?? ''));
-        if ($entity !== '') {
-            $where .= ' AND audit_logs.entity_type = :entity_type';
-            $params['entity_type'] = $entity;
-        }
-
-        $userId = (int) ($_GET['user_id'] ?? 0);
-        if ($userId > 0) {
-            $where .= ' AND audit_logs.user_id = :user_id';
-            $params['user_id'] = $userId;
-        }
-
-        $from = $this->auditDateQuery('from');
-        if ($from !== '') {
-            $where .= ' AND audit_logs.created_at >= :from_date';
-            $params['from_date'] = $from . ' 00:00:00';
-        }
-
-        $to = $this->auditDateQuery('to');
-        if ($to !== '') {
-            $where .= ' AND audit_logs.created_at <= :to_date';
-            $params['to_date'] = $to . ' 23:59:59';
-        }
-
-        $q = trim((string) ($_GET['q'] ?? ''));
-        if ($q !== '') {
-            $where .= ' AND (audit_logs.action LIKE :q OR audit_logs.entity_type LIKE :q OR users.name LIKE :q OR users.email LIKE :q)';
-            $params['q'] = '%' . $q . '%';
-        }
-
-        return [$where, $params];
-    }
-
-    private function auditDateQuery(string $key): string
-    {
-        $value = trim((string) ($_GET[$key] ?? ''));
-
-        return preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) ? $value : '';
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     * @return array<string, mixed>
-     */
-    private function normalizeAuditRow(array $row): array
-    {
-        $row['old_values'] = $this->decodeAuditJson($row['old_values'] ?? null);
-        $row['new_values'] = $this->decodeAuditJson($row['new_values'] ?? null);
-        $row['impersonated_by'] = (int) ($row['impersonated_by'] ?? 0);
-        $row['entity_id'] = $row['entity_id'] !== null ? (int) $row['entity_id'] : null;
-        $row['entity_label'] = $this->auditEntityLabel((string) ($row['entity_type'] ?? ''));
-        $row['action_label'] = $this->auditActionLabel((string) ($row['evento'] ?? ''));
-        $row['user_email_masked'] = DataMasker::maskEmail((string) ($row['user_email'] ?? '')) ?: '';
-        $row['user_email'] = $row['user_email_masked'];
-        $row['user_id'] = isset($row['user_id']) ? (int) $row['user_id'] : null;
-
-        return $row;
-    }
-
-    private function auditActionLabel(string $action): string
-    {
-        return match ($action) {
-            'LOGIN' => 'Login realizado',
-            'CREATE' => 'Cadastro criado',
-            'UPDATE' => 'Cadastro atualizado',
-            'DELETE' => 'Registro excluído',
-            'STATUS', 'STATUS_CHANGE' => 'Status alterado',
-            'BLOCK' => 'Usuário bloqueado',
-            'RESET_PASSWORD' => 'Senha redefinida',
-            'UPDATE_GENERAL' => 'Dados gerais atualizados',
-            'UPDATE_PERMISSIONS' => 'Permissões atualizadas',
-            'UPDATE_SETTINGS' => 'Configurações atualizadas',
-            'UPLOAD_LOGO' => 'Logo atualizada',
-            'GENERATE' => 'Boletos gerados',
-            'PAYMENT_MANUAL' => 'Baixa manual registrada',
-            'STATUS_CHANGE_BATCH_CANCEL' => 'Cancelamento em lote',
-            'SECOND_COPY_PREVIEW' => 'Segunda via visualizada',
-            'SECOND_COPY_PRINT' => 'Boleto impresso',
-            'BOLETO_BATCH_PRINT' => 'Impressão em lote',
-            'BOLETO_BATCH_PRINT_LIST' => 'Lista de impressão em lote',
-            'BOLETO_EMAIL_SENT' => 'Boleto enviado por e-mail',
-            'BOLETO_EMAIL_BATCH' => 'Lote de e-mails de boletos',
-            'API_UPDATE_DUE_DATE' => 'Vencimento alterado no banco',
-            'API_CANCEL_BOLETOS' => 'Cancelamento via banco',
-            'API_BANKING_CREDENTIALS_SAVE' => 'Credenciais bancárias salvas',
-            'API_BANKING_CREDENTIALS_DELETE' => 'Credenciais bancárias removidas',
-            'API_BANKING_CERTIFICATE_UPLOAD' => 'Certificado bancário enviado',
-            'CNAB_REMITTANCE_GENERATE' => 'Remessa CNAB gerada',
-            'CNAB_REMITTANCE_DOWNLOAD' => 'Remessa CNAB baixada',
-            'CNAB_REMITTANCE_ITEMS_EXPORT' => 'Itens de remessa exportados',
-            'CNAB_RETURN_IMPORT' => 'Retorno CNAB importado',
-            'CNAB_RETURN_PAYMENT_APPLIED' => 'Baixa aplicada por retorno CNAB',
-            'CNAB_RETURN_DIVERGENCE' => 'Divergência de retorno CNAB',
-            'CNAB_RETURN_RECONCILE_IGNORE' => 'Divergência CNAB ignorada',
-            'CNAB_RETURN_RECONCILE_APPLY' => 'Divergência CNAB conciliada',
-            'CNAB_INSTRUCTION_GENERATE' => 'Instrução bancária gerada',
-            'CNAB_INSTRUCTION_DOWNLOAD' => 'Instrução bancária baixada',
-            'CNAB_INSTRUCTION_CONFIRMED' => 'Instrução bancária confirmada',
-            'CNAB_INSTRUCTION_REJECTED' => 'Instrução bancária rejeitada',
-            'BANK_STATEMENT_QUERY' => 'Extrato bancário consultado',
-            'BANK_STATEMENT_EXPORT' => 'Extrato bancário exportado',
-            'RECONCILIATION_RUN' => 'Conciliação bancária executada',
-            'RECONCILIATION_MANUAL_MATCH' => 'Conciliação manual aplicada',
-            'RECONCILIATION_RESOLVE' => 'Item de conciliação resolvido',
-            'REPORT_EXPORT' => 'Relatório exportado',
-            'REPORT_PRINT' => 'Relatório impresso',
-            'ARRECADACAO_EXPORT' => 'Arrecadação exportada',
-            'MAILING_EXPORT' => 'Mala direta exportada',
-            'MAILING_LABELS_PRINT' => 'Etiquetas impressas',
-            'MAILING_LABEL_TEMPLATE_CREATE' => 'Modelo de etiqueta criado',
-            'MAILING_LABEL_TEMPLATE_UPDATE' => 'Modelo de etiqueta atualizado',
-            'MAILING_LABEL_TEMPLATE_DELETE' => 'Modelo de etiqueta removido',
-            'MAILING_EMAIL_TEMPLATE_CREATE' => 'Template de e-mail criado',
-            'MAILING_EMAIL_TEMPLATE_UPDATE' => 'Template de e-mail atualizado',
-            'MAILING_EMAIL_TEMPLATE_DELETE' => 'Template de e-mail removido',
-            'MAILING_EMAIL_CAMPAIGN_CREATE' => 'Campanha de e-mail criada',
-            'CCT_OLDER_VERSIONS_DEACTIVATED' => 'Versões CCT anteriores inativadas',
-            'CSV_IMPORT' => 'Importação CSV aplicada',
-            'VALIDATE' => 'Validação executada',
-            'VALIDATE_BATCH' => 'Validação em lote executada',
-            'OVERRIDE' => 'Decisão manual registrada',
-            'SMTP_TEST' => 'Teste SMTP executado',
-            'AUDIT_EXPORT' => 'Auditoria exportada',
-            'IMPERSONATE_START' => 'Modo suporte iniciado',
-            'IMPERSONATE_STOP' => 'Modo suporte encerrado',
-            'SUSPEND' => 'Sindicato suspenso',
-            'SECURITY_DENIED' => 'Ação bloqueada por segurança',
-            default => $action !== '' ? ucfirst(strtolower(str_replace('_', ' ', $action))) : 'Ação registrada',
-        };
-    }
-
-    private function auditEntityLabel(string $entity): string
-    {
-        return match ($entity) {
-            'companies' => 'Contribuintes',
-            'accountants' => 'Escritórios',
-            'boletos' => 'Boletos',
-            'billing_batches' => 'Lotes de boletos',
-            'users' => 'Usuários',
-            'tenants' => 'Sindicatos',
-            'tenant_profile' => 'Perfil do sindicato',
-            'tenant_boleto_settings' => 'Textos do boleto',
-            'tenant_smtp_settings' => 'Configuração SMTP',
-            'tenant_boleto_email_settings' => 'Destinatários de boletos',
-            'tenant_mailing_settings' => 'Destinatários de mala direta',
-            'contribution_types' => 'Tipos de contribuição',
-            'contribution_rates' => 'Tabelas CCT',
-            'cities' => 'Cidades/base',
-            'activities' => 'CNAEs',
-            'regimes' => 'Regimes',
-            'company_sizes' => 'Portes',
-            'banks' => 'Bancos',
-            'bank_branches' => 'Agências',
-            'bank_accounts' => 'Contas bancárias',
-            'bank_api_credentials' => 'Credenciais bancárias',
-            'bank_statement_queries' => 'Consultas de extrato',
-            'bank_reconciliation_runs' => 'Conciliações bancárias',
-            'bank_reconciliation_items' => 'Itens de conciliação',
-            'cnab_remittance_files' => 'Arquivos CNAB de remessa',
-            'cnab_return_files' => 'Arquivos CNAB de retorno',
-            'cnab_return_items' => 'Itens de retorno CNAB',
-            'cnab_instruction_files' => 'Instruções bancárias',
-            'cnab_instruction_items' => 'Itens de instrução bancária',
-            'reports' => 'Relatórios',
-            'mailing' => 'Mala direta',
-            'mailing_label_templates' => 'Modelos de etiqueta',
-            'mailing_email_templates' => 'Templates de e-mail',
-            'mailing_email_campaigns' => 'Campanhas de e-mail',
-            'holidays' => 'Feriados',
-            'repis_authorizations' => 'Autorizações REPIS',
-            'repis_settings' => 'Configurações REPIS',
-            'audit_logs' => 'Auditoria',
-            default => $entity !== '' ? ucfirst(str_replace('_', ' ', $entity)) : 'Registro',
-        };
-    }
-
-    private function decodeAuditJson(mixed $value): array
-    {
-        if (!is_string($value) || trim($value) === '') {
-            return [];
-        }
-
-        $decoded = json_decode($value, true);
-
-        return is_array($decoded) ? $decoded : [];
-    }
-
-    /**
-     * @return array{actions:array<int,string>,entities:array<int,string>,users:array<int,array<string,mixed>>}
-     */
-    private function auditOptions(int $tenantId): array
-    {
-        $pdo = Database::getInstance()->getConnection();
-
-        $actions = $pdo->prepare(
-            'SELECT DISTINCT action FROM audit_logs WHERE tenant_id = :tenant_id ORDER BY action ASC'
-        );
-        $actions->execute(['tenant_id' => $tenantId]);
-
-        $entities = $pdo->prepare(
-            'SELECT DISTINCT entity_type FROM audit_logs WHERE tenant_id = :tenant_id ORDER BY entity_type ASC'
-        );
-        $entities->execute(['tenant_id' => $tenantId]);
-
-        $users = $pdo->prepare(
-            'SELECT DISTINCT users.id, users.name, users.email
-             FROM audit_logs
-             INNER JOIN users ON users.id = audit_logs.user_id
-             WHERE audit_logs.tenant_id = :tenant_id
-             ORDER BY users.name ASC'
-        );
-        $users->execute(['tenant_id' => $tenantId]);
-
-        $auditUsers = $users->fetchAll(PDO::FETCH_ASSOC);
-        foreach ($auditUsers as &$auditUser) {
-            $auditUser['email_masked'] = DataMasker::maskEmail((string) ($auditUser['email'] ?? '')) ?: '';
-            unset($auditUser['email']);
-        }
-        unset($auditUser);
-
-        return [
-            'actions' => array_values(array_filter(array_map('strval', $actions->fetchAll(PDO::FETCH_COLUMN)))),
-            'entities' => array_values(array_filter(array_map('strval', $entities->fetchAll(PDO::FETCH_COLUMN)))),
-            'users' => $auditUsers,
-        ];
-    }
-
     public function institucional(): void
     {
         $user = $this->requireTenantPanelContext();
@@ -850,11 +807,31 @@ final class TenantModuleController extends Controller
             'can_toggle_status' => $this->hasPermission(Permissions::USERS_STATUS_TOGGLE, $user),
             'can_reset_password' => $this->hasPermission(Permissions::USERS_RESET_PASSWORD, $user),
             'can_block_users' => $this->hasPermission(Permissions::USERS_BLOCK, $user),
+            'can_manage_operator_permissions' => (
+                ((string) ($user['role'] ?? '') === Roles::ADMIN_SINDICATO
+                    || ((string) ($user['role'] ?? '') === Roles::SUPER_ADMIN && !empty($_SESSION['is_impersonating'])))
+                && $this->hasPermission(Permissions::USERS_UPDATE, $user)
+            ),
             'show_license_usage' => true,
             'can_manage_profile' => $this->hasPermission(Permissions::TENANT_SETTINGS_MANAGE, $user),
         ]);
     }
 
+    #[OA\Get(
+        path: '/api/settings',
+        operationId: 'tenantSettingsData',
+        summary: 'Perfil institucional e dados de configuracao do sindicato',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Configuracoes carregadas.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function settingsData(): void
     {
         $user = $this->requireTenantPanelContext(true);
@@ -871,28 +848,94 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT tenants.id, tenants.name, tenants.nome_fantasia, tenants.cnpj,
-                    tenants.codigo_sindical, tenants.subdominio, tenants.status, tenants.features,
-                    logo, logo_report, logo_boleto,
-                    address, address_number, address_complement, district, city, state, zip_code,
-                    inscricao_estadual, phone, fax, site, email, contribution_email,
-                    tenant_limits.subscription_expires_at
-             FROM tenants
-             LEFT JOIN tenant_limits ON tenant_limits.tenant_id = tenants.id
-             WHERE tenants.id = :tenant_id
-             LIMIT 1'
-        );
-        $statement->execute(['tenant_id' => $this->tenantId($user)]);
-        $tenant = $statement->fetch(PDO::FETCH_ASSOC) ?: [];
+        $tenant = (new TenantSettingsRepository())->profileData($this->tenantId($user));
 
         if (!empty($tenant['features'])) {
             $tenant['features'] = $this->toArrayValue($tenant['features']);
         }
 
+        $portalRepository = new PublicBoletoPortalRepository();
+        $portalSettings = $portalRepository->settings($this->tenantId($user));
+        $slug = (string) ($tenant['subdominio'] ?? '');
+        $baseUrl = rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/');
+        $tenant['public_boleto_portal'] = [
+            'enabled' => (int) ($portalSettings['enabled'] ?? 0),
+            'url' => (int) ($portalSettings['enabled'] ?? 0) === 1 && $slug !== ''
+                ? ($baseUrl !== '' ? $baseUrl : '') . '/portal/' . rawurlencode($slug) . '/boletos/'
+                : '',
+            'contact_email_mode' => (string) ($portalSettings['contact_email_mode'] ?? 'contribution'),
+            'show_address' => (int) ($portalSettings['show_address'] ?? 0),
+            'show_phone' => (int) ($portalSettings['show_phone'] ?? 0),
+            'show_mobile' => (int) ($portalSettings['show_mobile'] ?? 0),
+        ];
+
         $this->respond(true, $tenant, 'Configurações carregadas.');
     }
 
+    public function publicPortalSettingsSave(): void
+    {
+        if ($this->requireTenantPanelContext(true) === null) {
+            return;
+        }
+
+        $user = $this->requirePermission(Permissions::TENANT_SETTINGS_MANAGE, true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+        $repository = new PublicBoletoPortalRepository();
+        $contactEmailMode = trim((string) ($payload['contact_email_mode'] ?? 'contribution'));
+
+        if (!in_array($contactEmailMode, ['none', 'institutional', 'contribution', 'both'], true)) {
+            $this->respond(false, [], 'Opção de exibição de e-mails inválida.', 422);
+            return;
+        }
+
+        try {
+            $before = $repository->settings($tenantId);
+
+            $repository->saveContactVisibility(
+                $tenantId,
+                $contactEmailMode,
+                (bool) ($payload['show_address'] ?? false),
+                (bool) ($payload['show_phone'] ?? false),
+                (bool) ($payload['show_mobile'] ?? false)
+            );
+
+            $after = $repository->settings($tenantId);
+            $this->auditLog('UPDATE_PUBLIC_BOLETO_PORTAL_CONTACT', 'tenant_public_boleto_portal_settings', $tenantId, $before, $after, $tenantId);
+            $this->respond(true, [
+                'contact_email_mode' => (string) ($after['contact_email_mode'] ?? 'contribution'),
+                'show_address' => (int) ($after['show_address'] ?? 0),
+                'show_phone' => (int) ($after['show_phone'] ?? 0),
+                'show_mobile' => (int) ($after['show_mobile'] ?? 0),
+            ], 'Preferências do portal público salvas.');
+        } catch (\Throwable $exception) {
+            $this->logError('Erro ao salvar preferências do portal público', $exception);
+            $this->respond(false, [], 'Não foi possível salvar as preferências do portal público.', 500);
+        }
+    }
+
+    #[OA\Post(
+        path: '/api/settings/profile',
+        operationId: 'tenantProfileSave',
+        summary: 'Salva o perfil institucional do sindicato',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Perfil salvo.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Dados invalidos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function profileSave(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -931,38 +974,23 @@ final class TenantModuleController extends Controller
             return;
         }
 
+        $grcsuCategory = trim((string) ($payload['grcsu_category'] ?? ''));
+        if ($grcsuCategory !== '' && !in_array($grcsuCategory, ['patronal', 'empregados', 'prof_liberal', 'autonomos'], true)) {
+            $this->respond(false, [], 'Categoria GRCSU inválida.', 422);
+            return;
+        }
+
         $logo = $this->safeLogoPath($payload['logo'] ?? '');
         $logoReport = $this->safeLogoPath($payload['logo_report'] ?? '');
         $logoBoleto = $this->safeLogoPath($payload['logo_boleto'] ?? '');
         $tenantId = $this->tenantId($user);
-        $pdo = Database::getInstance()->getConnection();
-        $before = $this->tenantProfileSnapshot($tenantId);
-        $pdo->prepare(
-            'UPDATE tenants SET
-                name                    = :name,
-                nome_fantasia           = :nome_fantasia,
-                codigo_sindical         = :codigo_sindical,
-                logo                    = :logo,
-                logo_report             = :logo_report,
-                logo_boleto             = :logo_boleto,
-                address                 = :address,
-                address_number          = :address_number,
-                address_complement      = :address_complement,
-                district                = :district,
-                city                    = :city,
-                state                   = :state,
-                zip_code                = :zip_code,
-                inscricao_estadual      = :inscricao_estadual,
-                phone                   = :phone,
-                fax                     = :fax,
-                site                    = :site,
-                email                   = :email,
-                contribution_email      = :contribution_email
-             WHERE id = :tenant_id'
-        )->execute([
+        $repository = new TenantSettingsRepository();
+        $before = $repository->profileSnapshot($tenantId);
+        $repository->updateProfile($tenantId, [
             'name'                    => $name,
             'nome_fantasia'           => $this->nullIfEmpty($payload['nome_fantasia'] ?? ''),
             'codigo_sindical'         => $this->nullIfEmpty($payload['codigo_sindical'] ?? ''),
+            'grcsu_category'          => $grcsuCategory !== '' ? $grcsuCategory : null,
             'logo'                    => $logo,
             'logo_report'             => $logoReport,
             'logo_boleto'             => $logoBoleto,
@@ -979,10 +1007,9 @@ final class TenantModuleController extends Controller
             'site'                    => $this->nullIfEmpty($payload['site'] ?? ''),
             'email'                   => $email !== '' ? $email : null,
             'contribution_email'      => $contributionEmail !== '' ? $contributionEmail : null,
-            'tenant_id'               => $tenantId,
         ]);
 
-        $after = $this->tenantProfileSnapshot($tenantId);
+        $after = $repository->profileSnapshot($tenantId);
         $this->auditLog('UPDATE', 'tenant_profile', $tenantId, $before, $after, $tenantId);
         Logger::write('Tenant profile updated', 'INFO', [
             'tenant_id' => $tenantId,
@@ -992,6 +1019,36 @@ final class TenantModuleController extends Controller
         $this->respond(true, [], 'Perfil atualizado com sucesso.');
     }
 
+    #[OA\Post(
+        path: '/api/settings/profile-logo',
+        operationId: 'tenantProfileLogoUpload',
+        summary: 'Envia logo institucional, de relatorio ou de boleto do sindicato',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\MediaType(
+                mediaType: 'multipart/form-data',
+                schema: new OA\Schema(
+                    required: ['slot', 'logo'],
+                    properties: [
+                        new OA\Property(property: 'slot', type: 'string', enum: ['logo', 'logo_report', 'logo_boleto']),
+                        new OA\Property(property: 'logo', type: 'string', format: 'binary'),
+                    ]
+                )
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Logo enviada.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Arquivo invalido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function profileLogoUpload(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -1076,14 +1133,10 @@ final class TenantModuleController extends Controller
         }
 
         $relativePath = '/uploads/tenant-logos/' . $tenantId . '/' . $filename;
-        $before = $this->tenantProfileSnapshot($tenantId);
-        Database::getInstance()->getConnection()->prepare(
-            "UPDATE tenants SET {$slot} = :path WHERE id = :tenant_id"
-        )->execute([
-            'path' => $relativePath,
-            'tenant_id' => $tenantId,
-        ]);
-        $after = $this->tenantProfileSnapshot($tenantId);
+        $repository = new TenantSettingsRepository();
+        $before = $repository->profileSnapshot($tenantId);
+        $repository->updateLogoPath($tenantId, $slot, $relativePath);
+        $after = $repository->profileSnapshot($tenantId);
 
         $this->auditLog('UPLOAD_LOGO', 'tenant_profile', $tenantId, $before, $after, $tenantId);
         Logger::write('Tenant logo uploaded', 'INFO', [
@@ -1095,6 +1148,21 @@ final class TenantModuleController extends Controller
         $this->respond(true, ['path' => $relativePath, 'slot' => $slot], 'Logo enviada com sucesso.');
     }
 
+    #[OA\Get(
+        path: '/api/settings/boleto-template',
+        operationId: 'tenantBoletoTemplateData',
+        summary: 'Carrega configuracoes e textos do template de boleto do tenant',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Template carregado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function boletoTemplateData(): void
     {
         $user = $this->requireTenantPanelContext(true);
@@ -1111,62 +1179,26 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        $tenantId = $this->tenantId($user);
-        $pdo = Database::getInstance()->getConnection();
-        $settingsStatement = $pdo->prepare(
-            'SELECT tenant_id, COALESCE(template_key, "legacy_a4") AS template_key, primary_color, header_note, footer_text,
-                    show_logo, show_union_code, show_contribution_email
-             FROM tenant_boleto_settings
-             WHERE tenant_id = :tenant_id
-             LIMIT 1'
-        );
-        $settingsStatement->execute(['tenant_id' => $tenantId]);
-        $settings = $settingsStatement->fetch(PDO::FETCH_ASSOC) ?: [
-            'tenant_id' => $tenantId,
-            'template_key' => 'legacy_a4',
-            'primary_color' => '#F97316',
-            'header_note' => '',
-            'footer_text' => '',
-            'show_logo' => 1,
-            'show_union_code' => 1,
-            'show_contribution_email' => 1,
-        ];
-
-        $typesStatement = $pdo->prepare(
-            'SELECT contribution_types.id, contribution_types.description,
-                    contribution_type_boleto_settings.intro_text,
-                    contribution_type_boleto_settings.late_payment_text,
-                    contribution_type_boleto_settings.after_table_text,
-                    COALESCE(
-                        contribution_type_boleto_settings.bank_instruction_table_text,
-                        "SEGUIR TABELA DE CONTRIBUIÇÃO PARA PAGAMENTO"
-                    ) AS bank_instruction_table_text,
-                    COALESCE(contribution_type_boleto_settings.show_rates_table, 1) AS show_rates_table
-             FROM contribution_types
-             LEFT JOIN contribution_type_boleto_settings
-                ON contribution_type_boleto_settings.contribution_type_id = contribution_types.id
-               AND contribution_type_boleto_settings.tenant_id = contribution_types.tenant_id
-             WHERE contribution_types.tenant_id = :tenant_id
-               AND contribution_types.status = 1
-             ORDER BY contribution_types.description ASC'
-        );
-        $typesStatement->execute(['tenant_id' => $tenantId]);
-
-        $templatesStatement = $pdo->prepare(
-            'SELECT template_key, name, description, is_default
-             FROM boleto_print_templates
-             WHERE status = 1
-             ORDER BY is_default DESC, name ASC'
-        );
-        $templatesStatement->execute();
-
-        $this->respond(true, [
-            'settings' => $settings,
-            'templates' => $templatesStatement->fetchAll(PDO::FETCH_ASSOC),
-            'contribution_types' => $typesStatement->fetchAll(PDO::FETCH_ASSOC),
-        ], 'Configuração de boleto carregada.');
+        $this->respond(true, (new TenantBoletoTemplateRepository())->data($this->tenantId($user)), 'Configuração de boleto carregada.');
     }
 
+    #[OA\Post(
+        path: '/api/settings/boleto-template',
+        operationId: 'tenantBoletoTemplateSave',
+        summary: 'Salva configuracoes e textos do template de boleto do tenant',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Template salvo.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Dados invalidos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function boletoTemplateSave(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -1190,85 +1222,44 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        $pdo = Database::getInstance()->getConnection();
-        $before = $this->boletoTemplateSnapshot($tenantId);
-        $pdo->beginTransaction();
+        $repository = new TenantBoletoTemplateRepository();
+        $before = $repository->snapshot($tenantId);
+        $normalizedTexts = [];
+
+        foreach ($texts as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+
+            $typeId = (int) ($row['contribution_type_id'] ?? 0);
+            if ($typeId <= 0) {
+                continue;
+            }
+
+            $normalizedTexts[] = [
+                'contribution_type_id' => $typeId,
+                'intro_text' => $this->limitedText($row['intro_text'] ?? '', 20000),
+                'late_payment_text' => $this->limitedText($row['late_payment_text'] ?? '', 8000),
+                'after_table_text' => $this->limitedText($row['after_table_text'] ?? '', 20000),
+                'bank_instruction_table_text' => $this->cleanBankInstructionTableText(
+                    $row['bank_instruction_table_text'] ?? 'SEGUIR TABELA DE CONTRIBUIÇÃO PARA PAGAMENTO',
+                    160
+                ),
+                'show_rates_table' => !empty($row['show_rates_table']) ? 1 : 0,
+            ];
+        }
 
         try {
-            $pdo->prepare(
-                'INSERT INTO tenant_boleto_settings
-                    (tenant_id, template_key, primary_color, header_note, footer_text, show_logo, show_union_code, show_contribution_email)
-                 VALUES
-                    (:tenant_id, :template_key, :primary_color, :header_note, :footer_text, :show_logo, :show_union_code, :show_contribution_email)
-                 ON DUPLICATE KEY UPDATE
-                    template_key = VALUES(template_key),
-                    primary_color = VALUES(primary_color),
-                    header_note = VALUES(header_note),
-                    footer_text = VALUES(footer_text),
-                    show_logo = VALUES(show_logo),
-                    show_union_code = VALUES(show_union_code),
-                    show_contribution_email = VALUES(show_contribution_email)'
-            )->execute([
-                'tenant_id' => $tenantId,
-                'template_key' => $this->validBoletoTemplateKey((string) ($settings['template_key'] ?? 'legacy_a4')),
+            $repository->save($tenantId, [
+                'template_key' => $repository->activeTemplateKey((string) ($settings['template_key'] ?? 'legacy_a4')),
                 'primary_color' => $primaryColor,
                 'header_note' => $this->limitedText($settings['header_note'] ?? '', 12000),
                 'footer_text' => $this->limitedText($settings['footer_text'] ?? '', 12000),
                 'show_logo' => !empty($settings['show_logo']) ? 1 : 0,
                 'show_union_code' => !empty($settings['show_union_code']) ? 1 : 0,
                 'show_contribution_email' => !empty($settings['show_contribution_email']) ? 1 : 0,
-            ]);
-
-            $typeCheck = $pdo->prepare(
-                'SELECT COUNT(*)
-                 FROM contribution_types
-                 WHERE id = :id AND tenant_id = :tenant_id'
-            );
-            $upsert = $pdo->prepare(
-                'INSERT INTO contribution_type_boleto_settings
-                    (tenant_id, contribution_type_id, intro_text, late_payment_text, after_table_text, bank_instruction_table_text, show_rates_table)
-                 VALUES
-                    (:tenant_id, :contribution_type_id, :intro_text, :late_payment_text, :after_table_text, :bank_instruction_table_text, :show_rates_table)
-                 ON DUPLICATE KEY UPDATE
-                    intro_text = VALUES(intro_text),
-                    late_payment_text = VALUES(late_payment_text),
-                    after_table_text = VALUES(after_table_text),
-                    bank_instruction_table_text = VALUES(bank_instruction_table_text),
-                    show_rates_table = VALUES(show_rates_table)'
-            );
-
-            foreach ($texts as $row) {
-                if (!is_array($row)) {
-                    continue;
-                }
-
-                $typeId = (int) ($row['contribution_type_id'] ?? 0);
-                if ($typeId <= 0) {
-                    continue;
-                }
-
-                $typeCheck->execute(['id' => $typeId, 'tenant_id' => $tenantId]);
-                if ((int) $typeCheck->fetchColumn() === 0) {
-                    continue;
-                }
-
-                $upsert->execute([
-                    'tenant_id' => $tenantId,
-                    'contribution_type_id' => $typeId,
-                    'intro_text' => $this->limitedText($row['intro_text'] ?? '', 20000),
-                    'late_payment_text' => $this->limitedText($row['late_payment_text'] ?? '', 8000),
-                    'after_table_text' => $this->limitedText($row['after_table_text'] ?? '', 20000),
-                    'bank_instruction_table_text' => $this->cleanBankInstructionTableText(
-                        $row['bank_instruction_table_text'] ?? 'SEGUIR TABELA DE CONTRIBUIÇÃO PARA PAGAMENTO',
-                        160
-                    ),
-                    'show_rates_table' => !empty($row['show_rates_table']) ? 1 : 0,
-                ]);
-            }
-
-            $pdo->commit();
+            ], $normalizedTexts);
         } catch (\Throwable $exception) {
-            $pdo->rollBack();
             Logger::write('Boleto template save failed', 'ERROR', [
                 'tenant_id' => $tenantId,
                 'error' => $exception->getMessage(),
@@ -1277,7 +1268,7 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        $after = $this->boletoTemplateSnapshot($tenantId);
+        $after = $repository->snapshot($tenantId);
         $this->auditLog('UPDATE', 'tenant_boleto_settings', $tenantId, $before, $after, $tenantId);
         Logger::write('Boleto template settings updated', 'INFO', [
             'tenant_id' => $tenantId,
@@ -1287,6 +1278,21 @@ final class TenantModuleController extends Controller
         $this->respond(true, [], 'Textos do boleto salvos com sucesso.');
     }
 
+    #[OA\Get(
+        path: '/api/settings/smtp',
+        operationId: 'tenantSmtpSettingsData',
+        summary: 'Carrega configuracao SMTP do tenant sem expor senha',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'SMTP carregado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function smtpSettingsData(): void
     {
         $user = $this->requireTenantPanelContext(true);
@@ -1303,58 +1309,26 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        $tenantId = $this->tenantId($user);
-        $pdo = Database::getInstance()->getConnection();
-        $statement = $pdo->prepare(
-            'SELECT tenant_smtp_settings.enabled,
-                    tenant_smtp_settings.allow_mailing,
-                    tenant_smtp_settings.from_name,
-                    tenant_smtp_settings.from_email,
-                    tenant_smtp_settings.reply_to_email,
-                    tenant_smtp_settings.smtp_host,
-                    tenant_smtp_settings.smtp_port,
-                    tenant_smtp_settings.smtp_username,
-                    tenant_smtp_settings.smtp_password_enc,
-                    tenant_smtp_settings.encryption,
-                    tenant_smtp_settings.auth_required,
-                    tenant_smtp_settings.mailing_process_limit,
-                    tenant_smtp_settings.boleto_email_batch_limit,
-                    tenant_smtp_settings.last_test_status,
-                    tenant_smtp_settings.last_test_message,
-                    tenant_smtp_settings.last_tested_at,
-                    tenants.name AS tenant_name,
-                    tenants.email AS tenant_email,
-                    tenants.contribution_email
-             FROM tenants
-             LEFT JOIN tenant_smtp_settings
-                ON tenant_smtp_settings.tenant_id = tenants.id
-             WHERE tenants.id = :tenant_id
-             LIMIT 1'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-        $row = $statement->fetch(PDO::FETCH_ASSOC) ?: [];
-
-        $fromEmail = (string) (($row['from_email'] ?? '') ?: ($row['contribution_email'] ?? '') ?: ($row['tenant_email'] ?? ''));
-        $this->respond(true, [
-            'enabled' => (int) ($row['enabled'] ?? 0),
-            'allow_mailing' => (int) ($row['allow_mailing'] ?? 0),
-            'from_name' => (string) (($row['from_name'] ?? '') ?: ($row['tenant_name'] ?? '')),
-            'from_email' => $fromEmail,
-            'reply_to_email' => (string) (($row['reply_to_email'] ?? '') ?: $fromEmail),
-            'smtp_host' => (string) ($row['smtp_host'] ?? ''),
-            'smtp_port' => $row['smtp_port'] !== null ? (int) $row['smtp_port'] : 587,
-            'smtp_username' => (string) ($row['smtp_username'] ?? ''),
-            'password_configured' => trim((string) ($row['smtp_password_enc'] ?? '')) !== '',
-            'encryption' => (string) (($row['encryption'] ?? '') ?: 'tls'),
-            'auth_required' => (int) ($row['auth_required'] ?? 1),
-            'mailing_process_limit' => $this->intClamp($row['mailing_process_limit'] ?? 20, 1, 500),
-            'boleto_email_batch_limit' => $this->intClamp($row['boleto_email_batch_limit'] ?? 300, 1, 2000),
-            'last_test_status' => (string) (($row['last_test_status'] ?? '') ?: 'not_tested'),
-            'last_test_message' => (string) ($row['last_test_message'] ?? ''),
-            'last_tested_at' => $row['last_tested_at'] ?? null,
-        ], 'Configuração SMTP carregada.');
+        $this->respond(true, (new TenantSmtpRepository())->formData($this->tenantId($user)), 'Configuração SMTP carregada.');
     }
 
+    #[OA\Post(
+        path: '/api/settings/smtp',
+        operationId: 'tenantSmtpSettingsSave',
+        summary: 'Salva configuracao SMTP do tenant',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'SMTP salvo.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Dados invalidos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function smtpSettingsSave(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -1431,8 +1405,8 @@ final class TenantModuleController extends Controller
             }
         }
 
-        $pdo = Database::getInstance()->getConnection();
-        $before = $this->smtpSettingsSnapshot($tenantId);
+        $repository = new TenantSmtpRepository();
+        $before = $repository->settings($tenantId);
         $currentPasswordEnc = (string) ($before['smtp_password_enc'] ?? '');
         $passwordEnc = $clearPassword || $authRequired === 0 ? null : ($currentPasswordEnc !== '' ? $currentPasswordEnc : null);
 
@@ -1459,35 +1433,7 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        $pdo->prepare(
-            'INSERT INTO tenant_smtp_settings
-                (tenant_id, enabled, allow_mailing, from_name, from_email, reply_to_email,
-                 smtp_host, smtp_port, smtp_username, smtp_password_enc, encryption,
-                 auth_required, mailing_process_limit, boleto_email_batch_limit, updated_by)
-             VALUES
-                (:tenant_id, :enabled, :allow_mailing, :from_name, :from_email, :reply_to_email,
-                 :smtp_host, :smtp_port, :smtp_username, :smtp_password_enc, :encryption,
-                 :auth_required, :mailing_process_limit, :boleto_email_batch_limit, :updated_by)
-             ON DUPLICATE KEY UPDATE
-                enabled = VALUES(enabled),
-                allow_mailing = VALUES(allow_mailing),
-                from_name = VALUES(from_name),
-                from_email = VALUES(from_email),
-                reply_to_email = VALUES(reply_to_email),
-                smtp_host = VALUES(smtp_host),
-                smtp_port = VALUES(smtp_port),
-                smtp_username = VALUES(smtp_username),
-                smtp_password_enc = VALUES(smtp_password_enc),
-                encryption = VALUES(encryption),
-                auth_required = VALUES(auth_required),
-                mailing_process_limit = VALUES(mailing_process_limit),
-                boleto_email_batch_limit = VALUES(boleto_email_batch_limit),
-                updated_by = VALUES(updated_by),
-                last_test_status = IF(smtp_host <> VALUES(smtp_host) OR smtp_port <> VALUES(smtp_port) OR smtp_username <> VALUES(smtp_username), "not_tested", last_test_status),
-                last_test_message = IF(smtp_host <> VALUES(smtp_host) OR smtp_port <> VALUES(smtp_port) OR smtp_username <> VALUES(smtp_username), NULL, last_test_message),
-                last_tested_at = IF(smtp_host <> VALUES(smtp_host) OR smtp_port <> VALUES(smtp_port) OR smtp_username <> VALUES(smtp_username), NULL, last_tested_at)'
-        )->execute([
-            'tenant_id' => $tenantId,
+        $repository->save($tenantId, [
             'enabled' => $enabled,
             'allow_mailing' => $allowMailing,
             'from_name' => $fromName,
@@ -1504,8 +1450,8 @@ final class TenantModuleController extends Controller
             'updated_by' => (int) ($user['id'] ?? 0),
         ]);
 
-        $after = $this->smtpSettingsSnapshot($tenantId);
-        $this->auditLog('UPDATE', 'tenant_smtp_settings', $tenantId, $this->safeSmtpAuditSnapshot($before), $this->safeSmtpAuditSnapshot($after), $tenantId);
+        $after = $repository->settings($tenantId);
+        $this->auditLog('UPDATE', 'tenant_smtp_settings', $tenantId, $repository->safeAuditSnapshot($before), $repository->safeAuditSnapshot($after), $tenantId);
         Logger::write('Tenant SMTP settings updated', 'INFO', [
             'tenant_id' => $tenantId,
             'user_id' => (int) ($user['id'] ?? 0),
@@ -1520,6 +1466,21 @@ final class TenantModuleController extends Controller
         ], 'Configuração SMTP salva com sucesso.');
     }
 
+    #[OA\Get(
+        path: '/api/settings/boleto-email',
+        operationId: 'tenantBoletoEmailSettingsData',
+        summary: 'Carrega configuracao de envio de boletos por e-mail',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Configuracao carregada.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function boletoEmailSettingsData(): void
     {
         $user = $this->requireTenantPanelContext(true);
@@ -1536,36 +1497,30 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        $tenantId = $this->tenantId($user);
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT default_subject, intro_text, button_label, signature_text, email_recipient,
-                    company_email_policy, accountant_email_policy, include_company_copy
-             FROM tenant_boleto_email_settings
-             WHERE tenant_id = :tenant_id
-             LIMIT 1'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-        $row = $statement->fetch(PDO::FETCH_ASSOC);
-
-        $settings = $row !== false ? $row : [
-            'default_subject' => 'Boleto de Contribuição — Vcto {vencimento}',
-            'intro_text'      => null,
-            'button_label'    => 'Visualizar / Imprimir Boleto',
-            'signature_text'  => null,
-            'email_recipient' => 'company',
-            'company_email_policy' => 'email_1',
-            'accountant_email_policy' => 'primary',
-            'include_company_copy' => 0,
-        ];
-
-        $variables = [
-            '{contribuinte}', '{protocolo}', '{vencimento}', '{valor}',
-            '{exercicio}', '{cnpj}', '{tipo_contribuicao}', '{sindicato}', '{link_segunda_via}',
-        ];
-
-        $this->respond(true, ['settings' => $settings, 'variables' => $variables], '');
+        $repository = new BoletoEmailRepository();
+        $this->respond(true, [
+            'settings' => $repository->settings($this->tenantId($user)),
+            'variables' => $repository->variables(),
+        ], '');
     }
 
+    #[OA\Post(
+        path: '/api/settings/boleto-email',
+        operationId: 'tenantBoletoEmailSettingsSave',
+        summary: 'Salva configuracao de envio de boletos por e-mail',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Configuracao salva.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Dados invalidos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function boletoEmailSettingsSave(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -1606,25 +1561,7 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        Database::getInstance()->getConnection()->prepare(
-            'INSERT INTO tenant_boleto_email_settings
-                (tenant_id, default_subject, intro_text, button_label, signature_text, email_recipient,
-                 company_email_policy, accountant_email_policy, include_company_copy, updated_by)
-             VALUES
-                (:tenant_id, :default_subject, :intro_text, :button_label, :signature_text, :email_recipient,
-                 :company_email_policy, :accountant_email_policy, :include_company_copy, :updated_by)
-             ON DUPLICATE KEY UPDATE
-                default_subject = VALUES(default_subject),
-                intro_text = VALUES(intro_text),
-                button_label = VALUES(button_label),
-                signature_text = VALUES(signature_text),
-                email_recipient = VALUES(email_recipient),
-                company_email_policy = VALUES(company_email_policy),
-                accountant_email_policy = VALUES(accountant_email_policy),
-                include_company_copy = VALUES(include_company_copy),
-                updated_by = VALUES(updated_by)'
-        )->execute([
-            'tenant_id'       => $tenantId,
+        (new BoletoEmailRepository())->saveSettings($tenantId, [
             'default_subject' => trim($defaultSubject),
             'intro_text'      => $introText !== '' ? $introText : null,
             'button_label'    => trim($buttonLabel),
@@ -1648,6 +1585,21 @@ final class TenantModuleController extends Controller
         $this->respond(true, [], 'Template de e-mail de boleto salvo com sucesso.');
     }
 
+    #[OA\Get(
+        path: '/api/settings/mailing',
+        operationId: 'tenantMailingSettingsData',
+        summary: 'Carrega preferencias de destinatario da Mala Direta',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Preferencias carregadas.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function mailingSettingsData(): void
     {
         $user = $this->requireTenantPanelContext(true);
@@ -1664,26 +1616,24 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        $tenantId  = $this->tenantId($user);
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT email_recipient, company_email_policy, accountant_email_policy, include_company_copy
-             FROM tenant_mailing_settings
-             WHERE tenant_id = :tenant_id
-             LIMIT 1'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-        $row = $statement->fetch(PDO::FETCH_ASSOC);
-
-        $settings = $row !== false ? $row : [
-            'email_recipient' => 'company',
-            'company_email_policy' => 'email_1',
-            'accountant_email_policy' => 'primary',
-            'include_company_copy' => 0,
-        ];
-
-        $this->respond(true, ['settings' => $settings], '');
+        $this->respond(true, ['settings' => (new TenantMailingSettingsRepository())->settings($this->tenantId($user))], '');
     }
 
+    #[OA\Post(
+        path: '/api/settings/mailing',
+        operationId: 'tenantMailingSettingsSave',
+        summary: 'Salva preferencias de destinatario da Mala Direta',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Preferencias salvas.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function mailingSettingsSave(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -1709,19 +1659,7 @@ final class TenantModuleController extends Controller
             : 'primary';
         $includeCompanyCopy = !empty($payload['include_company_copy']) ? 1 : 0;
 
-        Database::getInstance()->getConnection()->prepare(
-            'INSERT INTO tenant_mailing_settings
-                (tenant_id, email_recipient, company_email_policy, accountant_email_policy, include_company_copy, updated_by)
-             VALUES
-                (:tenant_id, :email_recipient, :company_email_policy, :accountant_email_policy, :include_company_copy, :updated_by)
-             ON DUPLICATE KEY UPDATE
-                email_recipient = VALUES(email_recipient),
-                company_email_policy = VALUES(company_email_policy),
-                accountant_email_policy = VALUES(accountant_email_policy),
-                include_company_copy = VALUES(include_company_copy),
-                updated_by = VALUES(updated_by)'
-        )->execute([
-            'tenant_id'      => $tenantId,
+        (new TenantMailingSettingsRepository())->save($tenantId, [
             'email_recipient' => $emailRecipient,
             'company_email_policy' => $companyEmailPolicy,
             'accountant_email_policy' => $accountantEmailPolicy,
@@ -1739,6 +1677,23 @@ final class TenantModuleController extends Controller
         $this->respond(true, [], 'Preferência de destinatário da Mala Direta salva com sucesso.');
     }
 
+    #[OA\Post(
+        path: '/api/settings/smtp/test',
+        operationId: 'tenantSmtpSettingsTest',
+        summary: 'Testa conexao SMTP do tenant',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Teste SMTP bem-sucedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Falha amigavel de conexao SMTP.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function smtpSettingsTest(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {
@@ -1752,7 +1707,8 @@ final class TenantModuleController extends Controller
         }
 
         $tenantId = $this->tenantId($user);
-        $settings = $this->smtpSettingsSnapshot($tenantId);
+        $repository = new TenantSmtpRepository();
+        $settings = $repository->settings($tenantId);
         if ($settings === []) {
             $this->respond(false, [], 'Configure e salve o SMTP antes de testar.', 422);
             return;
@@ -1760,15 +1716,7 @@ final class TenantModuleController extends Controller
 
         try {
             $message = (new SmtpMailerService(array_merge($settings, ['enabled' => 1])))->testConnection();
-            Database::getInstance()->getConnection()->prepare(
-                'UPDATE tenant_smtp_settings
-                 SET last_test_status = "success", last_test_message = :message, last_tested_at = NOW(), updated_by = :user_id
-                 WHERE tenant_id = :tenant_id'
-            )->execute([
-                'message' => $message,
-                'user_id' => (int) ($user['id'] ?? 0),
-                'tenant_id' => $tenantId,
-            ]);
+            $repository->updateTestStatus($tenantId, (int) ($user['id'] ?? 0), 'success', $message);
             $this->auditLog('SMTP_TEST', 'tenant_smtp_settings', $tenantId, [], ['status' => 'success'], $tenantId);
             $notEnabledWarning = (int) ($settings['enabled'] ?? 0) !== 1
                 ? ' (atenção: SMTP não está liberado — marque "Liberar esta conta para enviar e-mail" e salve para usar envio)'
@@ -1777,15 +1725,7 @@ final class TenantModuleController extends Controller
         } catch (\Throwable $exception) {
             $technicalMessage = mb_substr($exception->getMessage(), 0, 240);
             $message = mb_substr(SmtpMailerService::friendlyError($exception), 0, 240);
-            Database::getInstance()->getConnection()->prepare(
-                'UPDATE tenant_smtp_settings
-                 SET last_test_status = "error", last_test_message = :message, last_tested_at = NOW(), updated_by = :user_id
-                 WHERE tenant_id = :tenant_id'
-            )->execute([
-                'message' => $message,
-                'user_id' => (int) ($user['id'] ?? 0),
-                'tenant_id' => $tenantId,
-            ]);
+            $repository->updateTestStatus($tenantId, (int) ($user['id'] ?? 0), 'error', $message);
             Logger::write('Tenant SMTP test failed', 'WARN', [
                 'tenant_id' => $tenantId,
                 'error' => $technicalMessage,
@@ -1793,6 +1733,220 @@ final class TenantModuleController extends Controller
             ]);
             $this->respond(false, ['last_test_status' => 'error', 'last_test_message' => $message], 'Falha no teste SMTP: ' . $message, 422);
         }
+    }
+
+    #[OA\Get(
+        path: '/api/settings/operator-permissions',
+        operationId: 'tenantOperatorPermissions',
+        summary: 'Permissões atribuíveis a um operador do sindicato',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'user_id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Permissões carregadas.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 403, description: 'Sem permissão.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Operador não encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function operatorPermissionsData(): void
+    {
+        $actor = $this->operatorPermissionManager(true);
+
+        if ($actor === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($actor);
+        $operator = $this->findTenantOperatorUser($tenantId, (int) ($_GET['user_id'] ?? 0));
+
+        if ($operator === null) {
+            $this->respond(false, [], 'Operador não encontrado neste sindicato.', 404);
+            return;
+        }
+
+        $available = $this->tenantOperatorAssignablePermissions($actor);
+        $selected = $this->resolvedPermissionMap((string) $operator['role'], (int) $operator['id']);
+        $selected = array_intersect_key($selected, $available);
+
+        $this->respond(true, [
+            'user' => [
+                'id' => (int) $operator['id'],
+                'name' => (string) $operator['name'],
+                'email' => (string) $operator['email'],
+                'role' => (string) $operator['role'],
+            ],
+            'available_permissions' => array_map(
+                static fn (string $slug, array $permission): array => [
+                    'slug' => $slug,
+                    'name' => (string) $permission['name'],
+                    'scope' => (string) $permission['scope'],
+                ],
+                array_keys($available),
+                array_values($available)
+            ),
+            'selected_permissions' => array_values(array_keys($selected)),
+        ], 'Permissões do operador carregadas.');
+    }
+
+    #[OA\Post(
+        path: '/api/settings/operator-permissions',
+        operationId: 'tenantOperatorPermissionsSave',
+        summary: 'Salva permissões finas de um operador do sindicato',
+        tags: ['Configurações do Tenant'],
+        security: [['session' => []]],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'user_id', type: 'integer'),
+                    new OA\Property(property: 'permissions', type: 'array', items: new OA\Items(type: 'string')),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Permissões salvas.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 403, description: 'Sem permissão.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Permissões inválidas.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function operatorPermissionsSave(): void
+    {
+        $actor = $this->operatorPermissionManager(true);
+
+        if ($actor === null) {
+            return;
+        }
+
+        $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+        $tenantId = $this->tenantId($actor);
+        $operator = $this->findTenantOperatorUser($tenantId, (int) ($payload['user_id'] ?? 0));
+
+        if ($operator === null) {
+            $this->respond(false, [], 'Operador não encontrado neste sindicato.', 404);
+            return;
+        }
+
+        $selected = $payload['permissions'] ?? [];
+
+        if (!is_array($selected)) {
+            $selected = [];
+        }
+
+        $selected = array_values(array_unique(array_map('strval', $selected)));
+        $available = $this->tenantOperatorAssignablePermissions($actor);
+        $invalid = array_values(array_diff($selected, array_keys($available)));
+
+        if ($invalid !== []) {
+            $this->auditLog('SECURITY_DENIED', 'user_permission_overrides', (int) $operator['id'], [], [
+                'reason' => 'tenant_operator_invalid_permissions',
+                'permissions' => $invalid,
+                'target_user_id' => (int) $operator['id'],
+            ], $tenantId);
+            $this->respond(false, [], 'Permissões inválidas ou não disponíveis para este sindicato.', 422);
+            return;
+        }
+
+        if ($available === []) {
+            $this->respond(true, ['selected_permissions' => []], 'Nenhuma permissão disponível para alteração neste contexto.');
+            return;
+        }
+
+        $connection = Database::getInstance()->getConnection();
+        $roleDefaults = $this->rolePermissionMap((string) $operator['role']);
+        $before = $this->resolvedPermissionMap((string) $operator['role'], (int) $operator['id']);
+
+        try {
+            $permissionQuery = $connection->prepare(
+                'SELECT id, slug
+                 FROM permissions
+                 WHERE slug IN (' . $this->sqlInPlaceholders(count($available)) . ')'
+            );
+            $permissionQuery->execute(array_keys($available));
+            $permissionIds = [];
+
+            foreach ($permissionQuery->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                $permissionIds[(string) $row['slug']] = (int) $row['id'];
+            }
+
+            $connection->beginTransaction();
+
+            $delete = $connection->prepare(
+                'DELETE user_permission_overrides
+                 FROM user_permission_overrides
+                 INNER JOIN permissions ON permissions.id = user_permission_overrides.permission_id
+                 WHERE user_permission_overrides.user_id = ?
+                   AND permissions.slug IN (' . $this->sqlInPlaceholders(count($available)) . ')'
+            );
+            $delete->execute(array_merge([(int) $operator['id']], array_keys($available)));
+
+            $insert = $connection->prepare(
+                'INSERT INTO user_permission_overrides (user_id, permission_id, is_allowed)
+                 VALUES (:user_id, :permission_id, :is_allowed)'
+            );
+            $selectedMap = array_fill_keys($selected, true);
+
+            foreach ($available as $slug => $_permission) {
+                if (!isset($permissionIds[$slug])) {
+                    continue;
+                }
+
+                $isSelected = isset($selectedMap[$slug]);
+                $isDefault = isset($roleDefaults[$slug]);
+
+                if ($isSelected === $isDefault) {
+                    continue;
+                }
+
+                $insert->execute([
+                    'user_id' => (int) $operator['id'],
+                    'permission_id' => (int) $permissionIds[$slug],
+                    'is_allowed' => $isSelected ? 1 : 0,
+                ]);
+            }
+
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            if ($connection->inTransaction()) {
+                $connection->rollBack();
+            }
+
+            Logger::write('Tenant operator permissions update failed', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'operator_id' => (int) $operator['id'],
+                'error' => $exception->getMessage(),
+            ]);
+            $this->respond(false, [], 'Não foi possível salvar permissões do operador.', 500);
+            return;
+        }
+
+        $after = $this->resolvedPermissionMap((string) $operator['role'], (int) $operator['id']);
+        $this->auditLog('UPDATE', 'user_permission_overrides', (int) $operator['id'], [
+            'operator' => [
+                'id' => (int) $operator['id'],
+                'name' => (string) $operator['name'],
+                'email' => (string) $operator['email'],
+            ],
+            'permissions' => array_values(array_keys(array_intersect_key($before, $available))),
+        ], [
+            'operator' => [
+                'id' => (int) $operator['id'],
+                'name' => (string) $operator['name'],
+                'email' => (string) $operator['email'],
+            ],
+            'permissions' => $selected,
+        ], $tenantId);
+
+        $this->respond(true, [
+            'selected_permissions' => array_values(array_keys(array_intersect_key($after, $available))),
+        ], 'Permissões do operador salvas.');
     }
 
     private function safeLogoPath(mixed $value): ?string
@@ -1811,70 +1965,6 @@ final class TenantModuleController extends Controller
         }
 
         return null;
-    }
-
-    private function tenantProfileSnapshot(int $tenantId): array
-    {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT name, nome_fantasia, cnpj, codigo_sindical, subdominio,
-                    logo, logo_report, logo_boleto, address, address_number,
-                    address_complement, district, city, state, zip_code,
-                    inscricao_estadual, phone, fax, site, email,
-                    contribution_email
-             FROM tenants
-             WHERE id = :tenant_id
-             LIMIT 1'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-
-        return $statement->fetch(PDO::FETCH_ASSOC) ?: [];
-    }
-
-    private function boletoTemplateSnapshot(int $tenantId): array
-    {
-        $pdo = Database::getInstance()->getConnection();
-        $settings = $pdo->prepare(
-            'SELECT *
-             FROM tenant_boleto_settings
-             WHERE tenant_id = :tenant_id'
-        );
-        $settings->execute(['tenant_id' => $tenantId]);
-
-        $texts = $pdo->prepare(
-            'SELECT contribution_type_id, intro_text, late_payment_text, after_table_text,
-                    bank_instruction_table_text, show_rates_table
-             FROM contribution_type_boleto_settings
-             WHERE tenant_id = :tenant_id
-             ORDER BY contribution_type_id ASC'
-        );
-        $texts->execute(['tenant_id' => $tenantId]);
-
-        return [
-            'settings' => $settings->fetch(PDO::FETCH_ASSOC) ?: [],
-            'contribution_texts' => $texts->fetchAll(PDO::FETCH_ASSOC),
-        ];
-    }
-
-    private function smtpSettingsSnapshot(int $tenantId): array
-    {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT *
-             FROM tenant_smtp_settings
-             WHERE tenant_id = :tenant_id
-             LIMIT 1'
-        );
-        $statement->execute(['tenant_id' => $tenantId]);
-
-        return $statement->fetch(PDO::FETCH_ASSOC) ?: [];
-    }
-
-    private function safeSmtpAuditSnapshot(array $snapshot): array
-    {
-        if (isset($snapshot['smtp_password_enc'])) {
-            $snapshot['smtp_password_enc'] = trim((string) $snapshot['smtp_password_enc']) !== '' ? '[configured]' : null;
-        }
-
-        return $snapshot;
     }
 
     private function nullIfEmpty(mixed $value): ?string
@@ -1909,20 +1999,6 @@ final class TenantModuleController extends Controller
         return $text !== '' ? mb_substr($text, 0, $limit) : null;
     }
 
-    private function validBoletoTemplateKey(string $templateKey): string
-    {
-        $templateKey = preg_replace('/[^a-z0-9_\-]/i', '', $templateKey) ?: 'legacy_a4';
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT template_key
-             FROM boleto_print_templates
-             WHERE template_key = :template_key AND status = 1
-             LIMIT 1'
-        );
-        $statement->execute(['template_key' => $templateKey]);
-
-        return (string) ($statement->fetchColumn() ?: 'legacy_a4');
-    }
-
     private function limitedPlainText(mixed $value, int $limit): ?string
     {
         $text = trim((string) $value);
@@ -1941,6 +2017,161 @@ final class TenantModuleController extends Controller
         $number = (int) $value;
 
         return max($min, min($max, $number));
+    }
+
+    private function operatorPermissionManager(bool $json = false): ?array
+    {
+        $user = $this->requireTenantPanelContext($json);
+
+        if ($user === null) {
+            return null;
+        }
+
+        $role = (string) ($user['role'] ?? '');
+        $isAdminSindicato = $role === Roles::ADMIN_SINDICATO;
+        $isSupportImpersonating = $role === Roles::SUPER_ADMIN && !empty($_SESSION['is_impersonating']);
+
+        if (!$isAdminSindicato && !$isSupportImpersonating) {
+            $this->forbid($json, 'Apenas administradores do sindicato podem configurar permissões de operadores.');
+            return null;
+        }
+
+        if (!$this->hasPermission(Permissions::USERS_UPDATE, $user)) {
+            $this->forbid($json, 'Sem permissão para editar usuários do sindicato.');
+            return null;
+        }
+
+        return $user;
+    }
+
+    private function findTenantOperatorUser(int $tenantId, int $userId): ?array
+    {
+        if ($tenantId <= 0 || $userId <= 0) {
+            return null;
+        }
+
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT id, tenant_id, name, email, role, status
+             FROM users
+             WHERE id = :id
+               AND tenant_id = :tenant_id
+               AND role = :role
+             LIMIT 1'
+        );
+        $statement->execute([
+            'id' => $userId,
+            'tenant_id' => $tenantId,
+            'role' => Roles::OPERADOR_SINDICATO,
+        ]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+
+        return $row ?: null;
+    }
+
+    private function tenantOperatorAssignablePermissions(array $actor): array
+    {
+        $actorPermissions = $actor['permissions'] ?? [];
+
+        if (is_string($actorPermissions)) {
+            $actorPermissions = json_decode($actorPermissions, true) ?: [];
+        }
+
+        $actorPermissionMap = array_fill_keys(array_map('strval', is_array($actorPermissions) ? $actorPermissions : []), true);
+        $isSupportImpersonating = (string) ($actor['role'] ?? '') === Roles::SUPER_ADMIN && !empty($_SESSION['is_impersonating']);
+
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT slug, name, scope
+             FROM permissions
+             WHERE is_assignable = 1
+               AND scope = :scope
+               AND slug LIKE :tenant_prefix
+               AND slug <> :tenant_admin
+             ORDER BY name ASC'
+        );
+        $statement->execute([
+            'scope' => 'tenant',
+            'tenant_prefix' => 'tenant.%',
+            'tenant_admin' => Permissions::TENANT_ADMIN,
+        ]);
+
+        $catalog = [];
+
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+            $slug = (string) ($row['slug'] ?? '');
+
+            if ($slug === '') {
+                continue;
+            }
+
+            if (!$isSupportImpersonating && !isset($actorPermissionMap[$slug])) {
+                continue;
+            }
+
+            $catalog[$slug] = [
+                'name' => (string) ($row['name'] ?? $slug),
+                'scope' => (string) ($row['scope'] ?? 'tenant'),
+            ];
+        }
+
+        return $catalog;
+    }
+
+    private function rolePermissionMap(string $role): array
+    {
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT permissions.slug
+             FROM role_permissions
+             INNER JOIN permissions ON permissions.id = role_permissions.permission_id
+             WHERE role_permissions.role = :role'
+        );
+        $statement->execute(['role' => $role]);
+        $rows = $statement->fetchAll(PDO::FETCH_COLUMN) ?: [];
+        $map = [];
+
+        foreach ($rows as $slug) {
+            $map[(string) $slug] = true;
+        }
+
+        return $map;
+    }
+
+    private function resolvedPermissionMap(string $role, int $userId): array
+    {
+        $resolved = $this->rolePermissionMap($role);
+
+        if ($userId <= 0) {
+            return $resolved;
+        }
+
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT permissions.slug, user_permission_overrides.is_allowed
+             FROM user_permission_overrides
+             INNER JOIN permissions ON permissions.id = user_permission_overrides.permission_id
+             WHERE user_permission_overrides.user_id = :user_id'
+        );
+        $statement->execute(['user_id' => $userId]);
+
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+            $slug = (string) ($row['slug'] ?? '');
+
+            if ($slug === '') {
+                continue;
+            }
+
+            if ((int) ($row['is_allowed'] ?? 0) === 1) {
+                $resolved[$slug] = true;
+                continue;
+            }
+
+            unset($resolved[$slug]);
+        }
+
+        return $resolved;
+    }
+
+    private function sqlInPlaceholders(int $count): string
+    {
+        return implode(',', array_fill(0, max(1, $count), '?'));
     }
 
     private function ensureTenantFeatureEnabled(array $user, string $feature, bool $json = false): bool

@@ -1,0 +1,3 @@
+ALTER TABLE activities
+    ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER status,
+    ADD COLUMN IF NOT EXISTS is_legacy_import TINYINT(1) NOT NULL DEFAULT 0 AFTER notes;

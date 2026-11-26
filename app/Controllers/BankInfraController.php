@@ -234,14 +234,14 @@ final class BankInfraController extends Controller
     #[OA\Delete(
         path: '/api/master-data/banks',
         operationId: 'bankInfraBanksDestroy',
-        summary: 'Excluir banco',
+        summary: 'Inativar banco',
         tags: ['Infraestrutura Bancaria'],
         security: [['session' => []]],
         parameters: [
             new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Banco excluido.',
+            new OA\Response(response: 200, description: 'Banco inativado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
             new OA\Response(response: 401, description: 'Nao autenticado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
@@ -523,14 +523,14 @@ final class BankInfraController extends Controller
     #[OA\Delete(
         path: '/api/master-data/bank-branches',
         operationId: 'bankInfraBranchesDestroy',
-        summary: 'Excluir agencia bancaria',
+        summary: 'Inativar agencia bancaria',
         tags: ['Infraestrutura Bancaria'],
         security: [['session' => []]],
         parameters: [
             new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Agencia excluida.',
+            new OA\Response(response: 200, description: 'Agencia inativada.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
             new OA\Response(response: 401, description: 'Nao autenticado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
@@ -576,11 +576,15 @@ final class BankInfraController extends Controller
 
         $statement = Database::getInstance()->getConnection()->prepare(
             'SELECT bank_accounts.id, bank_accounts.branch_id, bank_accounts.number, bank_accounts.digit,
-                    bank_accounts.account_type, bank_accounts.agreement_code, bank_accounts.purpose,
+                    bank_accounts.account_type, bank_accounts.agreement_code, bank_accounts.sicoob_contract, bank_accounts.purpose,
                     bank_accounts.wallet_code, bank_accounts.wallet_variation, bank_accounts.boleto_fee,
                     bank_accounts.boleto_registration_enabled,
                     bank_accounts.bolepix_enabled, bank_accounts.pix_key, bank_accounts.pix_key_type,
                     bank_accounts.pix_expiration_seconds,
+                    bank_accounts.caixa_sitcs_enabled, bank_accounts.caixa_sitcs_entity_type,
+                    bank_accounts.caixa_sitcs_union_code_5, bank_accounts.caixa_sitcs_union_digit,
+                    bank_accounts.caixa_sitcs_payment_type,
+                    bank_accounts.caixa_sitcs_min_amount, bank_accounts.caixa_sitcs_max_amount,
                     bank_accounts.next_batch_number, bank_accounts.next_boleto_number, bank_accounts.status,
                     bank_branches.bank_id, bank_branches.code AS branch_code, bank_branches.digit AS branch_digit,
                     bank_branches.name AS branch_name,
@@ -654,6 +658,7 @@ final class BankInfraController extends Controller
         $digit = $this->cleanBankText((string) ($payload['digit'] ?? ''), 5);
         $accountType = (string) ($payload['account_type'] ?? 'checking');
         $agreementCode = $this->cleanBankText((string) ($payload['agreement_code'] ?? ''), 60);
+        $sicoobContract = $this->cleanBankText((string) ($payload['sicoob_contract'] ?? ''), 30);
         $walletCode = $this->cleanBankText((string) ($payload['wallet_code'] ?? ''), 30);
         $walletVariation = $this->cleanBankText((string) ($payload['wallet_variation'] ?? ''), 30);
         $purpose = trim((string) ($payload['purpose'] ?? ''));
@@ -663,6 +668,7 @@ final class BankInfraController extends Controller
         $pixKeyType = $this->normalizePixKeyType((string) ($payload['pix_key_type'] ?? ''));
         $pixKey = $this->normalizePixKey((string) ($payload['pix_key'] ?? ''), $pixKeyType);
         $pixExpirationSeconds = $this->positiveInt($payload['pix_expiration_seconds'] ?? 86400);
+        $sitcs = $this->normalizeSitcsPayload($payload);
         $nextBatchNumber = $this->positiveInt($payload['next_batch_number'] ?? 1);
         $nextBoletoNumber = $this->positiveInt($payload['next_boleto_number'] ?? 1);
 
@@ -677,12 +683,18 @@ final class BankInfraController extends Controller
         }
 
         if ($nextBatchNumber === 0 || $nextBoletoNumber === 0) {
-            $this->respond(false, [], 'Próximo lote e próximo boleto devem ser inteiros positivos.', 422);
+            $this->respond(false, [], 'Próxima remessa/instrução bancária e próximo boleto devem ser inteiros positivos.', 422);
             return;
         }
 
         if (!$this->isValidPixConfiguration($bolepixEnabled, $pixKeyType, $pixKey)) {
             $this->respond(false, [], 'Informe uma chave Pix válida para ativar Bolepix nesta conta.', 422);
+            return;
+        }
+
+        $branchFebraban = $this->branchFebrabanCode($branchId, $tenantId);
+        if (!$this->isValidSitcsConfiguration($sitcs, $branchFebraban, $agreementCode)) {
+            $this->respond(false, [], 'Guias SITCS só podem ser habilitadas em conta Caixa 104, com convênio/código beneficiário de 7 dígitos, tipo de entidade, código sindical de 5 dígitos e dígito do código sindical.', 422);
             return;
         }
 
@@ -693,13 +705,17 @@ final class BankInfraController extends Controller
         try {
             $statement = Database::getInstance()->getConnection()->prepare(
                 'INSERT INTO bank_accounts
-                    (tenant_id, branch_id, number, digit, account_type, agreement_code, wallet_code,
+                    (tenant_id, branch_id, number, digit, account_type, agreement_code, sicoob_contract, wallet_code,
                      wallet_variation, purpose, boleto_fee, boleto_registration_enabled, bolepix_enabled,
-                     pix_key, pix_key_type, pix_expiration_seconds, next_batch_number, next_boleto_number)
+                     pix_key, pix_key_type, pix_expiration_seconds, caixa_sitcs_enabled,
+                     caixa_sitcs_entity_type, caixa_sitcs_union_code_5, caixa_sitcs_union_digit, caixa_sitcs_payment_type,
+                     caixa_sitcs_min_amount, caixa_sitcs_max_amount, next_batch_number, next_boleto_number)
                  VALUES
-                    (:tenant_id, :branch_id, :number, :digit, :account_type, :agreement_code, :wallet_code,
+                    (:tenant_id, :branch_id, :number, :digit, :account_type, :agreement_code, :sicoob_contract, :wallet_code,
                      :wallet_variation, :purpose, :boleto_fee, :boleto_registration_enabled, :bolepix_enabled,
-                     :pix_key, :pix_key_type, :pix_expiration_seconds, :next_batch_number, :next_boleto_number)'
+                     :pix_key, :pix_key_type, :pix_expiration_seconds, :caixa_sitcs_enabled,
+                     :caixa_sitcs_entity_type, :caixa_sitcs_union_code_5, :caixa_sitcs_union_digit, :caixa_sitcs_payment_type,
+                     :caixa_sitcs_min_amount, :caixa_sitcs_max_amount, :next_batch_number, :next_boleto_number)'
             );
             $statement->execute([
                 'tenant_id' => $tenantId,
@@ -708,6 +724,7 @@ final class BankInfraController extends Controller
                 'digit' => $digit,
                 'account_type' => $accountType,
                 'agreement_code' => $agreementCode !== '' ? $agreementCode : null,
+                'sicoob_contract' => $sicoobContract !== '' ? $sicoobContract : null,
                 'wallet_code' => $walletCode !== '' ? $walletCode : null,
                 'wallet_variation' => $walletVariation !== '' ? $walletVariation : null,
                 'purpose' => $purpose,
@@ -717,6 +734,13 @@ final class BankInfraController extends Controller
                 'pix_key' => $pixKey !== '' ? $pixKey : null,
                 'pix_key_type' => $pixKeyType !== '' ? $pixKeyType : null,
                 'pix_expiration_seconds' => $pixExpirationSeconds,
+                'caixa_sitcs_enabled' => $sitcs['enabled'],
+                'caixa_sitcs_entity_type' => $sitcs['entity_type'],
+                'caixa_sitcs_union_code_5' => $sitcs['union_code_5'],
+                'caixa_sitcs_union_digit' => $sitcs['union_digit'],
+                'caixa_sitcs_payment_type' => $sitcs['payment_type'],
+                'caixa_sitcs_min_amount' => $sitcs['min_amount'],
+                'caixa_sitcs_max_amount' => $sitcs['max_amount'],
                 'next_batch_number' => $nextBatchNumber,
                 'next_boleto_number' => $nextBoletoNumber,
             ]);
@@ -732,6 +756,7 @@ final class BankInfraController extends Controller
             'digit' => $digit,
             'account_type' => $accountType,
             'agreement_code' => $agreementCode !== '' ? $agreementCode : null,
+            'sicoob_contract' => $sicoobContract !== '' ? $sicoobContract : null,
             'wallet_code' => $walletCode !== '' ? $walletCode : null,
             'wallet_variation' => $walletVariation !== '' ? $walletVariation : null,
             'purpose' => $purpose,
@@ -741,6 +766,13 @@ final class BankInfraController extends Controller
             'pix_key' => $pixKey !== '' ? $pixKey : null,
             'pix_key_type' => $pixKeyType !== '' ? $pixKeyType : null,
             'pix_expiration_seconds' => $pixExpirationSeconds,
+            'caixa_sitcs_enabled' => $sitcs['enabled'],
+            'caixa_sitcs_entity_type' => $sitcs['entity_type'],
+            'caixa_sitcs_union_code_5' => $sitcs['union_code_5'],
+            'caixa_sitcs_union_digit' => $sitcs['union_digit'],
+            'caixa_sitcs_payment_type' => $sitcs['payment_type'],
+            'caixa_sitcs_min_amount' => $sitcs['min_amount'],
+            'caixa_sitcs_max_amount' => $sitcs['max_amount'],
             'next_batch_number' => $nextBatchNumber,
             'next_boleto_number' => $nextBoletoNumber,
         ];
@@ -809,6 +841,7 @@ final class BankInfraController extends Controller
         $digit = $this->cleanBankText((string) ($payload['digit'] ?? ''), 5);
         $accountType = (string) ($payload['account_type'] ?? 'checking');
         $agreementCode = $this->cleanBankText((string) ($payload['agreement_code'] ?? ''), 60);
+        $sicoobContract = $this->cleanBankText((string) ($payload['sicoob_contract'] ?? ''), 30);
         $walletCode = $this->cleanBankText((string) ($payload['wallet_code'] ?? ''), 30);
         $walletVariation = $this->cleanBankText((string) ($payload['wallet_variation'] ?? ''), 30);
         $purpose = trim((string) ($payload['purpose'] ?? ''));
@@ -818,6 +851,7 @@ final class BankInfraController extends Controller
         $pixKeyType = $this->normalizePixKeyType((string) ($payload['pix_key_type'] ?? ''));
         $pixKey = $this->normalizePixKey((string) ($payload['pix_key'] ?? ''), $pixKeyType);
         $pixExpirationSeconds = $this->positiveInt($payload['pix_expiration_seconds'] ?? 86400);
+        $sitcs = $this->normalizeSitcsPayload($payload);
         $nextBatchNumber = $this->positiveInt($payload['next_batch_number'] ?? 1);
         $nextBoletoNumber = $this->positiveInt($payload['next_boleto_number'] ?? 1);
 
@@ -827,12 +861,18 @@ final class BankInfraController extends Controller
         }
 
         if ($nextBatchNumber === 0 || $nextBoletoNumber === 0) {
-            $this->respond(false, [], 'Próximo lote e próximo boleto devem ser inteiros positivos.', 422);
+            $this->respond(false, [], 'Próxima remessa/instrução bancária e próximo boleto devem ser inteiros positivos.', 422);
             return;
         }
 
         if (!$this->isValidPixConfiguration($bolepixEnabled, $pixKeyType, $pixKey)) {
             $this->respond(false, [], 'Informe uma chave Pix válida para ativar Bolepix nesta conta.', 422);
+            return;
+        }
+
+        $branchFebraban = $this->branchFebrabanCode($branchId, $tenantId);
+        if (!$this->isValidSitcsConfiguration($sitcs, $branchFebraban, $agreementCode)) {
+            $this->respond(false, [], 'Guias SITCS só podem ser habilitadas em conta Caixa 104, com convênio/código beneficiário de 7 dígitos, tipo de entidade, código sindical de 5 dígitos e dígito do código sindical.', 422);
             return;
         }
 
@@ -852,12 +892,20 @@ final class BankInfraController extends Controller
                 'UPDATE bank_accounts
                  SET branch_id = :branch_id, number = :number, digit = :digit,
                      account_type = :account_type, agreement_code = :agreement_code,
+                     sicoob_contract = :sicoob_contract,
                      wallet_code = :wallet_code, wallet_variation = :wallet_variation,
                      purpose = :purpose, boleto_fee = :boleto_fee,
                      boleto_registration_enabled = :boleto_registration_enabled,
                      bolepix_enabled = :bolepix_enabled,
                      pix_key = :pix_key, pix_key_type = :pix_key_type,
                      pix_expiration_seconds = :pix_expiration_seconds,
+                     caixa_sitcs_enabled = :caixa_sitcs_enabled,
+                     caixa_sitcs_entity_type = :caixa_sitcs_entity_type,
+                     caixa_sitcs_union_code_5 = :caixa_sitcs_union_code_5,
+                     caixa_sitcs_union_digit = :caixa_sitcs_union_digit,
+                     caixa_sitcs_payment_type = :caixa_sitcs_payment_type,
+                     caixa_sitcs_min_amount = :caixa_sitcs_min_amount,
+                     caixa_sitcs_max_amount = :caixa_sitcs_max_amount,
                      next_batch_number = :next_batch_number, next_boleto_number = :next_boleto_number
                  WHERE id = :id AND tenant_id = :tenant_id'
             )->execute([
@@ -866,6 +914,7 @@ final class BankInfraController extends Controller
                 'digit' => $digit,
                 'account_type' => $accountType,
                 'agreement_code' => $agreementCode !== '' ? $agreementCode : null,
+                'sicoob_contract' => $sicoobContract !== '' ? $sicoobContract : null,
                 'wallet_code' => $walletCode !== '' ? $walletCode : null,
                 'wallet_variation' => $walletVariation !== '' ? $walletVariation : null,
                 'purpose' => $purpose,
@@ -875,6 +924,13 @@ final class BankInfraController extends Controller
                 'pix_key' => $pixKey !== '' ? $pixKey : null,
                 'pix_key_type' => $pixKeyType !== '' ? $pixKeyType : null,
                 'pix_expiration_seconds' => $pixExpirationSeconds,
+                'caixa_sitcs_enabled' => $sitcs['enabled'],
+                'caixa_sitcs_entity_type' => $sitcs['entity_type'],
+                'caixa_sitcs_union_code_5' => $sitcs['union_code_5'],
+                'caixa_sitcs_union_digit' => $sitcs['union_digit'],
+                'caixa_sitcs_payment_type' => $sitcs['payment_type'],
+                'caixa_sitcs_min_amount' => $sitcs['min_amount'],
+                'caixa_sitcs_max_amount' => $sitcs['max_amount'],
                 'next_batch_number' => $nextBatchNumber,
                 'next_boleto_number' => $nextBoletoNumber,
                 'id' => $id,
@@ -891,6 +947,7 @@ final class BankInfraController extends Controller
             'digit' => $digit,
             'account_type' => $accountType,
             'agreement_code' => $agreementCode !== '' ? $agreementCode : null,
+            'sicoob_contract' => $sicoobContract !== '' ? $sicoobContract : null,
             'wallet_code' => $walletCode !== '' ? $walletCode : null,
             'wallet_variation' => $walletVariation !== '' ? $walletVariation : null,
             'purpose' => $purpose,
@@ -900,6 +957,13 @@ final class BankInfraController extends Controller
             'pix_key' => $pixKey !== '' ? $pixKey : null,
             'pix_key_type' => $pixKeyType !== '' ? $pixKeyType : null,
             'pix_expiration_seconds' => $pixExpirationSeconds,
+            'caixa_sitcs_enabled' => $sitcs['enabled'],
+            'caixa_sitcs_entity_type' => $sitcs['entity_type'],
+            'caixa_sitcs_union_code_5' => $sitcs['union_code_5'],
+            'caixa_sitcs_union_digit' => $sitcs['union_digit'],
+            'caixa_sitcs_payment_type' => $sitcs['payment_type'],
+            'caixa_sitcs_min_amount' => $sitcs['min_amount'],
+            'caixa_sitcs_max_amount' => $sitcs['max_amount'],
             'next_batch_number' => $nextBatchNumber,
             'next_boleto_number' => $nextBoletoNumber,
         ];
@@ -941,14 +1005,14 @@ final class BankInfraController extends Controller
     #[OA\Delete(
         path: '/api/master-data/bank-accounts',
         operationId: 'bankInfraAccountsDestroy',
-        summary: 'Excluir conta bancaria',
+        summary: 'Inativar conta bancaria',
         tags: ['Infraestrutura Bancaria'],
         security: [['session' => []]],
         parameters: [
             new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Conta excluida.',
+            new OA\Response(response: 200, description: 'Conta inativada.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
             new OA\Response(response: 401, description: 'Nao autenticado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
@@ -1065,24 +1129,19 @@ final class BankInfraController extends Controller
 
         try {
             $statement = Database::getInstance()->getConnection()->prepare(
-                "DELETE FROM {$table} WHERE id = :id AND tenant_id = :tenant_id"
+                "UPDATE {$table} SET status = 0 WHERE id = :id AND tenant_id = :tenant_id"
             );
             $statement->execute(['id' => $id, 'tenant_id' => $tenantId]);
         } catch (PDOException $e) {
-            if (str_starts_with($e->getCode(), '23')) {
-                $this->respond(false, [], 'Não é possível excluir: registro está vinculado a outros cadastros.', 409);
-                return;
-            }
-
-            Logger::write('Erro ao excluir infraestrutura bancária', 'ERROR', ['table' => $table, 'id' => $id, 'error' => $e->getMessage()]);
-            $this->respond(false, [], 'Erro ao excluir o registro.', 500);
+            Logger::write('Erro ao inativar infraestrutura bancária', 'ERROR', ['table' => $table, 'id' => $id, 'error' => $e->getMessage()]);
+            $this->respond(false, [], 'Erro ao inativar o registro.', 500);
             return;
         }
 
-        $this->auditLog('DELETE', $table, $id, $record, [], $tenantId);
-        Logger::write('Registro de infraestrutura bancária excluído', 'INFO', ['table' => $table, 'id' => $id, 'tenant_id' => $tenantId]);
+        $this->auditLog('INACTIVATE', $table, $id, $record, ['status' => 0], $tenantId);
+        Logger::write('Registro de infraestrutura bancária inativado', 'INFO', ['table' => $table, 'id' => $id, 'tenant_id' => $tenantId]);
 
-        $this->respond(true, [], 'Registro excluído com sucesso.');
+        $this->respond(true, [], 'Registro inativado com sucesso.');
     }
 
     private function bankBelongsToTenant(int $bankId, int $tenantId): bool
@@ -1111,6 +1170,26 @@ final class BankInfraController extends Controller
         $statement->execute(['id' => $branchId, 'tenant_id' => $tenantId]);
 
         return (int) $statement->fetchColumn() > 0;
+    }
+
+    private function branchFebrabanCode(int $branchId, int $tenantId): string
+    {
+        if ($branchId <= 0) {
+            return '';
+        }
+
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT banks.code_febraban
+             FROM bank_branches
+             INNER JOIN banks ON banks.id = bank_branches.bank_id
+                AND banks.tenant_id = bank_branches.tenant_id
+             WHERE bank_branches.id = :id
+                AND bank_branches.tenant_id = :tenant_id
+             LIMIT 1'
+        );
+        $statement->execute(['id' => $branchId, 'tenant_id' => $tenantId]);
+
+        return (string) ($statement->fetchColumn() ?: '');
     }
 
     private function isValidFebraban(string $value): bool
@@ -1227,6 +1306,101 @@ final class BankInfraController extends Controller
             'random' => (bool) preg_match('/^[A-Za-z0-9.\-]{20,140}$/', $key),
             default => false,
         };
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array{enabled:int, entity_type:?string, union_code_5:?string, union_digit:?string, payment_type:string, min_amount:?float, max_amount:?float}
+     */
+    private function normalizeSitcsPayload(array $payload): array
+    {
+        $enabled = !empty($payload['caixa_sitcs_enabled']) ? 1 : 0;
+        $paymentType = (string) ($payload['caixa_sitcs_payment_type'] ?? 'fixed');
+        if (!in_array($paymentType, ['fixed', 'any', 'range'], true)) {
+            $paymentType = 'fixed';
+        }
+
+        if ($enabled === 0) {
+            return [
+                'enabled' => 0,
+                'entity_type' => null,
+                'union_code_5' => null,
+                'union_digit' => null,
+                'payment_type' => 'fixed',
+                'min_amount' => null,
+                'max_amount' => null,
+            ];
+        }
+
+        $union = $this->normalizeSitcsUnionCode(
+            (string) ($payload['caixa_sitcs_union_code_5'] ?? ''),
+            (string) ($payload['caixa_sitcs_union_digit'] ?? '')
+        );
+
+        return [
+            'enabled' => 1,
+            'entity_type' => $this->onlyDigits((string) ($payload['caixa_sitcs_entity_type'] ?? ''), 1),
+            'union_code_5' => $union['code'],
+            'union_digit' => $union['digit'],
+            'payment_type' => $paymentType,
+            'min_amount' => $paymentType === 'range' ? max(0.0, (float) ($payload['caixa_sitcs_min_amount'] ?? 0)) : null,
+            'max_amount' => $paymentType === 'range' ? max(0.0, (float) ($payload['caixa_sitcs_max_amount'] ?? 0)) : null,
+        ];
+    }
+
+    /** @return array{code:string, digit:string} */
+    private function normalizeSitcsUnionCode(string $codeValue, string $digitValue): array
+    {
+        $codeDigits = preg_replace('/\D+/', '', $codeValue) ?? '';
+        $explicitDigit = $this->onlyDigits($digitValue, 1);
+
+        if (strlen($codeDigits) > 5) {
+            return [
+                'code' => substr($codeDigits, -6, 5),
+                'digit' => $explicitDigit !== '' ? $explicitDigit : substr($codeDigits, -1),
+            ];
+        }
+
+        return [
+            'code' => substr($codeDigits, 0, 5),
+            'digit' => $explicitDigit,
+        ];
+    }
+
+    /** @param array{enabled:int, entity_type:?string, union_code_5:?string, union_digit:?string, payment_type:string, min_amount:?float, max_amount:?float} $sitcs */
+    private function isValidSitcsConfiguration(array $sitcs, string $branchFebraban, string $agreementCode): bool
+    {
+        if ($sitcs['enabled'] === 0) {
+            return true;
+        }
+
+        if (BankProviderRegistry::normalizeFebraban($branchFebraban) !== BankProviderRegistry::FEBRABAN_CAIXA) {
+            return false;
+        }
+
+        if (!preg_match('/^\d{7}$/', preg_replace('/\D+/', '', $agreementCode) ?? '')) {
+            return false;
+        }
+
+        if (!preg_match('/^[1-5]$/', (string) $sitcs['entity_type'])) {
+            return false;
+        }
+
+        if (!preg_match('/^\d{5}$/', (string) $sitcs['union_code_5'])) {
+            return false;
+        }
+
+        if (!preg_match('/^\d$/', (string) $sitcs['union_digit'])) {
+            return false;
+        }
+
+        if ($sitcs['payment_type'] === 'range') {
+            return (float) $sitcs['min_amount'] > 0
+                && (float) $sitcs['max_amount'] > 0
+                && (float) $sitcs['max_amount'] >= (float) $sitcs['min_amount'];
+        }
+
+        return in_array($sitcs['payment_type'], ['fixed', 'any'], true);
     }
 
     private function positiveInt(mixed $value): int

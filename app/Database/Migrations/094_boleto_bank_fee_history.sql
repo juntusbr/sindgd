@@ -1,0 +1,1 @@
+ALTER TABLE boletos ADD COLUMN bank_fee DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER amount_paid;

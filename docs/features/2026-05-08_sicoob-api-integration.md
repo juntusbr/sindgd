@@ -4,7 +4,7 @@
 Substituir o ciclo manual de arquivo CNAB pelo registro direto de boletos na API Sicoob (OAuth2), para contas com credenciais configuradas. Cancelamentos e pagamentos passam a operar em tempo real sem geração de arquivos.
 
 ## Entrega
-- `SicoobApiProvider` — OAuth2 Client Credentials; token cacheado em `bank_api_credentials`; auto-refresh a 60s do vencimento.
+- `SicoobApiProvider` — OAuth2 Client Credentials; token cacheado em `bank_api_credentials`; auto-refresh a 60s do vencimento; certificado A1 suportado quando o modelo Sicoob do cooperado exigir.
 - `registerBoleto()` — `POST /cobranca-bancaria/v3/boletos`; persiste `nosso_numero`, `linha_digitavel`, `codigo_barras` no boleto; define `bank_registration_method = 'api'`.
 - `cancelBoleto()` — `POST /cobranca-bancaria/v3/boletos/{nossoNumero}/baixar`; cancela diretamente sem arquivo CNAB.
 - `queryBoletoStatus()` — `GET /cobranca-bancaria/v3/boletos` com filtros de conta/contrato/nosso número.
@@ -18,6 +18,9 @@ Substituir o ciclo manual de arquivo CNAB pelo registro direto de boletos na API
 
 ## Regras
 - Conta sem credenciais Sicoob API configuradas continua no fluxo CNAB sem alteração.
+- No modelo padrão pelo Portal Developers Sicoob, o vínculo do aplicativo usa Client ID e certificado digital ICP-Brasil A1 do cooperado.
+- O certificado deve ser e-CNPJ ou e-CPF emitido para o cooperado, conforme cadastro/liberação feita com a cooperativa.
+- A parceria/homologação SHZ/SindG com o Sicoob é uma evolução futura: segundo orientação operacional do TI Sicoob 4493, esse modelo pode dispensar certificado digital do cliente.
 - Falha no registro via API não reverte o boleto já gravado no banco — o boleto existe mas não está registrado no banco; operador deve corrigir credenciais e retentar.
 - Cancelamento via API é por boleto; CNAB é por lote — os modelos não se misturam por conta.
 - Webhook aplica pagamento apenas se `codigoSituacao = 4` e `valorPago > 0`.

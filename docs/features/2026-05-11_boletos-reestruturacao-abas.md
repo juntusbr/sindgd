@@ -31,6 +31,12 @@ A aba de Gestão continua carregando `loadFormData()` + `loadBoletos()` imediata
 
 O sistema é API-first. O CNAB é o estepe operacional: se o servidor do banco entrar em manutenção ou se um banco ainda não tiver integração API, o Sindicato não para de arrecadar — gera a remessa CNAB pela Aba 2 e o banco processa pelo canal legado.
 
+## Atualização 2026-06-30/2026-07-07 — Guias Caixa
+
+A antiga aba **Contingência CNAB** foi substituída, no fluxo operacional atual, pela aba **Guias Caixa** quando houver conta Caixa SITCS habilitada. Sicoob segue exclusivamente via API; baixa/cancelamento e alteração de vencimento de boletos API são enviados ao banco antes de qualquer alteração local.
+
+O CNAB genérico e as instruções bancárias por arquivo deixaram de ser o caminho operacional diário. Para Caixa SITCS, o sistema gera o lote CNAB240 de guias; a transmissão ocorre fora do SindG pelo Conexão Caixa/SM-EDI, e o SindG importa apenas retornos reais de pré-crítica/processamento ou D+1/Banco de Guias quando a Caixa disponibilizar.
+
 ## Arquivos Modificados
 
 - `views/pages/boletos.php`

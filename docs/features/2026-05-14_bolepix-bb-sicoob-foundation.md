@@ -13,6 +13,17 @@ Entregar boleto híbrido sobre o fluxo de Cobrança já existente: o boleto cont
 - Segunda via HTML exibe Pix copia-e-cola/QR payload quando disponível.
 - Webhook reconhece eventos Pix por `txid`/EndToEndId e baixa boleto por `pix_txid`, com fallback por nosso número quando único no evento.
 
+## Atualização 2026-07-07 — Sicoob Produção / Tenant 13
+
+- Bolepix Sicoob foi validado em produção no tenant 13 após liberação do produto Pix pelo banco.
+- Para Sicoob, o SindG **não envia uma chave Pix avulsa** no registro do boleto. O payload usa `codigoCadastrarPIX=1`; a chave/conta recebedora é resolvida e validada pelo próprio Sicoob conforme a configuração do convênio/beneficiário.
+- Portanto, habilitar Bolepix no SindG depende de:
+  - conta Sicoob via API ativa;
+  - produto Pix/Bolepix liberado pelo Sicoob para o beneficiário;
+  - `bolepix_enabled = 1` na conta bancária do tenant.
+- O último teste retornou `pix_copy_paste` em formato EMV copia-e-cola. A impressão/segunda via agora gera o QR Code localmente quando o banco devolve apenas o payload texto, preservando suporte a imagem/base64/URL quando algum provider devolver nesse formato.
+- O boleto de teste usado para validar o QR Code foi cancelado no banco quando possível e removido localmente para não afetar relatórios de conformidade.
+
 ## Regras
 - Conta sem Bolepix ativo segue exatamente no fluxo tradicional.
 - Falha na geração Pix não desfaz boleto já registrado; fica visível como erro bancário da tentativa.

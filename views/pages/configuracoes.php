@@ -11,7 +11,7 @@
         <div class="row g-2 align-items-center">
             <div class="col">
                 <div class="page-pretitle"><?= htmlspecialchars($user['tenant_name'] ?? 'Sindicato') ?></div>
-                <h2 class="page-title">Configurações — Integrações Bancárias</h2>
+                <h2 class="page-title">Configurações — Integrações</h2>
             </div>
         </div>
     </div>
@@ -19,56 +19,192 @@
 
 <div class="page-body">
     <div class="container-xl">
-        <div id="certExpiryBanner" class="d-none mb-3"></div>
-
-        <div class="card mb-3">
-            <div class="card-header">
-                <h3 class="card-title">Contas com Integração Bancária</h3>
-                <div class="card-subtitle">Cada sindicato configura suas próprias credenciais no portal do banco. As chaves são criptografadas e nunca exibidas após o envio. Contas sem registro de boleto podem ser usadas para extrato.</div>
-            </div>
-            <div class="card-body p-0">
-                <div id="accountsContainer">
-                    <div class="p-4 text-muted">Carregando contas...</div>
-                </div>
-            </div>
-        </div>
+        <?php
+            $tabBanking      = $canViewBanking ?? false;
+            $tabCertificates = $canViewSindgCertificates ?? false;
+            // Bancária tem prioridade quando as duas estão visíveis — mantém a
+            // ordem que já existia na página antes das abas.
+            $firstConfigTab  = $tabBanking ? 'bancaria' : 'certificados';
+        ?>
         <div class="card">
             <div class="card-header">
-                <h3 class="card-title">Logs de Comunicação com o Banco</h3>
-                <div class="card-options">
-                    <select class="form-select form-select-sm" id="logAccountFilter" style="min-width:180px">
-                        <option value="">Todas as contas</option>
-                    </select>
-                </div>
+                <ul class="nav nav-tabs card-header-tabs" data-bs-toggle="tabs" role="tablist" id="configuracoesTabs">
+                    <?php if ($tabBanking): ?>
+                    <li class="nav-item" role="presentation">
+                        <a href="#tab-config-bancaria"
+                           class="nav-link<?= $firstConfigTab === 'bancaria' ? ' active' : '' ?>"
+                           data-bs-toggle="tab" role="tab"
+                           aria-selected="<?= $firstConfigTab === 'bancaria' ? 'true' : 'false' ?>">
+                            Integração Bancária
+                        </a>
+                    </li>
+                    <?php endif; ?>
+                    <?php if ($tabCertificates): ?>
+                    <li class="nav-item" role="presentation">
+                        <a href="#tab-config-certificados"
+                           class="nav-link<?= $firstConfigTab === 'certificados' ? ' active' : '' ?>"
+                           data-bs-toggle="tab" role="tab"
+                           aria-selected="<?= $firstConfigTab === 'certificados' ? 'true' : 'false' ?>">
+                            Sistema de Certificados
+                        </a>
+                    </li>
+                    <?php endif; ?>
+                </ul>
             </div>
-            <div class="card-body p-0">
-                <div class="table-responsive">
-                    <table class="table table-vcenter table-nowrap card-table">
-                        <thead>
-                            <tr>
-                                <th>Data</th>
-                                <th>Conta</th>
-                                <th>Operação</th>
-                                <th>HTTP</th>
-                                <th>ms</th>
-                                <th>Status</th>
-                                <th></th>
-                            </tr>
-                        </thead>
-                        <tbody id="logsTableBody">
-                            <tr><td colspan="7" class="text-muted p-3">Carregando...</td></tr>
-                        </tbody>
-                    </table>
+            <div class="card-body">
+                <div class="tab-content">
+
+                    <?php if ($tabBanking): ?>
+                    <div class="tab-pane<?= $firstConfigTab === 'bancaria' ? ' active show' : '' ?>" id="tab-config-bancaria" role="tabpanel">
+                        <div id="certExpiryBanner" class="d-none mb-3"></div>
+
+                        <div class="card mb-3">
+                            <div class="card-header">
+                                <h3 class="card-title">Contas com Integração Bancária</h3>
+                                <div class="card-subtitle">Cada sindicato configura suas próprias credenciais no portal do banco. As chaves são criptografadas e nunca exibidas após o envio. Contas sem registro de boleto podem ser usadas para extrato.</div>
+                            </div>
+                            <div class="card-body p-0">
+                                <div id="accountsContainer">
+                                    <div class="p-4 text-muted">Carregando contas...</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="card">
+                            <div class="card-header">
+                                <h3 class="card-title">Logs de Comunicação com o Banco</h3>
+                                <div class="card-options">
+                                    <select class="form-select form-select-sm" id="logAccountFilter" style="min-width:180px">
+                                        <option value="">Todas as contas</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="card-body p-0">
+                                <div class="table-responsive">
+                                    <table class="table table-vcenter table-nowrap card-table" data-sindg-paginated data-page-size="50">
+                                        <thead>
+                                            <tr>
+                                                <th>Data</th>
+                                                <th>Conta</th>
+                                                <th>Operação</th>
+                                                <th>HTTP</th>
+                                                <th>ms</th>
+                                                <th>Status</th>
+                                                <th class="w-1"></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="logsTableBody">
+                                            <tr><td colspan="7" class="text-muted p-3">Carregando...</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <?php endif; ?>
+
+                    <?php if ($tabCertificates): ?>
+                    <div class="tab-pane<?= $firstConfigTab === 'certificados' ? ' active show' : '' ?>" id="tab-config-certificados" role="tabpanel">
+                        <div class="card mb-3">
+                            <div class="card-header d-flex align-items-center justify-content-between">
+                                <div>
+                                    <h3 class="card-title">Tokens técnicos — para o sistema de Certificados usar</h3>
+                                    <div class="card-subtitle">Sentido oposto ao card abaixo: gere aqui um token para o sistema de Certificados usar ao consultar seus contribuintes/escritórios no SindG. Cole o token gerado na tela de Configurações do sistema de Certificados.</div>
+                                </div>
+                                <button type="button" class="btn btn-orange" id="sindgTokenNewBtn">+ Novo token</button>
+                            </div>
+                            <div class="card-body">
+                                <div id="sindgTokenAlert" class="alert d-none mb-3" role="alert"></div>
+                                <div id="sindgTokenRevealBox" class="alert alert-warning d-none mb-3">
+                                    <div class="mb-2">Copie agora — este token não será exibido novamente.</div>
+                                    <div class="input-group">
+                                        <input type="text" class="form-control font-monospace" id="sindgTokenRevealField" readonly>
+                                        <button type="button" class="btn btn-outline-secondary" id="sindgTokenCopyBtn">Copiar</button>
+                                    </div>
+                                    <button type="button" class="btn btn-sm btn-link mt-1 p-0" id="sindgTokenRevealDismiss">Já copiei, esconder</button>
+                                </div>
+                                <div class="row g-2 align-items-end mb-3 d-none" id="sindgTokenNewForm">
+                                    <div class="col-12 col-md-4">
+                                        <label class="form-label">Nome</label>
+                                        <input type="text" class="form-control" id="sindgTokenName" value="Sistema de Certificados" maxlength="120">
+                                    </div>
+                                    <div class="col-6 col-md-3">
+                                        <label class="form-label">Expiração (opcional)</label>
+                                        <input type="datetime-local" class="form-control" id="sindgTokenExpiresAt">
+                                    </div>
+                                    <div class="col-6 col-md-3">
+                                        <label class="form-label">Limite req/min (opcional)</label>
+                                        <input type="number" class="form-control" id="sindgTokenRateLimit" min="1" placeholder="Padrão: 30">
+                                    </div>
+                                    <div class="col-12 col-md-2 d-flex gap-2">
+                                        <button type="button" class="btn btn-orange flex-fill" id="sindgTokenCreateBtn">Criar</button>
+                                        <button type="button" class="btn" id="sindgTokenCancelBtn">Cancelar</button>
+                                    </div>
+                                </div>
+                                <div class="table-responsive">
+                                    <table class="table table-vcenter">
+                                        <thead>
+                                        <tr>
+                                            <th>Nome</th>
+                                            <th>Status</th>
+                                            <th>Prefixo</th>
+                                            <th>Expiração</th>
+                                            <th>Último uso</th>
+                                            <th class="w-1">Ações</th>
+                                        </tr>
+                                        </thead>
+                                        <tbody id="sindgTokenTableBody">
+                                            <tr><td colspan="6" class="text-muted">Carregando...</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="card">
+                            <div class="card-header">
+                                <h3 class="card-title">Integração com o Sistema de Certificados</h3>
+                                <div class="card-subtitle">O SindG consulta periodicamente o histórico de certificados emitidos para este sindicato. Informe a URL da instalação e o token técnico gerado lá — o token é armazenado criptografado e nunca é exibido novamente após o envio.</div>
+                            </div>
+                            <div class="card-body">
+                                <div id="sindgCertAlert" class="alert d-none mb-3" role="alert"></div>
+                                <div id="sindgCertStatusRow" class="d-flex align-items-center gap-2 mb-3 text-muted">
+                                    <div class="spinner-border spinner-border-sm" role="status"></div>
+                                    Carregando status...
+                                </div>
+                                <div class="row g-3">
+                                    <div class="col-12 col-md-8">
+                                        <label class="form-label required">URL da instalação</label>
+                                        <input type="url" class="form-control" id="sindgCertBaseUrl" placeholder="https://certificados.exemplo.org.br">
+                                        <div class="form-hint">Endereço base do sistema de certificados deste sindicato, sem barra final.</div>
+                                    </div>
+                                    <div class="col-12 col-md-4">
+                                        <label class="form-label" id="sindgCertTokenLabel">Token</label>
+                                        <input type="password" class="form-control" id="sindgCertToken" autocomplete="new-password" placeholder="Gerado no sistema de certificados">
+                                        <div class="form-hint d-none" id="sindgCertTokenHint">Deixe em branco para manter o token atual.</div>
+                                    </div>
+                                    <div class="col-12">
+                                        <label class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" id="sindgCertSyncDataConvencao">
+                                            <span class="form-check-label">Sincronizar data da convenção (CCT)</span>
+                                        </label>
+                                        <div class="form-hint">Além do exercício, também envia a data da assembleia/CCT (`decision_date`) para o sistema de certificados.</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="card-footer d-flex justify-content-end gap-2">
+                                <button type="button" class="btn btn-outline-danger d-none" id="sindgCertRemoveBtn">Remover</button>
+                                <button type="button" class="btn btn-orange" id="sindgCertSaveBtn">Salvar</button>
+                            </div>
+                        </div>
+                    </div>
+                    <?php endif; ?>
+
                 </div>
-            </div>
-            <div class="card-footer d-flex align-items-center" id="logsPagination" style="display:none!important">
-                <p class="m-0 text-secondary" id="logsPaginationInfo"></p>
-                <ul class="pagination m-0 ms-auto" id="logsPaginationBtns"></ul>
             </div>
         </div>
     </div>
 </div>
 
+<?php if ($canViewBanking ?? false): ?>
 <!-- Modal detalhe de log -->
 <div class="modal modal-blur fade" id="logDetailModal" tabindex="-1" role="dialog" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
@@ -78,13 +214,24 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                <h6>Request</h6>
-                <pre class="bg-dark text-light p-3 rounded" id="logDetailRequest" style="max-height:300px;overflow:auto;font-size:.8rem"></pre>
-                <h6 class="mt-3">Response</h6>
-                <pre class="bg-dark text-light p-3 rounded" id="logDetailResponse" style="max-height:300px;overflow:auto;font-size:.8rem"></pre>
-                <div id="logDetailError" class="d-none mt-2">
-                    <h6>Erro</h6>
-                    <pre class="bg-danger text-white p-3 rounded" id="logDetailErrorText" style="font-size:.8rem;white-space:pre-wrap"></pre>
+                <div id="logDetailError" class="d-none alert alert-danger mb-3" role="alert">
+                    <strong>Erro:</strong> <span id="logDetailErrorText"></span>
+                </div>
+                <div class="row g-3">
+                    <div class="col-12 col-md-6">
+                        <div class="d-flex align-items-center mb-1">
+                            <span class="fw-semibold small text-uppercase text-muted" style="letter-spacing:.05em">Request</span>
+                            <button type="button" class="btn btn-sm btn-ghost-secondary ms-auto py-0" id="logDetailRequestToggle">Ver JSON</button>
+                        </div>
+                        <div id="logDetailRequest" class="border rounded p-2" style="max-height:340px;overflow:auto;font-size:.8125rem"></div>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <div class="d-flex align-items-center mb-1">
+                            <span class="fw-semibold small text-uppercase text-muted" style="letter-spacing:.05em">Response</span>
+                            <button type="button" class="btn btn-sm btn-ghost-secondary ms-auto py-0" id="logDetailResponseToggle">Ver JSON</button>
+                        </div>
+                        <div id="logDetailResponse" class="border rounded p-2" style="max-height:340px;overflow:auto;font-size:.8125rem"></div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -181,9 +328,9 @@
                         Depende do escopo de conta corrente liberado no seu ambiente Sicoob.
                     </div>
                 </div>
-                <!-- Sandbox: tipo de autenticação -->
+                <!-- Sandbox (ou Sicoob em qualquer ambiente): tipo de autenticação -->
                 <div id="sandboxTokenTypeSection" class="d-none mb-3">
-                    <label class="form-label">Tipo de Autenticação <span class="text-muted">(sandbox)</span></label>
+                    <label class="form-label">Tipo de Autenticação</label>
                     <div class="d-flex gap-4">
                         <label class="form-check">
                             <input class="form-check-input" type="radio" name="credTokenType" id="credTokenTypeOAuth2" value="oauth2" checked>
@@ -194,7 +341,10 @@
                             <span class="form-check-label">Token Estático <span class="text-muted small">(Bearer pré-emitido)</span></span>
                         </label>
                     </div>
-                    <div class="form-hint">Use "Token Estático" quando o sandbox fornece um Bearer Token pronto, sem Client Secret para fluxo OAuth2.</div>
+                    <div class="form-hint">Use "Token Estático" quando o banco fornece um Bearer Token pronto, sem Client Secret para fluxo OAuth2.</div>
+                    <div class="form-hint d-none" id="sicoobStaticHint">
+                        Sicoob também fornece Access Token estático em produção, não só no sandbox — use esta opção se foi esse o token entregue pelo banco.
+                    </div>
                 </div>
 
                 <!-- Client Secret (oculto quando token_type=static) -->
@@ -204,6 +354,9 @@
                     <div class="form-hint d-none" id="credClientSecretHint">Deixe em branco para manter o atual.</div>
                     <div class="form-hint d-none" id="credClientSecretHintCaixa">
                         CNPJ do sindicato (somente dígitos, 14 caracteres). Usado no cálculo de autenticação SIGCB por requisição.
+                    </div>
+                    <div class="form-hint d-none" id="credClientSecretHintSicoob">
+                        O Sicoob não exige Client Secret — a autenticação OAuth2 usa apenas Client ID + certificado digital. Deixe em branco.
                     </div>
                 </div>
 
@@ -248,6 +401,7 @@
                 </div>
 
                 <div class="banking-wizard-step d-none" data-wizard-step="3">
+                <div class="alert alert-info d-none" id="partnerCertificateHint"></div>
                 <div id="certSection">
                     <hr class="my-3">
                     <div class="mb-2 d-flex align-items-center gap-2">
@@ -327,7 +481,9 @@
         </div>
     </div>
 </div>
+<?php endif; ?>
 
+<?php if ($canViewBanking ?? false): ?>
 <script>
 (function () {
     'use strict';
@@ -536,7 +692,8 @@
         clearCredentialError();
         const provider = credProvider.value;
         const isCaixa = provider === PROVIDER_KEYS.caixa;
-        const isStatic = credEnvironment.value === 'sandbox' && getTokenType() === 'static';
+        const isSicoob = provider === PROVIDER_KEYS.sicoob;
+        const isStatic = (credEnvironment.value === 'sandbox' || isSicoob) && getTokenType() === 'static';
 
         if (step === 1 && (activeCredentialNoApi || !provider)) {
             showCredentialError('Não há provider habilitado para esta conta. Verifique o banco da conta ou habilite o provider no SHZ Master.');
@@ -558,7 +715,7 @@
                 return false;
             }
 
-            if (!activeCredentialIsEdit && !isStatic && !isCaixa && !clientSecret) {
+            if (!activeCredentialIsEdit && !isStatic && !isCaixa && !isSicoob && !clientSecret) {
                 showCredentialError('Client Secret é obrigatório para nova credencial OAuth2.');
                 return false;
             }
@@ -578,15 +735,21 @@
         const providerLabel = PROVIDER_LABELS[provider] || provider || 'Sem provider';
         const envLabel = credEnvironment.options[credEnvironment.selectedIndex]?.textContent || credEnvironment.value;
         const isCaixa = provider === PROVIDER_KEYS.caixa;
+        const isSicoob = provider === PROVIDER_KEYS.sicoob;
+        const allowsStaticReview = credEnvironment.value === 'sandbox' || isSicoob;
         const tokenLabel = isCaixa
             ? 'SOAP/XML SIGCB sem OAuth'
-            : (credEnvironment.value === 'sandbox' ? (getTokenType() === 'static' ? 'Token estático' : 'OAuth2') : 'OAuth2');
+            : (allowsStaticReview && getTokenType() === 'static' ? 'Token estático' : 'OAuth2');
         const identifierLabel = document.getElementById('credClientId').value.trim() !== ''
             ? 'Novo valor informado'
             : (activeCredentialIsEdit ? 'Mantendo valor atual' : 'Não informado');
         const certFile = document.getElementById('credCertFile').files[0]?.name || '';
         const hasExistingCert = !certExisting.classList.contains('d-none');
         const certLabel = certFile || (hasExistingCert ? certExistLabel.textContent : 'Não informado');
+        const providerSettings = PROVIDER_SETTINGS[provider] || {};
+        const partnerCertLabel = providerSettings.certificate_mode === 'partner_with_tenant_fallback'
+            ? (providerSettings.has_partner_certificate ? 'Parceria SHZ ativa; certificado do tenant é fallback.' : 'Parceria SHZ configurada sem certificado global; tenant será usado.')
+            : 'Certificado gerenciado pelo sindicato.';
 
         document.getElementById('credReviewSummary').innerHTML = `
             <div class="row g-3">
@@ -594,7 +757,7 @@
                 <div class="col-md-6"><div class="text-muted small">Provider</div><strong>${escapeHtml(providerLabel)}</strong><div class="small text-muted">${escapeHtml(envLabel)}</div></div>
                 <div class="col-md-6"><div class="text-muted small">Autenticação</div><strong>${escapeHtml(tokenLabel)}</strong></div>
                 <div class="col-md-6"><div class="text-muted small">${isCaixa ? 'Código Beneficiário' : 'Client ID'}</div><strong>${escapeHtml(identifierLabel)}</strong></div>
-                <div class="col-md-6"><div class="text-muted small">Certificado</div><strong>${escapeHtml(certLabel)}</strong></div>
+                <div class="col-md-6"><div class="text-muted small">Certificado</div><strong>${escapeHtml(certLabel)}</strong><div class="small text-muted">${escapeHtml(partnerCertLabel)}</div></div>
             </div>
             ${isCaixa ? '<div class="alert alert-warning mt-3 mb-0">Para Caixa, o teste confirma conectividade SIGCB, não a liberação do convênio para emissão.</div>' : ''}
         `;
@@ -607,7 +770,8 @@
         const isBB       = provider === PROVIDER_KEYS.bb;
         const isSicoob   = provider === PROVIDER_KEYS.sicoob;
         const isCaixa    = provider === PROVIDER_KEYS.caixa;
-        const isStatic   = isSandbox && getTokenType() === 'static';
+        const allowsStatic = isSandbox || isSicoob;
+        const isStatic   = allowsStatic && getTokenType() === 'static';
 
         // Ambiente 'testing' só existe para Caixa; ao trocar de provider, reverter
         const envTestingOpt = credEnvironment.querySelector('option[value="testing"]');
@@ -617,7 +781,8 @@
         sandboxHint.classList.toggle('d-none', !isSandbox);
         document.getElementById('caixaSigcbHint').classList.toggle('d-none', !isCaixa);
         document.getElementById('testingHint').classList.toggle('d-none', !(isCaixa && isTesting));
-        sandboxTokenType.classList.toggle('d-none', !isSandbox || isCaixa);
+        sandboxTokenType.classList.toggle('d-none', !allowsStatic || isCaixa);
+        document.getElementById('sicoobStaticHint').classList.toggle('d-none', !(isSicoob && !isSandbox));
         staticTokenSection.classList.toggle('d-none', !isStatic);
         credSecretSection.classList.toggle('d-none', isStatic);
         bbSpecificFields.classList.toggle('d-none', !isBB);
@@ -632,6 +797,7 @@
 
         // Certificado permanece disponível: alguns convênios/produtos podem exigir certificado de cliente.
         document.getElementById('certSection').classList.remove('d-none');
+        renderPartnerCertificateHint(provider);
 
         // Labels específicos por provider
         const clientIdLabel = document.getElementById('credClientIdLabel');
@@ -641,6 +807,9 @@
         const secretLabelNode = document.getElementById('credClientSecretLabel').firstChild;
         if (secretLabelNode) secretLabelNode.textContent = isCaixa ? 'CNPJ do Beneficiário ' : 'Client Secret ';
         document.getElementById('credClientSecretHintCaixa').classList.toggle('d-none', !isCaixa);
+        document.getElementById('credClientSecretHintSicoob').classList.toggle('d-none', !isSicoob);
+        document.getElementById('credClientSecretOptional').textContent = isSicoob ? '(opcional — não exigido pelo Sicoob)' : '';
+        document.getElementById('credClientSecret').placeholder = isSicoob ? 'Deixe em branco se não foi fornecido' : 'Obtido no portal do banco';
 
         const portalEl = document.getElementById('credProviderPortal');
         const ps       = PROVIDER_SETTINGS[provider];
@@ -654,6 +823,26 @@
         if (currentCredStep === 4) {
             renderCredentialReview();
         }
+    }
+
+    function renderPartnerCertificateHint(provider) {
+        const hint = document.getElementById('partnerCertificateHint');
+        const settings = PROVIDER_SETTINGS[provider] || {};
+        const isPartnerMode = settings.certificate_mode === 'partner_with_tenant_fallback';
+
+        if (!isPartnerMode) {
+            hint.classList.add('d-none');
+            hint.innerHTML = '';
+            return;
+        }
+
+        const expires = settings.partner_certificate_expires_at
+            ? ` Validade do certificado SHZ: <strong>${dateLabel(settings.partner_certificate_expires_at)}</strong>.`
+            : '';
+        hint.classList.remove('d-none');
+        hint.innerHTML = settings.has_partner_certificate
+            ? `Este provider usa certificado de parceria gerenciado pela SHZ. O certificado do sindicato é opcional e será usado como fallback se a parceria não estiver disponível.${expires}`
+            : 'Este provider está marcado para parceria SHZ, mas ainda não possui certificado global cadastrado. Até regularizar, cadastre o certificado do sindicato quando o banco exigir mTLS.';
     }
 
     credEnvironment.addEventListener('change', syncVisibility);
@@ -946,24 +1135,85 @@
     loadAccounts();
 
     // ── Log Viewer ───────────────────────────────────────────────────────────
-    const logsTableBody   = document.getElementById('logsTableBody');
-    const logsPagination  = document.getElementById('logsPagination');
-    const logsPagInfo     = document.getElementById('logsPaginationInfo');
-    const logsPagBtns     = document.getElementById('logsPaginationBtns');
+    const logsTableBody    = document.getElementById('logsTableBody');
     const logAccountFilter = document.getElementById('logAccountFilter');
-
-    let logsCurrentPage = 1;
+    const logsPager        = window.SindGTablePager?.init(
+        logsTableBody.closest('table'),
+        {
+            serverSide: true,
+            onPageChange: (state) => loadLogs(state.page, state.pageSize),
+        }
+    );
 
     function operationLabel(op) {
         const map = {
-            registerBoleto:    'Registrar',
-            cancelBoleto:      'Cancelar',
-            queryBoletoStatus: 'Consultar',
-            alterarVencimento: 'Alt. Vencimento',
-            testConnection:    'Teste',
+            registerBoleto:    'Registrar boleto',
+            cancelBoleto:      'Cancelar boleto',
+            queryBoletoStatus: 'Consultar boleto',
+            alterarVencimento: 'Alt. vencimento',
+            testConnection:    'Teste de conexão',
             fetchStatement:    'Extrato',
         };
         return map[op] || op;
+    }
+
+    function formatJsonPrimitive(v) {
+        if (v === null || v === undefined) return '<span class="text-muted">—</span>';
+        if (v === true)  return '<span class="badge bg-success-lt text-success">true</span>';
+        if (v === false) return '<span class="badge bg-secondary-lt text-secondary">false</span>';
+        if (typeof v === 'number') return `<code>${v}</code>`;
+        const s = String(v);
+        return s.length > 120 ? `<span title="${escapeHtml(s)}">${escapeHtml(s.slice(0, 120))}…</span>` : escapeHtml(s);
+    }
+
+    function formatPayload(data, depth) {
+        depth = depth || 0;
+        if (data === null || data === undefined) return '<span class="text-muted">(vazio)</span>';
+        if (typeof data !== 'object') return formatJsonPrimitive(data);
+
+        if (Array.isArray(data)) {
+            if (data.length === 0) return '<span class="text-muted">(lista vazia)</span>';
+            return `<ul class="list-unstyled mb-0 ps-2">${data.map(item =>
+                `<li class="mb-1 ps-2 border-start">${formatPayload(item, depth + 1)}</li>`
+            ).join('')}</ul>`;
+        }
+
+        const entries = Object.entries(data);
+        if (entries.length === 0) return '<span class="text-muted">(vazio)</span>';
+
+        return `<table class="table table-sm table-borderless mb-0 align-top">${entries.map(([k, v]) => {
+            const nested = typeof v === 'object' && v !== null;
+            return `<tr>
+                <td class="text-muted pe-2 align-top text-nowrap" style="width:1%;font-size:.75rem">${escapeHtml(k)}</td>
+                <td class="align-top">${nested ? formatPayload(v, depth + 1) : formatJsonPrimitive(v)}</td>
+            </tr>`;
+        }).join('')}</table>`;
+    }
+
+    function renderPayloadSection(elId, toggleId, data) {
+        const el     = document.getElementById(elId);
+        const toggle = document.getElementById(toggleId);
+        const rawJson = data !== null && data !== undefined ? JSON.stringify(data, null, 2) : null;
+        let showRaw  = false;
+
+        function draw() {
+            if (!rawJson) {
+                el.innerHTML = '<span class="text-muted">(vazio)</span>';
+                toggle.classList.add('d-none');
+                return;
+            }
+            toggle.classList.remove('d-none');
+            if (showRaw) {
+                el.innerHTML = `<pre class="mb-0" style="white-space:pre;font-size:.75rem">${escapeHtml(rawJson)}</pre>`;
+                toggle.textContent = 'Ver estruturado';
+            } else {
+                el.innerHTML = formatPayload(data);
+                toggle.textContent = 'Ver JSON';
+            }
+        }
+
+        toggle.onclick = () => { showRaw = !showRaw; draw(); };
+        draw();
     }
 
     function renderLogs(data) {
@@ -971,24 +1221,22 @@
 
         if (!logs || logs.length === 0) {
             logsTableBody.innerHTML = '<tr><td colspan="7" class="text-muted p-3">Nenhum log registrado.</td></tr>';
-            logsPagination.style.removeProperty('display');
-            logsPagination.classList.add('d-none');
+            logsPager?.setServerData({ page: 1, per_page: pagination?.per_page || 50, total: 0, total_pages: 1 });
             return;
         }
 
         logsTableBody.innerHTML = logs.map(log => {
-            const dt = new Date(log.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'medium' });
+            const dt   = new Date(log.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'medium' });
             const http = log.http_status ?? '—';
-            const ms = log.duration_ms != null ? log.duration_ms + 'ms' : '—';
+            const ms   = log.duration_ms != null ? log.duration_ms + 'ms' : '—';
             const badge = log.success
-                ? '<span class="badge bg-success-lt">OK</span>'
-                : '<span class="badge bg-danger-lt">Erro</span>';
+                ? '<span class="badge bg-success-lt text-success">OK</span>'
+                : '<span class="badge bg-danger-lt text-danger">Erro</span>';
             const acct = log.account_number ? `···${String(log.account_number).slice(-4)}` : `#${log.bank_account_id}`;
-
             return `<tr>
                 <td class="text-muted small">${dt}</td>
                 <td>${acct}</td>
-                <td>${operationLabel(log.operation)}</td>
+                <td>${escapeHtml(operationLabel(log.operation))}</td>
                 <td>${http}</td>
                 <td class="text-muted small">${ms}</td>
                 <td>${badge}</td>
@@ -996,30 +1244,23 @@
             </tr>`;
         }).join('');
 
-        // pagination
-        logsPagination.style.removeProperty('display');
-        logsPagination.classList.remove('d-none');
-        logsPagInfo.textContent = `${(pagination.page - 1) * pagination.per_page + 1}–${Math.min(pagination.page * pagination.per_page, pagination.total)} de ${pagination.total}`;
-
-        logsPagBtns.innerHTML = '';
-        if (pagination.pages > 1) {
-            for (let p = 1; p <= pagination.pages; p++) {
-                const li = document.createElement('li');
-                li.className = 'page-item' + (p === pagination.page ? ' active' : '');
-                li.innerHTML = `<a class="page-link" href="#" onclick="loadLogs(${p});return false">${p}</a>`;
-                logsPagBtns.appendChild(li);
-            }
-        }
+        logsPager?.setServerData({
+            page: pagination.page,
+            per_page: pagination.per_page,
+            total: pagination.total,
+            total_pages: pagination.pages,
+        });
     }
 
-    async function loadLogs(page = 1) {
-        logsCurrentPage = page;
+    async function loadLogs(page, perPage) {
+        page    = page    || 1;
+        perPage = perPage || 50;
         const accountId = logAccountFilter.value;
-        const qs = new URLSearchParams({ page, per_page: 50 });
+        const qs = new URLSearchParams({ page, per_page: perPage });
         if (accountId) qs.set('bank_account_id', accountId);
 
         try {
-            const res = await fetch('/api/configuracoes/banking-logs/?' + qs.toString());
+            const res  = await fetch('/api/configuracoes/banking-logs/?' + qs.toString());
             const json = await res.json();
             if (json.success) renderLogs(json.data);
         } catch (e) {
@@ -1031,10 +1272,9 @@
         const log = JSON.parse(logJson);
         document.getElementById('logDetailTitle').textContent =
             `${operationLabel(log.operation)} — ${new Date(log.created_at).toLocaleString('pt-BR')}`;
-        document.getElementById('logDetailRequest').textContent =
-            log.request_payload ? JSON.stringify(log.request_payload, null, 2) : '(vazio)';
-        document.getElementById('logDetailResponse').textContent =
-            log.response_payload ? JSON.stringify(log.response_payload, null, 2) : '(vazio)';
+
+        renderPayloadSection('logDetailRequest',  'logDetailRequestToggle',  log.request_payload);
+        renderPayloadSection('logDetailResponse', 'logDetailResponseToggle', log.response_payload);
 
         const errEl = document.getElementById('logDetailError');
         if (log.error_message) {
@@ -1069,3 +1309,307 @@
 
 }());
 </script>
+<?php endif; ?>
+
+<?php if ($canViewSindgCertificates ?? false): ?>
+<script>
+(function () {
+    'use strict';
+
+    const STATUS_LABELS = { configured: 'Configurado', testing: 'Testando', active: 'Ativo', error: 'Erro' };
+    const STATUS_BADGE  = { configured: 'bg-blue-lt', testing: 'bg-yellow-lt', active: 'bg-green-lt', error: 'bg-red-lt' };
+
+    const alertBox    = document.getElementById('sindgCertAlert');
+    const statusRow    = document.getElementById('sindgCertStatusRow');
+    const baseUrlInput = document.getElementById('sindgCertBaseUrl');
+    const tokenInput   = document.getElementById('sindgCertToken');
+    const tokenHint    = document.getElementById('sindgCertTokenHint');
+    const tokenLabel   = document.getElementById('sindgCertTokenLabel');
+    const syncDataConvencaoInput = document.getElementById('sindgCertSyncDataConvencao');
+    const saveBtn       = document.getElementById('sindgCertSaveBtn');
+    const removeBtn     = document.getElementById('sindgCertRemoveBtn');
+
+    function escapeHtml(v) {
+        return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function dateLabel(v) {
+        if (!v) return '-';
+        const d = new Date(v.replace(' ', 'T'));
+        return isNaN(d.getTime()) ? v : d.toLocaleString('pt-BR');
+    }
+
+    function showAlert(kind, message) {
+        alertBox.className = 'alert alert-' + kind + ' mb-3';
+        alertBox.textContent = message;
+    }
+
+    function hideAlert() {
+        alertBox.className = 'alert d-none mb-3';
+        alertBox.textContent = '';
+    }
+
+    function renderStatus(data) {
+        if (!data || !data.configured) {
+            statusRow.innerHTML = '<span class="badge bg-secondary-lt">Não configurado</span> <span class="text-muted">Nenhuma credencial cadastrada ainda.</span>';
+            tokenHint.classList.add('d-none');
+            tokenLabel.innerHTML = 'Token <span class="text-danger">*</span>';
+            removeBtn.classList.add('d-none');
+            return;
+        }
+
+        const badge = STATUS_BADGE[data.status] || 'bg-secondary-lt';
+        const label = STATUS_LABELS[data.status] || data.status;
+
+        let extra = `Base URL: ${escapeHtml(data.base_url || '-')} · Última sincronização: ${dateLabel(data.last_run_at)}`;
+        if (data.status === 'error' && data.last_error) {
+            extra += `<br><span class="text-danger">${escapeHtml(data.last_error)}</span>`;
+        }
+
+        statusRow.innerHTML = `<span class="badge ${badge}">${escapeHtml(label)}</span> <span class="text-muted">${extra}</span>`;
+
+        if (data.base_url) baseUrlInput.value = data.base_url;
+        syncDataConvencaoInput.checked = !!data.sincronizar_data_convencao;
+        tokenHint.classList.remove('d-none');
+        tokenLabel.textContent = 'Token';
+        removeBtn.classList.remove('d-none');
+    }
+
+    async function loadStatus() {
+        statusRow.innerHTML = '<div class="spinner-border spinner-border-sm" role="status"></div> Carregando status...';
+        try {
+            const res  = await fetch('/api/configuracoes/sindg-certificates/');
+            const json = await res.json();
+            if (json.success) {
+                renderStatus(json.data);
+            } else {
+                statusRow.innerHTML = '<span class="text-danger">Não foi possível carregar o status.</span>';
+            }
+        } catch (e) {
+            statusRow.innerHTML = '<span class="text-danger">Erro ao carregar status.</span>';
+        }
+    }
+
+    saveBtn.addEventListener('click', async () => {
+        hideAlert();
+        const baseUrl = baseUrlInput.value.trim();
+        const token = tokenInput.value.trim();
+
+        if (!baseUrl) {
+            showAlert('danger', 'Informe a URL da instalação.');
+            return;
+        }
+
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Salvando...';
+        try {
+            const res = await fetch('/api/configuracoes/sindg-certificates/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ base_url: baseUrl, token: token, sincronizar_data_convencao: syncDataConvencaoInput.checked }),
+            });
+            const json = await res.json();
+            if (json.success) {
+                tokenInput.value = '';
+                showAlert('success', json.message || 'Credenciais salvas.');
+                await loadStatus();
+            } else {
+                showAlert('danger', json.message || 'Não foi possível salvar.');
+            }
+        } catch (e) {
+            showAlert('danger', 'Erro ao salvar credenciais.');
+        } finally {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Salvar';
+        }
+    });
+
+    removeBtn.addEventListener('click', async () => {
+        if (!confirm('Remover a integração com o sistema de certificados? A sincronização será interrompida até que novas credenciais sejam configuradas.')) {
+            return;
+        }
+        hideAlert();
+        removeBtn.disabled = true;
+        try {
+            const res = await fetch('/api/configuracoes/sindg-certificates/', { method: 'DELETE' });
+            const json = await res.json();
+            if (json.success) {
+                baseUrlInput.value = '';
+                tokenInput.value = '';
+                syncDataConvencaoInput.checked = false;
+                showAlert('success', json.message || 'Credenciais removidas.');
+                await loadStatus();
+            } else {
+                showAlert('danger', json.message || 'Não foi possível remover.');
+            }
+        } catch (e) {
+            showAlert('danger', 'Erro ao remover credenciais.');
+        } finally {
+            removeBtn.disabled = false;
+        }
+    });
+
+    loadStatus();
+
+    // Tokens técnicos (sentido oposto ao card acima: token que o sistema
+    // de Certificados usa para consultar ESTE tenant no SindG). Reaproveita
+    // escapeHtml/dateLabel já definidos acima nesta mesma IIFE.
+    const TOKEN_STATUS_BADGE = { 1: '<span class="badge bg-green-lt">Ativo</span>', 0: '<span class="badge bg-red-lt">Revogado</span>' };
+
+    const tokenAlertBox   = document.getElementById('sindgTokenAlert');
+    const tokenRevealBox  = document.getElementById('sindgTokenRevealBox');
+    const tokenRevealField = document.getElementById('sindgTokenRevealField');
+    const tokenNewBtn     = document.getElementById('sindgTokenNewBtn');
+    const tokenNewForm    = document.getElementById('sindgTokenNewForm');
+    const tokenNameInput  = document.getElementById('sindgTokenName');
+    const tokenExpiresInput = document.getElementById('sindgTokenExpiresAt');
+    const tokenRateLimitInput = document.getElementById('sindgTokenRateLimit');
+    const tokenCreateBtn  = document.getElementById('sindgTokenCreateBtn');
+    const tokenCancelBtn  = document.getElementById('sindgTokenCancelBtn');
+    const tokenCopyBtn    = document.getElementById('sindgTokenCopyBtn');
+    const tokenRevealDismissBtn = document.getElementById('sindgTokenRevealDismiss');
+    const tokenTableBody  = document.getElementById('sindgTokenTableBody');
+
+    function showTokenAlert(kind, message) {
+        tokenAlertBox.className = 'alert alert-' + kind + ' mb-3';
+        tokenAlertBox.textContent = message;
+    }
+
+    function hideTokenAlert() {
+        tokenAlertBox.className = 'alert d-none mb-3';
+        tokenAlertBox.textContent = '';
+    }
+
+    function revealToken(token) {
+        tokenRevealField.value = token;
+        tokenRevealBox.classList.remove('d-none');
+    }
+
+    async function loadTokens() {
+        tokenTableBody.innerHTML = '<tr><td colspan="6" class="text-muted">Carregando...</td></tr>';
+        try {
+            const res = await fetch('/api/configuracoes/sindg-certificates/tokens');
+            const json = await res.json();
+            if (!json.success) {
+                tokenTableBody.innerHTML = '<tr><td colspan="6" class="text-danger">Não foi possível carregar os tokens.</td></tr>';
+                return;
+            }
+            const tokens = Array.isArray(json.data) ? json.data : [];
+            tokenTableBody.innerHTML = tokens.length > 0 ? tokens.map((t) => `
+                <tr>
+                    <td>${escapeHtml(t.name)}</td>
+                    <td>${TOKEN_STATUS_BADGE[Number(t.status)] || ''}</td>
+                    <td><code>${escapeHtml(t.token_prefix || '-')}</code></td>
+                    <td>${dateLabel(t.expires_at)}</td>
+                    <td>${dateLabel(t.last_used_at)}</td>
+                    <td class="text-end text-nowrap">
+                        <button type="button" class="btn btn-sm btn-outline-secondary sindg-token-rotate" data-id="${t.id}">Rotacionar</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger sindg-token-revoke" data-id="${t.id}" ${Number(t.status) === 1 ? '' : 'disabled'}>Revogar</button>
+                    </td>
+                </tr>
+            `).join('') : '<tr><td colspan="6" class="text-muted">Nenhum token criado ainda.</td></tr>';
+            bindTokenRowActions();
+        } catch (e) {
+            tokenTableBody.innerHTML = '<tr><td colspan="6" class="text-danger">Erro ao carregar os tokens.</td></tr>';
+        }
+    }
+
+    function bindTokenRowActions() {
+        tokenTableBody.querySelectorAll('.sindg-token-rotate').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const id = btn.dataset.id;
+                btn.disabled = true;
+                try {
+                    const res = await fetch(`/api/configuracoes/sindg-certificates/tokens/rotate?token_id=${id}`, { method: 'POST' });
+                    const json = await res.json();
+                    showTokenAlert(json.success ? 'success' : 'danger', json.message || (json.success ? 'Token rotacionado.' : 'Não foi possível rotacionar.'));
+                    if (json.success) {
+                        revealToken(json.data?.token || '');
+                        await loadTokens();
+                    }
+                } catch (e) {
+                    showTokenAlert('danger', 'Erro ao rotacionar token.');
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+        });
+
+        tokenTableBody.querySelectorAll('.sindg-token-revoke').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                if (!confirm('Revogar este token? O sistema de Certificados deixará de conseguir consultar este sindicato imediatamente.')) {
+                    return;
+                }
+                const id = btn.dataset.id;
+                btn.disabled = true;
+                try {
+                    const res = await fetch(`/api/configuracoes/sindg-certificates/tokens/revoke?token_id=${id}`, { method: 'POST' });
+                    const json = await res.json();
+                    showTokenAlert(json.success ? 'success' : 'danger', json.message || (json.success ? 'Token revogado.' : 'Não foi possível revogar.'));
+                    if (json.success) await loadTokens();
+                } catch (e) {
+                    showTokenAlert('danger', 'Erro ao revogar token.');
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+        });
+    }
+
+    tokenNewBtn.addEventListener('click', () => {
+        hideTokenAlert();
+        tokenRevealBox.classList.add('d-none');
+        tokenNameInput.value = 'Sistema de Certificados';
+        tokenExpiresInput.value = '';
+        tokenRateLimitInput.value = '';
+        tokenNewForm.classList.remove('d-none');
+    });
+
+    tokenCancelBtn.addEventListener('click', () => {
+        tokenNewForm.classList.add('d-none');
+    });
+
+    tokenCreateBtn.addEventListener('click', async () => {
+        hideTokenAlert();
+        tokenCreateBtn.disabled = true;
+        tokenCreateBtn.textContent = 'Criando...';
+        try {
+            const res = await fetch('/api/configuracoes/sindg-certificates/tokens', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: tokenNameInput.value.trim(),
+                    expires_at: tokenExpiresInput.value,
+                    rate_limit_max_requests: tokenRateLimitInput.value,
+                }),
+            });
+            const json = await res.json();
+            showTokenAlert(json.success ? 'success' : 'danger', json.message || (json.success ? 'Token criado.' : 'Não foi possível criar o token.'));
+            if (json.success) {
+                tokenNewForm.classList.add('d-none');
+                revealToken(json.data?.token || '');
+                await loadTokens();
+            }
+        } catch (e) {
+            showTokenAlert('danger', 'Erro ao criar token.');
+        } finally {
+            tokenCreateBtn.disabled = false;
+            tokenCreateBtn.textContent = 'Criar';
+        }
+    });
+
+    tokenCopyBtn.addEventListener('click', () => {
+        navigator.clipboard?.writeText(tokenRevealField.value)
+            .then(() => showTokenAlert('success', 'Token copiado.'))
+            .catch(() => showTokenAlert('danger', 'Não foi possível copiar automaticamente. Selecione o campo e copie manualmente.'));
+    });
+
+    tokenRevealDismissBtn.addEventListener('click', () => {
+        tokenRevealBox.classList.add('d-none');
+        tokenRevealField.value = '';
+    });
+
+    loadTokens();
+}());
+</script>
+<?php endif; ?>

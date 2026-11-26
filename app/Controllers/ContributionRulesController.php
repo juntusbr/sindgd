@@ -7,6 +7,7 @@ namespace App\Controllers;
 use App\Core\Database;
 use App\Core\Logger;
 use App\Security\Permissions;
+use App\Services\ContributionRateOverlapService;
 use OpenApi\Attributes as OA;
 use PDO;
 use PDOException;
@@ -47,7 +48,7 @@ final class ContributionRulesController extends Controller
                     contribution_types.fine_percent, contribution_types.monthly_interest_percent,
                     contribution_types.instruction_1, contribution_types.instruction_2,
                     contribution_types.instruction_3, contribution_types.instruction_4,
-                    contribution_types.is_required_for_certificate, contribution_types.status,
+                    contribution_types.is_required_for_certificate, contribution_types.category, contribution_types.status,
                     bank_accounts.number AS bank_account_number,
                     bank_accounts.digit AS bank_account_digit,
                     bank_accounts.purpose AS bank_account_purpose,
@@ -165,6 +166,7 @@ final class ContributionRulesController extends Controller
         $instruction3 = $this->nullableText($payload['instruction_3'] ?? '', 80);
         $instruction4 = $this->nullableText($payload['instruction_4'] ?? '', 80);
         $required = !empty($payload['is_required_for_certificate']) ? 1 : 0;
+        $category = $this->sanitizeCategory($payload['category'] ?? '');
         $regimeIds = $this->normalizeIntList($payload['regime_ids'] ?? []);
         $companySizeIds = $this->normalizeIntList($payload['company_size_ids'] ?? []);
         $applyToCompanies = $this->bulkApplyMode($payload['apply_to_companies'] ?? 'none');
@@ -182,12 +184,12 @@ final class ContributionRulesController extends Controller
                     (tenant_id, description, bank_account_id, periodicity, calculation_strategy,
                      include_bank_fee, fine_percent, monthly_interest_percent,
                      instruction_1, instruction_2, instruction_3, instruction_4,
-                     is_required_for_certificate)
+                     is_required_for_certificate, category)
                  VALUES
                     (:tenant_id, :description, :bank_account_id, :periodicity, :calculation_strategy,
                      :include_bank_fee, :fine_percent, :monthly_interest_percent,
                      :instruction_1, :instruction_2, :instruction_3, :instruction_4,
-                     :is_required_for_certificate)'
+                     :is_required_for_certificate, :category)'
             );
             $statement->execute([
                 'tenant_id' => $tenantId,
@@ -203,6 +205,7 @@ final class ContributionRulesController extends Controller
                 'instruction_3' => $instruction3,
                 'instruction_4' => $instruction4,
                 'is_required_for_certificate' => $required,
+                'category' => $category,
             ]);
             $id = (int) $pdo->lastInsertId();
             $this->syncTypeRelations($pdo, $id, $tenantId, $regimeIds, $companySizeIds);
@@ -230,6 +233,7 @@ final class ContributionRulesController extends Controller
             'instruction_3' => $instruction3,
             'instruction_4' => $instruction4,
             'is_required_for_certificate' => $required,
+            'category' => $category,
             'regime_ids' => $regimeIds,
             'company_size_ids' => $companySizeIds,
             'apply_to_companies' => $applyToCompanies,
@@ -311,6 +315,7 @@ final class ContributionRulesController extends Controller
         $instruction3 = $this->nullableText($payload['instruction_3'] ?? '', 80);
         $instruction4 = $this->nullableText($payload['instruction_4'] ?? '', 80);
         $required = !empty($payload['is_required_for_certificate']) ? 1 : 0;
+        $category = $this->sanitizeCategory($payload['category'] ?? '');
         $regimeIds = $this->normalizeIntList($payload['regime_ids'] ?? []);
         $companySizeIds = $this->normalizeIntList($payload['company_size_ids'] ?? []);
 
@@ -343,7 +348,8 @@ final class ContributionRulesController extends Controller
                      monthly_interest_percent = :monthly_interest_percent,
                      instruction_1 = :instruction_1, instruction_2 = :instruction_2,
                      instruction_3 = :instruction_3, instruction_4 = :instruction_4,
-                     is_required_for_certificate = :is_required_for_certificate
+                     is_required_for_certificate = :is_required_for_certificate,
+                     category = :category
                  WHERE id = :id AND tenant_id = :tenant_id'
             )->execute([
                 'description' => $description,
@@ -358,6 +364,7 @@ final class ContributionRulesController extends Controller
                 'instruction_3' => $instruction3,
                 'instruction_4' => $instruction4,
                 'is_required_for_certificate' => $required,
+                'category' => $category,
                 'id' => $id,
                 'tenant_id' => $tenantId,
             ]);
@@ -382,6 +389,7 @@ final class ContributionRulesController extends Controller
             'instruction_3' => $instruction3,
             'instruction_4' => $instruction4,
             'is_required_for_certificate' => $required,
+            'category' => $category,
             'regime_ids' => $regimeIds,
             'company_size_ids' => $companySizeIds,
         ];
@@ -594,10 +602,15 @@ final class ContributionRulesController extends Controller
                     contribution_rates.row_description, contribution_rates.status,
                     contribution_types.description AS contribution_type_description,
                     contribution_types.calculation_strategy,
+                    company_sizes.acronym AS company_size_acronym,
+                    company_sizes.name AS company_size_name,
+                    company_sizes.display_order AS company_size_display_order,
                     COUNT(boletos.id) AS boletos_count
              FROM contribution_rates
              INNER JOIN contribution_types ON contribution_types.id = contribution_rates.contribution_type_id
                 AND contribution_types.tenant_id = contribution_rates.tenant_id
+             LEFT JOIN company_sizes ON company_sizes.id = contribution_rates.company_size_id
+                AND company_sizes.tenant_id = contribution_rates.tenant_id
              LEFT JOIN boletos ON boletos.contribution_rate_id = contribution_rates.id
                 AND boletos.tenant_id = contribution_rates.tenant_id
              WHERE contribution_rates.tenant_id = :tenant_id
@@ -608,9 +621,13 @@ final class ContributionRulesController extends Controller
                     contribution_rates.max_amount, contribution_rates.version,
                     contribution_rates.decision_date, contribution_rates.standard_due_date,
                     contribution_rates.row_description, contribution_rates.status,
-                    contribution_types.description, contribution_types.calculation_strategy
+                    contribution_types.description, contribution_types.calculation_strategy,
+                    company_sizes.acronym, company_sizes.name, company_sizes.display_order
              ORDER BY contribution_rates.exercise_year DESC, contribution_types.description ASC,
-                      contribution_rates.version DESC, contribution_rates.range_start ASC'
+                      contribution_rates.version DESC,
+                      COALESCE(company_sizes.display_order, 500) ASC,
+                      COALESCE(company_sizes.acronym, company_sizes.name, contribution_rates.row_description, \'\') ASC,
+                      contribution_rates.range_start ASC'
         );
         $tenantId = $this->tenantId($user);
         $statement->execute(['tenant_id' => $tenantId]);
@@ -712,27 +729,30 @@ final class ContributionRulesController extends Controller
             return;
         }
 
-        if ($this->hasOverlappingRate($tenantId, $data)) {
-            $this->respond(false, [], 'Já existe faixa sobreposta para este tipo, exercício e versão.', 409);
+        $pdo = Database::getInstance()->getConnection();
+        $data['version'] = $this->currentActiveRateVersion(
+            $pdo,
+            $tenantId,
+            (int) $data['contribution_type_id'],
+            (int) $data['exercise_year']
+        );
+
+        $overlap = new ContributionRateOverlapService();
+        $overlaps = $overlap->findActiveOverlaps($pdo, $tenantId, $data);
+        if ($overlaps !== []) {
+            $this->respond(
+                false,
+                ['overlapping_rates' => $overlaps],
+                $overlap->message($overlaps, $data['range_start'], $data['range_end']),
+                409
+            );
             return;
         }
 
-        $pdo = Database::getInstance()->getConnection();
         $pdo->beginTransaction();
 
         try {
-            $statement = $pdo->prepare(
-                'INSERT INTO contribution_rates
-                    (tenant_id, contribution_type_id, company_size_id, exercise_year, range_start, range_end,
-                     aliquot, add_amount, min_amount, max_amount, version,
-                     decision_date, standard_due_date, row_description)
-                 VALUES
-                    (:tenant_id, :contribution_type_id, :company_size_id, :exercise_year, :range_start, :range_end,
-                     :aliquot, :add_amount, :min_amount, :max_amount, :version,
-                     :decision_date, :standard_due_date, :row_description)'
-            );
-            $statement->execute(['tenant_id' => $tenantId] + $data);
-            $id = (int) $pdo->lastInsertId();
+            $id = $this->insertContributionRate($pdo, $tenantId, $data);
             $deactivated = $this->deactivateOlderRateVersions($pdo, $tenantId, $data, $id);
             $pdo->commit();
         } catch (Throwable) {
@@ -754,12 +774,7 @@ final class ContributionRulesController extends Controller
         }
         Logger::write('Linha CCT criada', 'INFO', ['id' => $id, 'older_versions_deactivated' => $deactivated] + $new);
 
-        $message = 'Linha CCT cadastrada com sucesso.';
-        if ($deactivated > 0) {
-            $message .= sprintf(' %d linha(s) de versão anterior foram inativadas automaticamente.', $deactivated);
-        }
-
-        $this->respond(true, ['id' => $id, 'older_versions_deactivated' => $deactivated], $message, 201);
+        $this->respond(true, ['id' => $id, 'older_versions_deactivated' => $deactivated], 'Linha CCT cadastrada com sucesso.', 201);
     }
 
     #[OA\Put(
@@ -819,11 +834,6 @@ final class ContributionRulesController extends Controller
             return;
         }
 
-        if ($this->isRateInUse($id, $tenantId)) {
-            $this->respond(false, [], 'Linha CCT em uso deve ser versionada, não editada.', 409);
-            return;
-        }
-
         $old = $this->fetchOne('contribution_rates', $id, $tenantId);
 
         if ($old === null) {
@@ -832,17 +842,45 @@ final class ContributionRulesController extends Controller
         }
 
         $data = $this->normalizeRatePayload($this->jsonPayload());
+        $type = $this->fetchOne('contribution_types', (int) $data['contribution_type_id'], $tenantId);
+        $isFixed = ($type['calculation_strategy'] ?? 'progressive') === 'fixed_by_size';
+        if (!$isFixed) {
+            $data['company_size_id'] = $this->nullableInt($old['company_size_id'] ?? null);
+        }
+
+        if (!$this->rateIdentityMatches($old, $data)) {
+            $this->respond(false, [], 'Tipo, exercício e porte não podem ser alterados na edição.', 422);
+            return;
+        }
+
+        $data['contribution_type_id'] = (int) $old['contribution_type_id'];
+        $data['exercise_year'] = (int) $old['exercise_year'];
+        $data['company_size_id'] = $this->nullableInt($old['company_size_id'] ?? null);
+        $data['version'] = (int) $old['version'];
 
         if (!$this->validateRatePayload($tenantId, $data)) {
             return;
         }
 
-        if ($this->hasOverlappingRate($tenantId, $data, $id)) {
-            $this->respond(false, [], 'Já existe faixa sobreposta para este tipo, exercício e versão.', 409);
+        if ($this->isRateInUse($id, $tenantId)) {
+            $this->saveUsedRateByCopyingVersion($tenantId, $id, $old, $data);
             return;
         }
 
         $pdo = Database::getInstance()->getConnection();
+        $overlap = new ContributionRateOverlapService();
+        $overlaps = $overlap->findActiveOverlaps($pdo, $tenantId, $data, $id);
+        $boundaryUnchanged = $this->rateBoundaryUnchanged($old, $data);
+        if ($overlaps !== [] && !$boundaryUnchanged) {
+            $this->respond(
+                false,
+                ['overlapping_rates' => $overlaps],
+                $overlap->message($overlaps, $data['range_start'], $data['range_end']),
+                409
+            );
+            return;
+        }
+
         $pdo->beginTransaction();
 
         try {
@@ -856,32 +894,104 @@ final class ContributionRulesController extends Controller
                      row_description = :row_description
                  WHERE id = :id AND tenant_id = :tenant_id'
             )->execute(['id' => $id, 'tenant_id' => $tenantId] + $data);
-            $deactivated = $this->deactivateOlderRateVersions($pdo, $tenantId, $data, $id);
             $pdo->commit();
         } catch (Throwable) {
-            $pdo->rollBack();
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             $this->respond(false, [], 'Não foi possível atualizar a linha CCT.', 422);
             return;
         }
 
         $this->auditLog('UPDATE', 'contribution_rates', $id, $old, $data, $tenantId);
-        if ($deactivated > 0) {
-            $this->auditLog('CCT_OLDER_VERSIONS_DEACTIVATED', 'contribution_rates', $id, [], [
-                'tenant_id' => $tenantId,
-                'contribution_type_id' => (int) $data['contribution_type_id'],
-                'exercise_year' => (int) $data['exercise_year'],
-                'active_version' => (int) $data['version'],
-                'deactivated_count' => $deactivated,
-            ], $tenantId);
-        }
-        Logger::write('Linha CCT atualizada', 'INFO', ['id' => $id, 'tenant_id' => $tenantId, 'older_versions_deactivated' => $deactivated] + $data);
+        Logger::write('Linha CCT atualizada', 'INFO', ['id' => $id, 'tenant_id' => $tenantId] + $data);
 
         $message = 'Linha CCT atualizada com sucesso.';
-        if ($deactivated > 0) {
-            $message .= sprintf(' %d linha(s) de versão anterior foram inativadas automaticamente.', $deactivated);
+        $response = [];
+        if ($overlaps !== [] && $boundaryUnchanged) {
+            $message .= ' ' . $overlap->boundaryWarning($overlaps);
+            $response['overlapping_rates'] = $overlaps;
+            $response['boundary_still_crossed'] = true;
         }
 
-        $this->respond(true, ['older_versions_deactivated' => $deactivated], $message);
+        $this->respond(true, $response, $message);
+    }
+
+    #[OA\Patch(
+        path: '/api/contribution-rates/description',
+        operationId: 'contributionRatesDescriptionUpdate',
+        summary: 'Corrigir somente a descricao impressa de uma linha CCT',
+        tags: ['Tipos de Contribuicao'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'row_description', type: 'string', nullable: true),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Descricao impressa atualizada.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Faixa nao encontrada.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function ratesDescriptionUpdate(array $params): void
+    {
+        $user = $this->requireRatesManage(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $id = $this->resolveId($params);
+        $tenantId = $this->tenantId($user);
+
+        if ($id === 0) {
+            $this->respond(false, [], 'ID inválido.', 422);
+            return;
+        }
+
+        $old = $this->fetchOne('contribution_rates', $id, $tenantId);
+
+        if ($old === null) {
+            $this->respond(false, [], 'Linha CCT não encontrada.', 404);
+            return;
+        }
+
+        $payload = $this->jsonPayload();
+        $description = $this->nullableText($payload['row_description'] ?? '', 150);
+
+        Database::getInstance()->getConnection()->prepare(
+            'UPDATE contribution_rates
+             SET row_description = :row_description
+             WHERE id = :id AND tenant_id = :tenant_id'
+        )->execute([
+            'row_description' => $description,
+            'id' => $id,
+            'tenant_id' => $tenantId,
+        ]);
+
+        $new = ['row_description' => $description];
+        $this->auditLog('UPDATE_RATE_PRINT_DESCRIPTION', 'contribution_rates', $id, [
+            'row_description' => $old['row_description'] ?? null,
+        ], $new, $tenantId);
+        Logger::write('Descrição impressa da linha CCT atualizada', 'INFO', [
+            'id' => $id,
+            'tenant_id' => $tenantId,
+            'in_use' => $this->isRateInUse($id, $tenantId),
+        ] + $new);
+
+        $this->respond(true, $new, 'Descrição impressa atualizada com sucesso.');
     }
 
     #[OA\Patch(
@@ -1090,7 +1200,8 @@ final class ContributionRulesController extends Controller
                     contribution_rates.row_description,
                     contribution_rates.status,
                     company_sizes.acronym AS company_size_acronym,
-                    company_sizes.name AS company_size_name
+                    company_sizes.name AS company_size_name,
+                    company_sizes.display_order AS company_size_display_order
              FROM contribution_rates
              LEFT JOIN company_sizes ON company_sizes.id = contribution_rates.company_size_id
                 AND company_sizes.tenant_id = contribution_rates.tenant_id
@@ -1099,6 +1210,7 @@ final class ContributionRulesController extends Controller
              ORDER BY contribution_rates.exercise_year DESC,
                       contribution_rates.version DESC,
                       contribution_rates.status DESC,
+                      COALESCE(company_sizes.display_order, 500) ASC,
                       COALESCE(company_sizes.acronym, company_sizes.name, contribution_rates.row_description, \'\') ASC,
                       contribution_rates.range_start ASC
              LIMIT 80'
@@ -1410,34 +1522,274 @@ final class ContributionRulesController extends Controller
         return true;
     }
 
-    private function hasOverlappingRate(int $tenantId, array $data, int $ignoreId = 0): bool
+    /**
+     * Linha com boleto não é alterada. A coorte ativa da mesma versão é copiada;
+     * a linha editada entra com o payload novo. A versão anterior só sai depois da cópia.
+     *
+     * @param array<string, mixed> $old
+     * @param array<string, mixed> $data
+     */
+    private function saveUsedRateByCopyingVersion(int $tenantId, int $id, array $old, array $data): void
     {
-        $end = $data['range_end'] ?? null;
-        $companySizeId = $data['company_size_id'] ?? null;
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT COUNT(*)
+        $pdo = Database::getInstance()->getConnection();
+        $overlap = new ContributionRateOverlapService();
+        $boundaryUnchanged = $this->rateBoundaryUnchanged($old, $data);
+        $typeId = (int) $old['contribution_type_id'];
+        $year = (int) $old['exercise_year'];
+        $sourceVersion = (int) $old['version'];
+        $inherited = [];
+        $newId = 0;
+        $deactivated = 0;
+        $edited = $data;
+
+        $pdo->beginTransaction();
+
+        try {
+            $locked = $pdo->prepare(
+                'SELECT status FROM contribution_rates WHERE id = :id AND tenant_id = :tenant_id FOR UPDATE'
+            );
+            $locked->execute(['id' => $id, 'tenant_id' => $tenantId]);
+            $lockedStatus = $locked->fetchColumn();
+            if ($lockedStatus === false || (int) $lockedStatus !== 1) {
+                $pdo->rollBack();
+                $this->respond(false, [], 'Linha CCT já foi atualizada. Recarregue a tabela.', 409);
+                return;
+            }
+
+            $pdo->prepare(
+                'SELECT id FROM contribution_rates
+                 WHERE tenant_id = :tenant_id
+                    AND contribution_type_id = :contribution_type_id
+                    AND exercise_year = :exercise_year
+                    AND version = :version
+                    AND status = 1
+                 FOR UPDATE'
+            )->execute([
+                'tenant_id' => $tenantId,
+                'contribution_type_id' => $typeId,
+                'exercise_year' => $year,
+                'version' => $sourceVersion,
+            ]);
+
+            $cohort = $this->activeRateCohort($pdo, $tenantId, $typeId, $year, $sourceVersion);
+            $newVersion = $this->nextRateVersion($pdo, $tenantId, $typeId, $year);
+            $siblings = [];
+            foreach ($cohort as $row) {
+                if ((int) $row['id'] === $id) {
+                    continue;
+                }
+                $siblings[] = $row;
+            }
+
+            $edited['contribution_type_id'] = $typeId;
+            $edited['exercise_year'] = $year;
+            $edited['company_size_id'] = $this->nullableInt($old['company_size_id'] ?? null);
+            $edited['version'] = $newVersion;
+
+            $inherited = $overlap->overlapsAmong($edited, $siblings);
+            if (!$boundaryUnchanged && $inherited !== []) {
+                $pdo->rollBack();
+                $this->respond(
+                    false,
+                    ['overlapping_rates' => $inherited],
+                    $overlap->message($inherited, $edited['range_start'], $edited['range_end']),
+                    409
+                );
+                return;
+            }
+
+            foreach ($siblings as $row) {
+                $copy = $row;
+                $copy['version'] = $newVersion;
+                $this->insertContributionRate($pdo, $tenantId, $copy);
+            }
+            $newId = $this->insertContributionRate($pdo, $tenantId, $edited);
+            $deactivated = $this->deactivateOlderRateVersions($pdo, $tenantId, $edited, $newId);
+            $pdo->commit();
+        } catch (Throwable) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $this->respond(false, [], 'Não foi possível atualizar a linha CCT.', 422);
+            return;
+        }
+
+        $this->auditLog('CREATE', 'contribution_rates', $newId, [], [
+            'source_rate_id' => $id,
+        ] + $edited, $tenantId);
+        if ($deactivated > 0) {
+            $this->auditLog('CCT_OLDER_VERSIONS_DEACTIVATED', 'contribution_rates', $newId, [], [
+                'tenant_id' => $tenantId,
+                'contribution_type_id' => $typeId,
+                'exercise_year' => $year,
+                'active_version' => (int) $edited['version'],
+                'deactivated_count' => $deactivated,
+                'source_rate_id' => $id,
+            ], $tenantId);
+        }
+        Logger::write('Linha CCT atualizada', 'INFO', [
+            'id' => $newId,
+            'source_rate_id' => $id,
+            'tenant_id' => $tenantId,
+            'older_versions_deactivated' => $deactivated,
+        ] + $edited);
+
+        $message = 'Linha CCT atualizada com sucesso.';
+        $response = ['id' => $newId];
+        if ($boundaryUnchanged && $inherited !== []) {
+            $message .= ' ' . $overlap->boundaryWarning($inherited);
+            $response['overlapping_rates'] = $inherited;
+            $response['boundary_still_crossed'] = true;
+        }
+
+        $this->respond(true, $response, $message);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function insertContributionRate(PDO $pdo, int $tenantId, array $data): int
+    {
+        $pdo->prepare(
+            'INSERT INTO contribution_rates
+                (tenant_id, contribution_type_id, company_size_id, exercise_year, range_start, range_end,
+                 aliquot, add_amount, min_amount, max_amount, version,
+                 decision_date, standard_due_date, row_description, status)
+             VALUES
+                (:tenant_id, :contribution_type_id, :company_size_id, :exercise_year, :range_start, :range_end,
+                 :aliquot, :add_amount, :min_amount, :max_amount, :version,
+                 :decision_date, :standard_due_date, :row_description, 1)'
+        )->execute([
+            'tenant_id' => $tenantId,
+            'contribution_type_id' => (int) $data['contribution_type_id'],
+            'company_size_id' => $this->nullableInt($data['company_size_id'] ?? null),
+            'exercise_year' => (int) $data['exercise_year'],
+            'range_start' => $data['range_start'],
+            'range_end' => ($data['range_end'] ?? null) === '' ? null : ($data['range_end'] ?? null),
+            'aliquot' => $data['aliquot'],
+            'add_amount' => $data['add_amount'],
+            'min_amount' => $data['min_amount'],
+            'max_amount' => ($data['max_amount'] ?? null) === '' ? null : ($data['max_amount'] ?? null),
+            'version' => (int) $data['version'],
+            'decision_date' => $data['decision_date'] ?? null,
+            'standard_due_date' => $data['standard_due_date'] ?? null,
+            'row_description' => $data['row_description'] ?? null,
+        ]);
+
+        return (int) $pdo->lastInsertId();
+    }
+
+    private function currentActiveRateVersion(PDO $pdo, int $tenantId, int $typeId, int $year): int
+    {
+        $statement = $pdo->prepare(
+            'SELECT COALESCE(MAX(version), 0)
              FROM contribution_rates
              WHERE tenant_id = :tenant_id
                 AND contribution_type_id = :contribution_type_id
                 AND exercise_year = :exercise_year
-                AND version = :version
-                AND id <> :ignore_id
-                AND (company_size_id <=> :company_size_id)
-                AND range_start <= :new_end
-                AND COALESCE(range_end, 999999999999.99) >= :new_start'
+                AND status = 1'
         );
         $statement->execute([
             'tenant_id' => $tenantId,
-            'contribution_type_id' => $data['contribution_type_id'],
-            'exercise_year' => $data['exercise_year'],
-            'version' => $data['version'],
-            'ignore_id' => $ignoreId,
-            'company_size_id' => $companySizeId,
-            'new_start' => $data['range_start'],
-            'new_end' => $end ?? 999999999999.99,
+            'contribution_type_id' => $typeId,
+            'exercise_year' => $year,
+        ]);
+        $max = (int) $statement->fetchColumn();
+
+        return $max > 0 ? $max : 1;
+    }
+
+    private function nextRateVersion(PDO $pdo, int $tenantId, int $typeId, int $year): int
+    {
+        $statement = $pdo->prepare(
+            'SELECT COALESCE(MAX(version), 0) + 1
+             FROM contribution_rates
+             WHERE tenant_id = :tenant_id
+                AND contribution_type_id = :contribution_type_id
+                AND exercise_year = :exercise_year'
+        );
+        $statement->execute([
+            'tenant_id' => $tenantId,
+            'contribution_type_id' => $typeId,
+            'exercise_year' => $year,
         ]);
 
-        return (int) $statement->fetchColumn() > 0;
+        return max(1, (int) $statement->fetchColumn());
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function activeRateCohort(PDO $pdo, int $tenantId, int $typeId, int $year, int $version): array
+    {
+        $statement = $pdo->prepare(
+            'SELECT contribution_rates.*,
+                    contribution_types.description AS contribution_type_description,
+                    company_sizes.acronym AS company_size_acronym,
+                    company_sizes.name AS company_size_name
+             FROM contribution_rates
+             INNER JOIN contribution_types ON contribution_types.id = contribution_rates.contribution_type_id
+                AND contribution_types.tenant_id = contribution_rates.tenant_id
+             LEFT JOIN company_sizes ON company_sizes.id = contribution_rates.company_size_id
+                AND company_sizes.tenant_id = contribution_rates.tenant_id
+             WHERE contribution_rates.tenant_id = :tenant_id
+                AND contribution_rates.contribution_type_id = :contribution_type_id
+                AND contribution_rates.exercise_year = :exercise_year
+                AND contribution_rates.version = :version
+                AND contribution_rates.status = 1
+             ORDER BY contribution_rates.id ASC'
+        );
+        $statement->execute([
+            'tenant_id' => $tenantId,
+            'contribution_type_id' => $typeId,
+            'exercise_year' => $year,
+            'version' => $version,
+        ]);
+
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * @param array<string, mixed> $old
+     * @param array<string, mixed> $data
+     */
+    private function rateIdentityMatches(array $old, array $data): bool
+    {
+        return (int) $old['contribution_type_id'] === (int) $data['contribution_type_id']
+            && (int) $old['exercise_year'] === (int) $data['exercise_year']
+            && $this->nullableInt($old['company_size_id'] ?? null) === $this->nullableInt($data['company_size_id'] ?? null);
+    }
+
+    /**
+     * @param array<string, mixed> $old
+     * @param array<string, mixed> $data
+     */
+    private function rateBoundaryUnchanged(array $old, array $data): bool
+    {
+        return $this->rateIdentityMatches($old, $data)
+            && (int) $old['version'] === (int) $data['version']
+            && $this->moneyToCents($old['range_start']) === $this->moneyToCents($data['range_start'])
+            && $this->sameNullableCents($old['range_end'] ?? null, $data['range_end'] ?? null);
+    }
+
+    private function nullableInt(mixed $value): ?int
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        return (int) $value;
+    }
+
+    private function sameNullableCents(mixed $left, mixed $right): bool
+    {
+        $leftOpen = $left === null || $left === '';
+        $rightOpen = $right === null || $right === '';
+        if ($leftOpen || $rightOpen) {
+            return $leftOpen && $rightOpen;
+        }
+
+        return $this->moneyToCents($left) === $this->moneyToCents($right);
     }
 
     /**
@@ -1611,6 +1963,25 @@ final class ContributionRulesController extends Controller
             return;
         }
 
+        if ($table === 'contribution_rates' && $status === 1 && (int) $record['status'] !== 1) {
+            $overlap = new ContributionRateOverlapService();
+            $overlaps = $overlap->findActiveOverlaps(
+                Database::getInstance()->getConnection(),
+                $tenantId,
+                $record,
+                $id
+            );
+            if ($overlaps !== []) {
+                $this->respond(
+                    false,
+                    ['overlapping_rates' => $overlaps],
+                    $overlap->message($overlaps, $record['range_start'], $record['range_end']),
+                    409
+                );
+                return;
+            }
+        }
+
         Database::getInstance()->getConnection()->prepare(
             "UPDATE {$table} SET status = :status WHERE id = :id AND tenant_id = :tenant_id"
         )->execute(['status' => $status, 'id' => $id, 'tenant_id' => $tenantId]);
@@ -1637,23 +2008,23 @@ final class ContributionRulesController extends Controller
 
         try {
             Database::getInstance()->getConnection()->prepare(
-                "DELETE FROM {$table} WHERE id = :id AND tenant_id = :tenant_id"
+                "UPDATE {$table} SET status = 0 WHERE id = :id AND tenant_id = :tenant_id"
             )->execute(['id' => $id, 'tenant_id' => $tenantId]);
         } catch (PDOException $e) {
             if (str_starts_with($e->getCode(), '23')) {
-                $this->respond(false, [], 'Não é possível excluir: registro está vinculado a outros cadastros.', 409);
+                $this->respond(false, [], 'Não é possível inativar: registro está vinculado a outros cadastros.', 409);
                 return;
             }
 
-            Logger::write('Erro ao excluir regra de contribuição', 'ERROR', ['table' => $table, 'id' => $id, 'error' => $e->getMessage()]);
-            $this->respond(false, [], 'Erro ao excluir o registro.', 500);
+            Logger::write('Erro ao inativar regra de contribuição', 'ERROR', ['table' => $table, 'id' => $id, 'error' => $e->getMessage()]);
+            $this->respond(false, [], 'Erro ao inativar o registro.', 500);
             return;
         }
 
-        $this->auditLog('DELETE', $table, $id, $record, [], $tenantId);
-        Logger::write('Regra de contribuição excluída', 'INFO', ['table' => $table, 'id' => $id, 'tenant_id' => $tenantId]);
+        $this->auditLog('STATUS_CHANGE', $table, $id, ['status' => (int) ($record['status'] ?? 1)], ['status' => 0], $tenantId);
+        Logger::write('Regra de contribuição inativada', 'INFO', ['table' => $table, 'id' => $id, 'tenant_id' => $tenantId]);
 
-        $this->respond(true, [], 'Registro excluído com sucesso.');
+        $this->respond(true, [], 'Registro inativado com sucesso.');
     }
 
     private function activeBankAccounts(int $tenantId): array
@@ -1694,7 +2065,10 @@ final class ContributionRulesController extends Controller
     private function activeCompanySizes(int $tenantId): array
     {
         $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, acronym, name FROM company_sizes WHERE tenant_id = :tenant_id AND status = 1 ORDER BY acronym ASC, name ASC'
+            'SELECT id, acronym, name, display_order
+             FROM company_sizes
+             WHERE tenant_id = :tenant_id AND status = 1
+             ORDER BY display_order ASC, acronym ASC, name ASC'
         );
         $statement->execute(['tenant_id' => $tenantId]);
 
@@ -1829,6 +2203,7 @@ final class ContributionRulesController extends Controller
             return false;
         }
 
+        // Soft delete não libera a faixa: a linha continua contando como uso.
         $statement = Database::getInstance()->getConnection()->prepare(
             'SELECT COUNT(*)
              FROM boletos
@@ -1846,5 +2221,11 @@ final class ContributionRulesController extends Controller
     private function sanitizeStrategy(string $value): string
     {
         return in_array($value, ['progressive', 'fixed_by_size'], true) ? $value : 'progressive';
+    }
+
+    private function sanitizeCategory(mixed $value): ?string
+    {
+        $v = trim((string) ($value ?? ''));
+        return in_array($v, ['sindical', 'patronal', 'outro'], true) ? $v : null;
     }
 }

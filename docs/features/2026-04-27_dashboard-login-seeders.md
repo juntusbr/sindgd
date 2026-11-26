@@ -17,8 +17,9 @@ Tenant:
 - `Sincomercio Araraquara`
 
 Usuarios:
-- Super Admin: `superadmin@sincomercio.test` / `Super@123456`
-- Admin Sindicato: `admin@sincomercioararaquara.test` / `Admin@123456`
+- Super Admin de demonstração: `superadmin@sincomercio.test`; a senha deve ser fornecida fora do repositório por `SINDG_SEED_SUPER_ADMIN_PASSWORD`.
+- Admin Sindicato de demonstração: `admin@sincomercioararaquara.test`; a senha deve ser fornecida fora do repositório por `SINDG_SEED_TENANT_ADMIN_PASSWORD`.
+- O seeder falha fechado fora de `APP_ENV=development`, exige `SINDG_ALLOW_DEMO_SEEDING=true` e recebe também a senha do operador por `SINDG_SEED_TENANT_OPERATOR_PASSWORD`.
 
 Contribuintes:
 - Aurora Modas Comercio Ltda: Simples Nacional.
@@ -30,7 +31,7 @@ As senhas sao geradas com `password_hash`.
 ## Rotas
 - `GET /login/`: tela de login.
 - `POST /auth/login/`: autenticacao JSON.
-- `GET /logout/`: encerra sessao.
+- `POST /logout/`: exige sessão e token CSRF, expira o cookie e encerra a sessão.
 - `GET /app/dashboard/`: dashboard do tenant.
 - `GET /admin/shz/`: dashboard SHZ.
 - `GET /api/dashboard/stats/`: metricas do dashboard.

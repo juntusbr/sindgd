@@ -29,7 +29,7 @@ final class ArrecadacaoController extends Controller
         parameters: [
             new OA\Parameter(name: 'exercise_year',        in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'contribution_type_id', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
-            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled'])),
+            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled', 'voided'])),
             new OA\Parameter(name: 'due_from',             in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'due_to',               in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'paid_from',            in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
@@ -61,7 +61,7 @@ final class ArrecadacaoController extends Controller
             [$where, $params] = $this->whereClause($tenantId, $filters);
             $statement = Database::getInstance()->getConnection()->prepare(
                 "SELECT
-                    SUM(CASE WHEN boletos.status <> 'cancelled' THEN 1 ELSE 0 END) AS boletos_emitidos,
+                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
                     SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
                     SUM(CASE WHEN boletos.status = 'partial' THEN 1 ELSE 0 END) AS boletos_parciais,
                     SUM(CASE WHEN boletos.status = 'open' THEN 1 ELSE 0 END) AS boletos_abertos,
@@ -69,7 +69,7 @@ final class ArrecadacaoController extends Controller
                     SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
                     COUNT(DISTINCT CASE WHEN boletos.status IN ('paid', 'partial') AND COALESCE(boletos.amount_paid, 0) > 0 THEN boletos.company_id END) AS contribuintes_pagantes,
                     COUNT(DISTINCT CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN boletos.company_id END) AS contribuintes_inadimplentes,
-                    SUM(CASE WHEN boletos.status <> 'cancelled' THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
+                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
                     SUM(CASE WHEN boletos.status IN ('paid', 'partial') THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END) AS valor_recebido,
                     SUM(CASE WHEN boletos.status IN ('open', 'partial') THEN GREATEST(boletos.amount_original - COALESCE(boletos.amount_paid, 0), 0) ELSE 0 END) AS valor_em_aberto,
                     SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE()
@@ -97,6 +97,11 @@ final class ArrecadacaoController extends Controller
                 'companies' => $this->companies($tenantId),
                 'accountants' => $this->accountants($tenantId),
                 'cities' => $this->cities($tenantId),
+                // Usado pela aba Balanço para decidir se os campos REPIS
+                // (Protocoladas/Expedidos/Indeferidos) vêm automaticamente
+                // da integração com o sistema de Certificados (via
+                // /api/repis/sindg-balance) ou continuam manuais.
+                'sindg_certificates_active' => $this->sindgCertificatesActive($tenantId),
             ], 'Resumo de arrecadação carregado.');
         } catch (Throwable $exception) {
             $this->logError('Erro ao carregar resumo de arrecadação', $exception);
@@ -113,7 +118,7 @@ final class ArrecadacaoController extends Controller
         parameters: [
             new OA\Parameter(name: 'exercise_year',        in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'contribution_type_id', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
-            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled'])),
+            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled', 'voided'])),
             new OA\Parameter(name: 'due_from',             in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'due_to',               in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'paid_from',            in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
@@ -147,10 +152,10 @@ final class ArrecadacaoController extends Controller
                     contribution_types.id,
                     contribution_types.description,
                     COUNT(*) AS boletos_total,
-                    SUM(CASE WHEN boletos.status <> 'cancelled' THEN 1 ELSE 0 END) AS boletos_emitidos,
+                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
                     SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
                     SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
-                    SUM(CASE WHEN boletos.status <> 'cancelled' THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
+                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
                     SUM(CASE WHEN boletos.status IN ('paid', 'partial') THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END) AS valor_recebido,
                     SUM(CASE WHEN boletos.status IN ('open', 'partial') THEN GREATEST(boletos.amount_original - COALESCE(boletos.amount_paid, 0), 0) ELSE 0 END) AS valor_em_aberto,
                     SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE()
@@ -182,7 +187,7 @@ final class ArrecadacaoController extends Controller
         parameters: [
             new OA\Parameter(name: 'exercise_year',        in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'contribution_type_id', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
-            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled'])),
+            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled', 'voided'])),
             new OA\Parameter(name: 'due_from',             in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'due_to',               in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'paid_from',            in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
@@ -215,12 +220,12 @@ final class ArrecadacaoController extends Controller
                 "SELECT
                     COALESCE(accountants.name, 'Sem escritório') AS label,
                     COUNT(DISTINCT companies.id) AS contribuintes,
-                    SUM(CASE WHEN boletos.status <> 'cancelled' THEN 1 ELSE 0 END) AS boletos_emitidos,
+                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
                     SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
                     SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
                     COUNT(DISTINCT CASE WHEN boletos.status IN ('paid', 'partial') AND COALESCE(boletos.amount_paid, 0) > 0 THEN boletos.company_id END) AS contribuintes_pagantes,
                     COUNT(DISTINCT CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN boletos.company_id END) AS contribuintes_inadimplentes,
-                    SUM(CASE WHEN boletos.status <> 'cancelled' THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
+                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
                     SUM(CASE WHEN boletos.status IN ('paid', 'partial') THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END) AS valor_recebido,
                     SUM(CASE WHEN boletos.status IN ('open', 'partial') THEN GREATEST(boletos.amount_original - COALESCE(boletos.amount_paid, 0), 0) ELSE 0 END) AS valor_em_aberto
                  FROM boletos
@@ -230,6 +235,7 @@ final class ArrecadacaoController extends Controller
                     AND companies.tenant_id = boletos.tenant_id
                  LEFT JOIN accountants ON accountants.id = companies.id_contador
                     AND accountants.tenant_id = companies.tenant_id
+                    AND accountants.deleted_at IS NULL
                  {$where}
                  GROUP BY accountants.id, accountants.name
                  ORDER BY valor_em_aberto DESC, label ASC"
@@ -252,7 +258,7 @@ final class ArrecadacaoController extends Controller
         parameters: [
             new OA\Parameter(name: 'exercise_year',        in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'contribution_type_id', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
-            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled'])),
+            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled', 'voided'])),
             new OA\Parameter(name: 'due_from',             in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'due_to',               in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'paid_from',            in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
@@ -286,12 +292,12 @@ final class ArrecadacaoController extends Controller
                     COALESCE(cities.name, CONCAT('Cidade #', companies.city_id), 'Sem cidade') AS label,
                     COALESCE(cities.uf, '') AS uf,
                     COUNT(DISTINCT companies.id) AS contribuintes,
-                    SUM(CASE WHEN boletos.status <> 'cancelled' THEN 1 ELSE 0 END) AS boletos_emitidos,
+                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
                     SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
                     SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
                     COUNT(DISTINCT CASE WHEN boletos.status IN ('paid', 'partial') AND COALESCE(boletos.amount_paid, 0) > 0 THEN boletos.company_id END) AS contribuintes_pagantes,
                     COUNT(DISTINCT CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN boletos.company_id END) AS contribuintes_inadimplentes,
-                    SUM(CASE WHEN boletos.status <> 'cancelled' THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
+                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
                     SUM(CASE WHEN boletos.status IN ('paid', 'partial') THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END) AS valor_recebido,
                     SUM(CASE WHEN boletos.status IN ('open', 'partial') THEN GREATEST(boletos.amount_original - COALESCE(boletos.amount_paid, 0), 0) ELSE 0 END) AS valor_em_aberto
                  FROM boletos
@@ -391,7 +397,7 @@ final class ArrecadacaoController extends Controller
             new OA\Parameter(name: 'contribution_type_id', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'due_from',             in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'due_to',               in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
-            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled'])),
+            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled', 'voided'])),
             new OA\Parameter(name: 'company_id',           in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'accountant_id',        in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'city_id',              in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
@@ -553,7 +559,7 @@ final class ArrecadacaoController extends Controller
         parameters: [
             new OA\Parameter(name: 'exercise_year',        in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'contribution_type_id', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
-            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled'])),
+            new OA\Parameter(name: 'status',               in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['open', 'paid', 'partial', 'cancelled', 'voided'])),
             new OA\Parameter(name: 'due_from',             in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'due_to',               in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'paid_from',            in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
@@ -691,6 +697,98 @@ final class ArrecadacaoController extends Controller
         } catch (Throwable $exception) {
             $this->logError('Erro ao imprimir painel de arrecadação', $exception);
             $this->printError('Não foi possível gerar a impressão da arrecadação.', 500);
+        }
+    }
+
+    public function collectionBalance(): void
+    {
+        $user = $this->requireAccess(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        try {
+            $tenantId = $this->tenantId($user);
+            $yearA    = max(1900, (int) ($_GET['year_a'] ?? 0));
+            $yearB    = max(1900, (int) ($_GET['year_b'] ?? 0));
+            $typeId   = isset($_GET['contribution_type_id']) && $_GET['contribution_type_id'] !== ''
+                ? (int) $_GET['contribution_type_id'] : null;
+
+            [$summary, $monthly] = $this->collectionBalanceData($tenantId, $yearA, $yearB, $typeId);
+
+            $this->respond(true, [
+                'year_a'  => $yearA,
+                'year_b'  => $yearB,
+                'summary' => $summary,
+                'monthly' => $monthly,
+            ], 'Balanço de arrecadação carregado.');
+        } catch (Throwable $exception) {
+            $this->logError('Erro ao carregar balanço de arrecadação', $exception);
+            $this->respond(false, [], 'Não foi possível carregar o balanço de arrecadação.');
+        }
+    }
+
+    /**
+     * Se a integração deste tenant com o sistema de Certificados
+     * (Direção 2 — Balanço REPIS) está ativa — mesmo dado que
+     * ConfiguracoesController::sindgCertificatesStatus() já expõe na
+     * tela de Configurações. Usado pela aba Balanço de Arrecadação para
+     * decidir se os campos REPIS vêm automaticamente ou continuam
+     * manuais.
+     */
+    private function sindgCertificatesActive(int $tenantId): bool
+    {
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT status FROM sindg_certificates_credentials WHERE tenant_id = :tenant_id LIMIT 1'
+        );
+        $statement->execute(['tenant_id' => $tenantId]);
+
+        return $statement->fetchColumn() === 'active';
+    }
+
+    public function printBalance(): void
+    {
+        $user = $this->requireAccess(false);
+
+        if ($user === null) {
+            return;
+        }
+
+        try {
+            $tenantId = $this->tenantId($user);
+            $yearA    = max(1900, (int) ($_GET['year_a'] ?? 0));
+            $yearB    = max(1900, (int) ($_GET['year_b'] ?? 0));
+            $typeId   = isset($_GET['contribution_type_id']) && $_GET['contribution_type_id'] !== ''
+                ? (int) $_GET['contribution_type_id'] : null;
+
+            [$summary, $monthly] = $this->collectionBalanceData($tenantId, $yearA, $yearB, $typeId);
+
+            $data = [
+                'title'         => 'Balanço de Arrecadação',
+                'tenant'        => $this->tenantPrintProfile($tenantId, $user),
+                'year_a'        => $yearA,
+                'year_b'        => $yearB,
+                'summary'       => $summary,
+                'monthly'       => $monthly,
+                'repis_protoc'  => max(0, (int) ($_GET['repis_protoc'] ?? 0)),
+                'repis_exped'   => max(0, (int) ($_GET['repis_exped'] ?? 0)),
+                'repis_indefer' => max(0, (int) ($_GET['repis_indefer'] ?? 0)),
+                'repis_contribuintes' => max(0, (int) ($_GET['repis_contribuintes'] ?? 0)),
+                'generated_at'  => date('d/m/Y H:i'),
+            ];
+
+            Logger::write('Balanço de arrecadação imprimível aberto', 'INFO', [
+                'tenant_id' => $tenantId,
+                'year_a'    => $yearA,
+                'year_b'    => $yearB,
+            ]);
+
+            header('Content-Type: text/html; charset=utf-8');
+            require dirname(__DIR__, 2) . '/views/arrecadacao/templates/print_balance.php';
+        } catch (Throwable $exception) {
+            $this->logError('Erro ao imprimir balanço de arrecadação', $exception);
+            $this->printError('Não foi possível gerar a impressão do balanço de arrecadação.', 500);
         }
     }
 
@@ -1333,7 +1431,7 @@ final class ArrecadacaoController extends Controller
      */
     private function whereClause(int $tenantId, array $filters): array
     {
-        $where = 'WHERE boletos.tenant_id = :tenant_id';
+        $where = 'WHERE boletos.tenant_id = :tenant_id AND boletos.deleted_at IS NULL';
         $params = ['tenant_id' => $tenantId];
 
         if ($filters['exercise_year'] > 0) {
@@ -1435,6 +1533,7 @@ final class ArrecadacaoController extends Controller
                     AND batch_companies.tenant_id = batch_boletos.tenant_id
                 WHERE batch_boletos.billing_batch_id = billing_batches.id
                     AND batch_boletos.tenant_id = billing_batches.tenant_id
+                    AND batch_boletos.deleted_at IS NULL
                     AND ' . implode(' AND ', $clauses) . '
             )',
             $params,
@@ -1461,7 +1560,7 @@ final class ArrecadacaoController extends Controller
     {
         $status = trim((string) ($_GET['status'] ?? ''));
 
-        return in_array($status, ['open', 'paid', 'partial', 'cancelled'], true) ? $status : '';
+        return in_array($status, ['open', 'paid', 'partial', 'cancelled', 'voided'], true) ? $status : '';
     }
 
     private function dateValue(string $value): string
@@ -1756,6 +1855,7 @@ final class ArrecadacaoController extends Controller
             'SELECT DISTINCT exercise_year
              FROM boletos
              WHERE tenant_id = :tenant_id
+                AND deleted_at IS NULL
              ORDER BY exercise_year DESC'
         );
         $statement->execute(['tenant_id' => $tenantId]);
@@ -1783,6 +1883,7 @@ final class ArrecadacaoController extends Controller
             'SELECT id, razao_social, cnpj, id_contador AS accountant_id, city_id
              FROM companies
              WHERE tenant_id = :tenant_id
+                AND deleted_at IS NULL
              ORDER BY razao_social ASC'
         );
         $statement->execute(['tenant_id' => $tenantId]);
@@ -1797,6 +1898,7 @@ final class ArrecadacaoController extends Controller
              FROM accountants
              WHERE tenant_id = :tenant_id
                 AND status = 1
+                AND deleted_at IS NULL
              ORDER BY name ASC'
         );
         $statement->execute(['tenant_id' => $tenantId]);
@@ -1823,14 +1925,14 @@ final class ArrecadacaoController extends Controller
         [$where, $params] = $this->whereClause($tenantId, $filters);
         $statement = Database::getInstance()->getConnection()->prepare(
             "SELECT
-                SUM(CASE WHEN boletos.status <> 'cancelled' THEN 1 ELSE 0 END) AS boletos_emitidos,
+                SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
                 SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
                 SUM(CASE WHEN boletos.status = 'partial' THEN 1 ELSE 0 END) AS boletos_parciais,
                 SUM(CASE WHEN boletos.status = 'open' THEN 1 ELSE 0 END) AS boletos_abertos,
                 SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
                 COUNT(DISTINCT CASE WHEN boletos.status IN ('paid', 'partial') AND COALESCE(boletos.amount_paid, 0) > 0 THEN boletos.company_id END) AS contribuintes_pagantes,
                 COUNT(DISTINCT CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN boletos.company_id END) AS contribuintes_inadimplentes,
-                SUM(CASE WHEN boletos.status <> 'cancelled' THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
+                SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
                 SUM(CASE WHEN boletos.status IN ('paid', 'partial') THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END) AS valor_recebido,
                 SUM(CASE WHEN boletos.status IN ('open', 'partial') THEN GREATEST(boletos.amount_original - COALESCE(boletos.amount_paid, 0), 0) ELSE 0 END) AS valor_em_aberto,
                 SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE()
@@ -1859,10 +1961,10 @@ final class ArrecadacaoController extends Controller
         $statement = Database::getInstance()->getConnection()->prepare(
             "SELECT
                 contribution_types.description,
-                SUM(CASE WHEN boletos.status <> 'cancelled' THEN 1 ELSE 0 END) AS boletos_emitidos,
+                SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
                 SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
                 SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
-                SUM(CASE WHEN boletos.status <> 'cancelled' THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
+                SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
                 SUM(CASE WHEN boletos.status IN ('paid', 'partial') THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END) AS valor_recebido,
                 SUM(CASE WHEN boletos.status IN ('open', 'partial') THEN GREATEST(boletos.amount_original - COALESCE(boletos.amount_paid, 0), 0) ELSE 0 END) AS valor_em_aberto
              FROM boletos
@@ -2097,6 +2199,7 @@ final class ArrecadacaoController extends Controller
             'paid' => 'Pago',
             'partial' => 'Parcial',
             'cancelled' => 'Cancelado',
+            'voided' => 'Desconsiderado',
             default => $status,
         };
     }
@@ -2130,5 +2233,60 @@ final class ArrecadacaoController extends Controller
             'error' => $exception->getMessage(),
             'route' => (string) ($_SERVER['REQUEST_URI'] ?? ''),
         ]);
+    }
+
+    /**
+     * @return array{0:list<array<string,mixed>>,1:list<array<string,mixed>>}
+     */
+    private function collectionBalanceData(int $tenantId, int $yearA, int $yearB, ?int $typeId): array
+    {
+        $where  = 'WHERE boletos.tenant_id = :tenant_id
+                       AND boletos.deleted_at IS NULL
+                       AND boletos.paid_at IS NOT NULL
+                       AND boletos.exercise_year IN (:year_a, :year_b)';
+        $params = [
+            'tenant_id' => $tenantId,
+            'year_a'    => $yearA,
+            'year_b'    => $yearB,
+        ];
+
+        if ($typeId !== null) {
+            $where .= ' AND boletos.contribution_type_id = :contribution_type_id';
+            $params['contribution_type_id'] = $typeId;
+        }
+
+        $db = Database::getInstance()->getConnection();
+
+        $stmt = $db->prepare(
+            "SELECT
+                boletos.exercise_year,
+                COUNT(DISTINCT CASE WHEN boletos.paid_at <= boletos.due_date THEN boletos.company_id END) AS empresas_no_prazo,
+                SUM(CASE WHEN boletos.paid_at <= boletos.due_date THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END)  AS valor_no_prazo,
+                COUNT(DISTINCT CASE WHEN boletos.paid_at > boletos.due_date THEN boletos.company_id END)  AS empresas_recuperados,
+                SUM(CASE WHEN boletos.paid_at > boletos.due_date THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END)   AS valor_recuperados
+             FROM boletos
+             {$where}
+             GROUP BY boletos.exercise_year
+             ORDER BY boletos.exercise_year ASC"
+        );
+        $stmt->execute($params);
+        $summary = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $stmt2 = $db->prepare(
+            "SELECT
+                boletos.exercise_year,
+                DATE_FORMAT(boletos.paid_at, '%Y-%m') AS month_label,
+                COUNT(DISTINCT boletos.company_id)    AS empresas,
+                SUM(COALESCE(boletos.amount_paid, 0)) AS valor
+             FROM boletos
+             {$where}
+                 AND boletos.paid_at > boletos.due_date
+             GROUP BY boletos.exercise_year, DATE_FORMAT(boletos.paid_at, '%Y-%m')
+             ORDER BY boletos.exercise_year ASC, month_label ASC"
+        );
+        $stmt2->execute($params);
+        $monthly = $stmt2->fetchAll(PDO::FETCH_ASSOC);
+
+        return [$summary, $monthly];
     }
 }

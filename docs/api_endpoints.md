@@ -11,6 +11,7 @@
 
 | Módulo | View | API de Dados | Permissão mínima |
 | --- | --- | --- | --- |
+| Autenticação 2FA | `/auth/2fa/` | `POST /auth/2fa/verificar/`, `POST /auth/2fa/reenviar/` | Estado `pending_2fa` server-side; reenvio limitado por usuário/IP/global e fluxo máximo de 30 minutos |
 | Dashboard Tenant | `/app/dashboard/` | `/api/dashboard/stats/` | `tenant.dashboard.view` |
 | Contribuintes | `/app/contribuintes/` | `GET/POST /api/contribuintes/`, `PUT/DELETE /api/contribuintes/?id={id}`, `PATCH /api/contribuintes/status/?id={id}`, `GET /api/contribuintes/form-data/` | `tenant.feature.empresas` + `tenant.contribuintes.view/manage` |
 | Escritórios de Contabilidade | `/app/escritorios/` | `GET/POST /api/escritorios/`, `PUT/DELETE /api/escritorios/?id={id}`, `PATCH /api/escritorios/status/?id={id}` | `tenant.feature.escritorios` + `tenant.escritorios.view/manage` |
@@ -18,14 +19,15 @@
 | CNAEs | `/app/cnaes/` | `/api/cnaes/` | `tenant.feature.cnaes` |
 | Tipos de Contribuição | `/app/master-data/` (aba Tipos de Contribuição) | `GET/POST /api/contribution-types/`, `PUT/DELETE /api/contribution-types/?id={id}`, `PATCH /api/contribution-types/status/?id={id}`, `GET /api/contribution-types/form-data/` | `tenant.feature.contribution_types` / `tenant.cct.create` |
 | Arrecadação | `/app/arrecadacao/` | `GET /api/arrecadacao/stats/`, `/by-type/`, `/by-accountant/`, `/by-city/`, `/overdue/`, `/batches/`, `/payments/`, `/export/`, `/bank-statements/*` | `tenant.feature.arrecadacao` + `tenant.arrecadacao.view`; extrato online exige `tenant.arrecadacao.bank_statement` |
-| Relatórios | `/app/relatorios/` | `GET /api/relatorios/form-data/`, `/financial/`, `/payments/`, `/overdue/`, `/by-dimension/`, `/contribuintes/`, `/escritorios/`, `/master-data/`, `/export/?report={slug}` | `tenant.feature.relatorios` + `tenant.relatorios.view/export` |
+| Relatórios | `/app/relatorios/` | `GET /api/relatorios/form-data/`, `/financial/`, `/payments/`, `/overdue/`, `/by-dimension/`, `/company-summary/`, `/contribuintes/`, `/escritorios/`, `/master-data/`, `/export/?report={slug}` | `tenant.feature.relatorios` + `tenant.relatorios.view/export` |
 | Mala Direta | `/app/mala-direta/` | `GET /api/mailing/form-data/`, `/recipients/`, `/export/`, `GET /app/mala-direta/etiquetas/` | `tenant.feature.mailing` + `tenant.mailing.view/export` |
-| Boletos | `/app/boletos/` | `GET /api/boletos/`, `GET /api/boletos/form-data/`, `GET /api/boletos/second-copy/?id={id}`, `GET/POST /api/boletos/remittances/*`, `GET/POST /api/boletos/returns/*`, `POST /api/boletos/generate/`, `PATCH /api/boletos/payment/?id={id}`, `PATCH /api/boletos/status/?id={id}` | `tenant.feature.boletos` + `tenant.boletos.view/manage/payment/remittance/return/reconcile` |
+| Boletos | `/app/boletos/` | `GET /api/boletos/`, `GET /api/boletos/form-data/`, `GET /api/boletos/second-copy/?id={id}`, `GET/POST /api/boletos/remittances/*`, `GET/POST /api/boletos/returns/*`, `POST /api/boletos/generate/`, `PATCH /api/boletos/payment/?id={id}`, `PATCH /api/boletos/void/?id={id}`, `PATCH /api/boletos/void/restore/?id={id}`, `PATCH /api/boletos/status/?id={id}` | `tenant.feature.boletos` + `tenant.boletos.view/manage/payment/remittance/return/reconcile` |
 | Tabelas CCT | `/app/cct/` | `GET/POST /api/contribution-rates/`, `PUT/DELETE /api/contribution-rates/?id={id}`, `PATCH /api/contribution-rates/status/?id={id}`, `GET /api/contribution-rates/form-data/` | `tenant.cct.view` / `tenant.cct.create` |
 | Equipe do Sindicato | `/app/users/` | `GET /api/users/`, `POST /api/users/`, `PUT /api/users/update/?id={user_id}`, `PATCH /api/users/status/?id={user_id}`, `POST /api/users/reset-password/?id={user_id}`, `POST /api/users/block/?id={user_id}`, `GET /api/users/usage/` | `users.view`, `users.create`, `users.update`, `users.status.toggle`, `users.reset_password`, `users.block` |
 | Institucional | `/app/institucional/` | `GET /api/settings/`, `POST /api/settings/profile/`, `POST /api/settings/profile-logo/`, `GET/POST /api/settings/boleto-template/` | leitura: `tenant.settings.view`; escrita: `tenant.settings.manage` |
 | Configurações de API | `/app/api-config/` | `/api/configuracoes/banking-*` | `tenant.configuracoes.api_banking` |
 | Logs de Auditoria | `/app/auditoria/` (`/app/audit/` legado) | `GET /api/audit/`, `GET /api/audit/export/` | `tenant.feature.audit` + `tenant.audit.view/export` |
+| Importação CSV | `/app/importacao-csv/` | `GET /api/csv-import/template/`, `POST /api/csv-import/preview/`, `POST /api/csv-import/apply/`, `GET /api/csv-import/export/`, `/api/csv-import/export-presets/` | `tenant.csv.import` |
 | SHZ Master Dashboard | `/admin/shz/` | `/admin/shz/api/stats/` | `panel.shz.access` |
 | Usuários SHZ | `/admin/shz/users/` | `GET/POST /admin/shz/api/users/`, `PUT /admin/shz/api/users/update/?id={user_id}`, `PATCH /admin/shz/api/users/status/?id={user_id}`, `POST /admin/shz/api/users/reset-password/?id={user_id}`, `POST /admin/shz/api/users/block/?id={user_id}` | `super_admin` + `users.*` |
 | Sindicatos (Patronal) | `/admin/shz/sindicatos/` | `/admin/shz/api/sindicatos/` | `shz.tenants.view` |
@@ -34,10 +36,25 @@
 | Sindicato Usuários | (aba interna) | `/admin/shz/api/sindicato/usuarios/?id={id}` | `shz.tenants.view` |
 | Sindicato Usuário - Reset Senha | (aba Usuários) | `POST /admin/shz/api/sindicato/usuario/reset-password/?id={tenant_id}&user_id={user_id}` | `shz.tenants.view` |
 | Sindicato Usuário - Permissões | (aba Usuários) | `GET/POST /admin/shz/api/sindicato/usuario/permissoes/?id={tenant_id}&user_id={user_id}` | `shz.user.permissions.manage` |
-| Sindicato Limites e Módulos | (aba interna) | `GET/POST /admin/shz/api/sindicato/limites-modulos/?id={id}` | `shz.tenants.view` |
+| Sindicato Limites e Módulos | (aba interna) | `GET /admin/shz/api/sindicato/limites-modulos/?id={id}` | `shz.tenants.view` |
+| Sindicato Limites e Módulos — salvar | (aba interna) | `POST /admin/shz/api/sindicato/limites-modulos/?id={id}` | `super_admin` global ativo + `shz.tenants.view`; `invitation_ttl_days` inteiro de 1 a 30 |
 | Sindicato Auditoria | (aba interna) | `/admin/shz/api/sindicato/auditoria/?id={id}` | `shz.tenants.view` |
 | Sindicato Ações Rápidas | (botões internos) | `POST /admin/shz/api/sindicato/quick-action/?id={id}` | `panel.shz.access` |
+| Sindicato Portal Público | (aba Portal Público) | `GET/POST /admin/shz/api/sindicato/public-boleto-portal/?id={id}` | `GET: shz.tenants.view`; `POST: super_admin` + `shz.tenants.view`. Configura portal, anti-bot, link LGPD e tipos publicados. |
+| Sindicato Preferências de Exibição | (aba Exibição) | `GET/POST /admin/shz/api/sindicato/ui-preferences/?id={id}` | `GET: shz.tenants.view`; `POST: super_admin` + `shz.tenants.view`. Controla ajustes visuais por tenant, como exibir/ocultar KPIs gerais na Central de Relatórios. |
+| Segurança anti-bot SHZ | `/admin/shz/security/` | `GET/POST /admin/shz/api/security/antibot/` | `GET: panel.shz.access`; `POST: super_admin`. Lista providers externos configuráveis, define o padrão global e mantém credenciais criptografadas. reCAPTCHA usa Enterprise com Project ID, assessment, score e ação esperada. |
 | Modo Suporte (Impersonate) | (ação SHZ) | `POST /admin/shz/impersonate/` e `POST /admin/shz/stop-impersonate/` | `panel.shz.access` |
+| LGPD Global | `/admin/shz/privacy-notices/` | `GET/POST/DELETE /admin/shz/api/privacy-notices/` | `panel.shz.access` |
+
+### Páginas Públicas
+
+| Método | Rota | Payload / Notas |
+| --- | --- | --- |
+| GET | `/privacidade/{subdominio}/` | Aviso público de Privacidade/LGPD do tenant ativo. Não exige login. Usa modelo global SHZ ou exceção do tenant, preenchido com dados institucionais do sindicato. Depende do rewrite do Apache para rotas bonitas. |
+| GET | `/privacidade/?tenant={subdominio}` | Fallback físico para ambientes sem rewrite/fallback do Apache. Retorna o mesmo aviso público. |
+| GET | `/portal/{subdominio}/boletos/` | Portal público do contribuinte para consulta de boletos/guias publicados pela SHZ para o tenant. Não exige login. Depende de rewrite ou wrapper físico por tenant. |
+| GET | `/portal/boletos/?tenant={subdominio}` | Fallback físico do portal público de boletos/guias. |
+| POST | `/api/public/boletos/search/` | Consulta pública por CNPJ. Payload: `tenant`, `cnpj`, `captcha` ou `anti_bot_token`, `exercise_year?`. Retorna dados mínimos do contribuinte e cobranças `open`, `partial`, `paid` de tipos publicados. |
 
 ### Dashboard Tenant
 
@@ -64,8 +81,9 @@ View: `GET /admin/shz/provider-settings/`, seções **Providers**, **Logos globa
 
 | Método | Rota | Payload / Notas |
 | --- | --- | --- |
-| GET | `/admin/shz/api/provider-settings/` | Lista providers bancários globais suportados por código (`bb_api`, `sicoob_api`, `caixa_sigcb`), status e links operacionais. |
-| POST | `/admin/shz/api/provider-settings/` | Atualiza status e links de provider já suportado. Não cria provider bancário novo; provider novo exige implementação PHP e mapeamento FEBRABAN. |
+| GET | `/admin/shz/api/provider-settings/` | Lista providers bancários globais suportados por código (`bb_api`, `sicoob_api`, `caixa_sigcb`), status, links operacionais e modo de certificado. |
+| POST | `/admin/shz/api/provider-settings/` | Atualiza status, links e modo de certificado de provider já suportado. Não cria provider bancário novo; provider novo exige implementação PHP e mapeamento FEBRABAN. |
+| POST | `/admin/shz/api/provider-settings/certificate/` | Upload de certificado global de parceria por provider (`.pem` ou `.p12`). Ativa `partner_with_tenant_fallback`; certificado do tenant permanece fallback. |
 | GET | `/admin/shz/api/bank-logos/` | Lista catálogo global de logos por FEBRABAN. |
 | PUT | `/admin/shz/api/bank-logos/` | Cria/atualiza nome, caminho de logo e status por FEBRABAN. O arquivo deve existir em `public/assets/img/banks/`. |
 | GET | `/admin/shz/api/boleto-templates/` | Lista templates estruturais de boleto (`template_key`, nome, descrição, caminho, padrão e status). |
@@ -97,9 +115,9 @@ View unificada: `GET /app/master-data/` — requer `tenant.master_data.view`. A 
 | PATCH | `/api/master-data/regimes/status/?id={id}` | `tenant.master_data.manage` | `{status: 0\|1}` |
 | DELETE | `/api/master-data/regimes/?id={id}` | `tenant.master_data.manage` | Bloqueado por FK (409) se vinculado. |
 | GET | `/api/master-data/company-sizes/` | `tenant.master_data.view` | Lista portes do tenant. |
-| POST | `/api/master-data/company-sizes/` | `tenant.master_data.manage` | `{acronym, name}` |
+| POST | `/api/master-data/company-sizes/` | `tenant.master_data.manage` | `{acronym, name, display_order?}` — `display_order` controla a ordem de impressão dos portes na tabela do boleto. |
 | POST | `/api/master-data/company-sizes/resolve/` | `tenant.master_data.view`, `tenant.escritorios.view` ou `tenant.contribuintes.view` | `{porte?, descricao_porte?, codigo_porte?}` — retorna porte ativo do tenant ou `404` com sugestão de cadastro. Usado pelo autocomplete de CNPJ. |
-| PUT | `/api/master-data/company-sizes/?id={id}` | `tenant.master_data.manage` | `{acronym, name}` |
+| PUT | `/api/master-data/company-sizes/?id={id}` | `tenant.master_data.manage` | `{acronym, name, display_order?}` |
 | PATCH | `/api/master-data/company-sizes/status/?id={id}` | `tenant.master_data.manage` | `{status: 0\|1}` |
 | DELETE | `/api/master-data/company-sizes/?id={id}` | `tenant.master_data.manage` | Bloqueado por FK (409) se vinculado. |
 | GET | `/api/master-data/banks/` | `tenant.master_data.view` | Lista bancos do tenant. |
@@ -113,7 +131,7 @@ View unificada: `GET /app/master-data/` — requer `tenant.master_data.view`. A 
 | PATCH | `/api/master-data/bank-branches/status/?id={id}` | `tenant.master_data.manage` | `{status: 0\|1}` |
 | DELETE | `/api/master-data/bank-branches/?id={id}` | `tenant.master_data.manage` | Retorna 409 se houver conta vinculada. |
 | GET | `/api/master-data/bank-accounts/` | `tenant.master_data.view` | Lista contas do tenant com banco/agência associados. |
-| POST | `/api/master-data/bank-accounts/` | `tenant.master_data.manage` | `{branch_id, number, digit?, account_type, agreement_code?, wallet_code?, wallet_variation?, purpose, boleto_fee?, boleto_registration_enabled?, next_batch_number?, next_boleto_number?}`. `account_type`: `checking`, `investment` ou `unused`. |
+| POST | `/api/master-data/bank-accounts/` | `tenant.master_data.manage` | `{branch_id, number, digit?, account_type, agreement_code?, wallet_code?, wallet_variation?, purpose, boleto_fee?, boleto_registration_enabled?, next_batch_number?, next_boleto_number?}`. `account_type`: `checking`, `investment` ou `unused`. `next_batch_number` é nome físico legado para a próxima remessa/instrução bancária da conta. |
 | PUT | `/api/master-data/bank-accounts/?id={id}` | `tenant.master_data.manage` | Mesmo payload do POST. |
 | PATCH | `/api/master-data/bank-accounts/status/?id={id}` | `tenant.master_data.manage` | `{status: 0\|1}` |
 | DELETE | `/api/master-data/bank-accounts/?id={id}` | `tenant.master_data.manage` | Remove conta sem dependência futura. |
@@ -147,6 +165,7 @@ Regras:
 - A tela `/app/contribuintes/` consulta histórico financeiro usando `GET /api/boletos/?company_id={id}` quando o usuário possui `tenant.feature.boletos` + `tenant.boletos.view`.
 - IE e NIRE são campos manuais nesta fase; consulta fiscal avançada está documentada em roadmap.
 - Histórico de certificados pertence ao sistema externo de certificados e permanece em roadmap.
+- Integração futura com certificados deve ser no sentido sistema de certificados consumindo o SindG. No curto prazo, usar CSV legado compatível; no médio prazo, criar endpoints consultivos/versionados em `/api/integrations/certificates/*`.
 - Tipos de contribuição aplicáveis são dinâmicos via `company_contribution_types`, não colunas fixas como Sindical/Assistencial.
 - E-mails do contribuinte são comunicação, não criam usuário ou acesso ao Core.
 - CNPJ é único por tenant.
@@ -201,6 +220,7 @@ Regras:
 | GET | `/api/contribution-rates/` | `tenant.cct.view` | Lista tabelas de valores do tenant, incluindo `in_use`, `boletos_count`, `gap_status` e `gaps[]`. |
 | POST | `/api/contribution-rates/` | `tenant.cct.create` | `{contribution_type_id, exercise_year, range_start, range_end?, aliquot, add_amount, min_amount, max_amount?, version}` |
 | PUT | `/api/contribution-rates/?id={id}` | `tenant.cct.create` | Mesmo payload do POST. Retorna 409 quando houver boleto vinculado; nesse caso crie nova versão. |
+| PATCH | `/api/contribution-rates/description/?id={id}` | `tenant.cct.create` | `{row_description}` — corrige somente o texto impresso da linha CCT, sem alterar valor, vencimento, porte, exercício ou versão. Permitido mesmo quando a linha já foi usada por boletos para saneamento de descrições legadas. |
 | PATCH | `/api/contribution-rates/status/?id={id}` | `tenant.cct.create` | `{status: 0\|1}` |
 | DELETE | `/api/contribution-rates/?id={id}` | `tenant.cct.create` | Remove faixa sem boleto vinculado; retorna 409 quando houver histórico financeiro. |
 | GET | `/api/contribution-rates/form-data/` | `tenant.cct.view` | Tipos de contribuição ativos. |
@@ -212,6 +232,7 @@ Validações:
 - faixas do mesmo tipo, exercício e versão não podem se sobrepor.
 - `range_end = NULL` representa faixa sem teto.
 - valores monetários e alíquota não podem ser negativos.
+- linhas CCT usadas por boletos não aceitam edição de regra/valor; apenas a descrição impressa pode ser corrigida sem versionamento, porque é tratada como saneamento textual.
 - gaps entre faixas progressivas são alertas consultivos (`gap_status = has_gaps` ou `incomplete`), sem bloqueio de salvamento nesta fase.
 
 ## Boletos e Adimplência — Fase 6
@@ -220,7 +241,7 @@ View principal: `GET /app/boletos/`.
 
 | Método | Rota | Permissão | Payload / Notas |
 | --- | --- | --- | --- |
-| GET | `/api/boletos/` | `tenant.boletos.view` | Lista boletos do tenant, incluindo encargos e campos Bolepix (`pix_txid`, `pix_copy_paste`, `pix_status`) quando existirem. Filtros: `status`, `exercise_year`, `contribution_type_id`, `company_id`, `accountant_id`. Quando `company_id` e `accountant_id` forem combinados, o contribuinte precisa pertencer ao escritório informado. |
+| GET | `/api/boletos/` | `tenant.boletos.view` | Lista boletos do tenant, incluindo encargos, campos Bolepix (`pix_txid`, `pix_copy_paste`, `pix_status`) e `is_api_registered` quando a origem bancária exigir ações via API. Filtros: `status`, `exercise_year`, `contribution_type_id`, `company_id`, `accountant_id`. Quando `company_id` e `accountant_id` forem combinados, o contribuinte precisa pertencer ao escritório informado. |
 | GET | `/api/boletos/form-data/` | `tenant.boletos.view` | Retorna contribuintes ativos, escritórios ativos, tipos de contribuição ativos, exercícios, status e `contribution_type_years`, com anos que possuem CCT ativa por tipo. |
 | GET | `/api/boletos/generation-diagnostics/?contribution_type_id={id}&exercise_year={ano}&accountant_id={id?}` | `tenant.boletos.view` | Diagnóstico consultivo de cobertura: contribuintes ativos associados ao tipo, com boleto gerado, sem boleto e sem valor CCT aplicável. Não cria lote nem altera dados. |
 | GET | `/api/boletos/second-copy/?id={id}&reference_date=YYYY-MM-DD` | `tenant.boletos.view` | Retorna preview JSON de segunda via para boletos `open` ou `partial`, com valor base, multa, juros, total atualizado, saldo, dias de atraso e data de referência. Não persiste encargos. |
@@ -239,21 +260,27 @@ View principal: `GET /app/boletos/`.
 | GET | `/api/boletos/returns/` | `tenant.boletos.return` | Lista retornos CNAB importados. Filtro opcional: `bank_account_id`. |
 | GET | `/api/boletos/returns/items/?return_file_id={id}` | `tenant.boletos.return` | Lista itens do retorno, pagamentos aplicados e divergências. |
 | POST | `/api/boletos/returns/upload/` | `tenant.boletos.return` | Multipart `{bank_account_id, return_file}`. Importa retorno CNAB via `ProviderFactory::forCnab()`, aplica baixas seguras e registra divergências. Nesta fase, parser operacional inclui Sicoob `756` e Caixa `104`. |
+| POST | `/api/boletos/returns/sitcs-log/` | `tenant.boletos.return` | Multipart `{bank_account_id, sitcs_log_file}`. Importa LOG de pré-crítica Caixa SITCS, registrando guias aceitas como itens ignorados e rejeições como divergências. Não aplica baixa financeira. |
 | GET | `/api/boletos/returns/divergences/` | `tenant.boletos.reconcile` | Lista itens `divergent` com `resolution_status = pending` para conciliação. |
 | GET | `/api/boletos/returns/candidates/?return_item_id={id}` | `tenant.boletos.reconcile` | Sugere boletos `open`/`partial` da mesma conta bancária do retorno para vínculo manual. |
 | POST | `/api/boletos/returns/reconcile/?item_id={id}` | `tenant.boletos.reconcile` | `{action, boleto_id?, reason}`. `apply_payment` vincula e aplica baixa auditada; `ignore` encerra divergência sem alterar boleto. |
-| POST | `/api/boletos/generate/` | `tenant.boletos.manage` | `{contribution_type_id, exercise_year, due_date, company_ids?, accountant_id?}`. Gera lote usando capital social e `contribution_rates`; `due_date` é ajustado para o próximo dia útil; em conta API com Bolepix ativo, solicita QR/copia-e-cola Pix ao banco. Exige CCT ativa para o tipo e exercício antes de criar lote. |
-| PATCH | `/api/boletos/payment/?id={id}` | `tenant.boletos.payment` | `{paid_at, amount_paid, payment_notes}`. Baixa manual auditada; calcula multa/juros pelos percentuais do tipo de contribuição e compara pagamento contra `total_due_amount`. |
-| PATCH | `/api/boletos/status/?id={id}` | `tenant.boletos.manage` | `{status: "open"\|"cancelled", notes}`. Não altera boletos pagos/parciais. |
-| PATCH | `/api/boletos/due-date/?id={id}` | `tenant.boletos.manage` | `{new_due_date: "YYYY-MM-DD"}`. Somente boletos `open` com `bank_registration_method = api`. Chama `$provider->alterarVencimento()` e atualiza `boletos.due_date` em caso de sucesso. |
+| POST | `/api/boletos/generate/` | `tenant.boletos.manage` | `{contribution_type_id, exercise_year, due_date, registration_mode, company_ids?, accountant_id?}`. `registration_mode=api` exige credenciais ativas em **Configurações > Integrações Bancárias** antes de criar lote. `registration_mode=cnab` é permitido somente quando a conta tem provider CNAB/remessa válido e o operador assumirá a transmissão manual/contingência. Gera lote usando capital social e `contribution_rates`; `due_date` é ajustado para o próximo dia útil; em conta API com Bolepix ativo, solicita QR/copia-e-cola Pix ao banco. Exige CCT ativa para o tipo e exercício antes de criar lote. |
+| GET | `/api/boletos/payment-preview/?id={id}&paid_at=YYYY-MM-DD` | `tenant.boletos.payment` | Prévia da baixa manual. Calcula base, multa, juros, dias de atraso e total devido para a data informada, sem alterar o boleto e sem registrar auditoria de segunda via. |
+| PATCH | `/api/boletos/payment/?id={id}` | `tenant.boletos.payment` | `{paid_at, amount_paid, payment_notes, settle_as_paid?, cancel_bank_boleto_after_manual_payment?}`. Baixa manual auditada; calcula multa/juros pelos percentuais do tipo de contribuição e compara pagamento contra o total calculado. `settle_as_paid=true` quita pelo valor informado, com auditoria, para casos legado/acordo em que os encargos históricos não devem deixar o boleto parcial. Com boleto API aberto, `cancel_bank_boleto_after_manual_payment=true` consulta/cancela o boleto no banco antes de gravar a baixa manual, para evitar cobrança duplicada. |
+| PATCH | `/api/boletos/void/?id={id}` | `tenant.boletos.payment` | `{reason}`. Desconsidera boleto `paid`/`partial` baixado em duplicidade. Não apaga o registro; altera status para `voided`, registra justificativa/auditoria e remove o boleto dos totais de arrecadação, dashboard e relatórios financeiros. |
+| PATCH | `/api/boletos/void/restore/?id={id}` | `tenant.boletos.payment` | Restaura boleto `voided` para o status anterior (`paid`/`partial`) quando a desconsideração foi feita por engano. |
+| PATCH | `/api/boletos/status/?id={id}` | `tenant.boletos.manage` | `{status: "open"\|"cancelled", notes}`. Não altera boletos pagos/parciais. Para boleto registrado via API, cancelamento chama o banco primeiro e só atualiza o status local após sucesso; reabertura local é bloqueada para não divergir do banco. |
+| PATCH | `/api/boletos/due-date/?id={id}` | `tenant.boletos.manage` | `{new_due_date: "YYYY-MM-DD"}`. Somente boletos `open` registrados via API. Chama `$provider->alterarVencimento()` e atualiza `boletos.due_date` apenas em caso de sucesso bancário. |
 
 Erros bancários de Cobrança/API são retornados sem payload bruto do banco. Quando aplicável, a resposta contém `data.bank_error` com `provider`, `operation`, `category`, `bank_code`, `http_status`, `retryable` e `action_hint`.
 
-Regra de segurança das credenciais: o provider informado em `/api/configuracoes/banking-credentials/` deve ser compatível com o FEBRABAN da conta bancária selecionada. O SindG bloqueia, também no backend, `001` fora de `bb_api`, `756` fora de `sicoob_api` e `104` fora de `caixa_sigcb`. Providers desabilitados pela SHZ também não podem ser salvos pelo tenant.
+Regra de segurança das credenciais: o provider informado em `/api/configuracoes/banking-credentials/` deve ser compatível com o FEBRABAN da conta bancária selecionada. O SindG bloqueia, também no backend, `001` fora de `bb_api`, `756` fora de `sicoob_api` e `104` fora de `caixa_sigcb` quando o fluxo for boleto Caixa comum. Guias SITCS Caixa não usam provider OAuth/API; usam a seção SITCS da conta bancária. Providers desabilitados pela SHZ também não podem ser salvos pelo tenant.
 
-Nota futura — Caixa SIGCB (Fase 15H): a integração do Banco 104 será interna ao provider `caixa_sigcb`, usando SOAP/XML SIBAR/SIGCB e certificado A1. As rotas públicas do SindG devem permanecer as mesmas de Boletos/Arrecadação; não haverá endpoint REST Caixa exposto diretamente, nem promessa de webhook Caixa. CNAB 240 Caixa permanece contingência operacional.
+Nota Caixa: `CaixaSigcbProvider` permanece como trilha SOAP/XML SIBAR/SIGCB para boleto Caixa comum. Para Contribuição Sindical Urbana, a operação Caixa 104 do SindG usa Guias SITCS via CNAB240 (`caixa_sitcs_cnab240`), com transmissão manual no Conexão SITCS/Portal da Entidade, importação de LOG de pré-crítica e retorno D+1/banco de guias. Não há webhook Caixa nem endpoint REST Caixa exposto diretamente. A aceitação de CNPJ alfanumérico em XML/CNAB deve ser confirmada oficialmente com a Caixa.
 
-Regra CNAB: remessa e retorno usam resolução separada de API. `ProviderFactory::forCnab()` permite contingência por arquivo para Sicoob `756` e Caixa `104`, mas bloqueia BB até que um provider CNAB próprio seja implementado e homologado.
+Nota operacional SITCS 2026-07-07: nos arquivos copiados do ambiente SM-EDI/Caixa, ainda não foi localizado retorno real de pré-crítica/processamento. Arquivos `.RET` idênticos à remessa não devem ser importados como retorno bancário. O erro de pagamento Caixa `0009 - TITULO NAO CADASTRADO` indica que o título ainda não está registrado/disponível na base da Caixa.
+
+Regra CNAB: remessa e retorno usam resolução separada de API. `ProviderFactory::forCnab()` permite contingência por arquivo para Sicoob `756` e para Caixa `104` somente quando a conta estiver habilitada para Guias SITCS; BB segue bloqueado até que um provider CNAB próprio seja implementado e homologado.
 
 Views imprimíveis:
 - `GET /app/boletos/segunda-via/?id={id}&reference_date=YYYY-MM-DD`.
@@ -279,7 +306,7 @@ Regras:
 - Duplicidade é bloqueada por contribuinte, tipo, exercício e tabela de valores.
 - Percentuais oficiais de mora vêm de `contribution_types.fine_percent` e `contribution_types.monthly_interest_percent`; instruções de boleto são texto operacional.
 - Baixa manual é recurso operacional/homologação até existir CNAB, sempre com justificativa e auditoria.
-- Remessa CNAB 240 Sicoob/Caixa é fundação validável; instruções CNAB geram baixa/cancelamento bancário e só alteram boleto local após confirmação no retorno.
+- Remessa CNAB 240 Sicoob e Caixa SITCS é fundação validável; instruções CNAB geram baixa/cancelamento bancário e só alteram boleto/guia local após confirmação no retorno.
 - Retorno CNAB aplica baixas seguras, confirma/rejeita instruções pendentes e a conciliação resolve divergências item a item.
 - `contribution_types.is_required_for_certificate` marca obrigações que serão usadas pelo REPIS Gatekeeper na Fase 7.
 - SindG não emite certificado; boletos são a verdade financeira para autorizar outro sistema.
@@ -323,6 +350,74 @@ Regras de cálculo:
 - `cancelled` é contado, mas não entra em previsto, recebido ou vencido.
 - Extrato Bancário salva snapshots; a aba Conciliação pode aplicar baixa apenas em match forte ou resolução manual auditada.
 
+## Importação e Exportação CSV — Fase 18+
+
+View principal: `GET /app/importacao-csv/`.
+
+Todas as rotas exigem `tenant.csv.import`. A importação é sempre assistida por preview e token temporário. Exportações canônicas usam `;` e UTF-8; layouts legado/certificados usam vírgula e sem BOM para compatibilidade.
+
+| Método | Rota | Payload / Notas |
+| --- | --- | --- |
+| GET | `/api/csv-import/template/?type={tipo}` | Baixa modelo vazio. Tipos canônicos: `contribuintes_completo`, `contribuintes_legado`, `escritorios_completo`, `escritorios_legado`, `cidades`, `cnaes`, `tipos_contribuicao`, `cct_tabelas`. Aliases aceitos: `contribuintes`, `escritorios`, `contribuintes_certificados`, `escritorios_certificados`. |
+| POST | `/api/csv-import/preview/` | Multipart `{type,file,encoding?}`. Gera preview de criação/atualização/rejeição e avisos de saneamento. |
+| POST | `/api/csv-import/apply/` | JSON `{token,inactivate_absent?,bulk_repis?,bulk_contribution_type_ids?}`. Aplica apenas o preview válido do tenant. |
+| GET | `/api/csv-import/export/?type={tipo}&columns[]={coluna}&preset_id={id}` | Exporta dados filtrados. `columns[]` permite escolher colunas pontuais; `preset_id` reutiliza preset salvo. |
+| GET | `/api/csv-import/export-presets/?type={tipo}` | Lista presets de colunas salvos pelo tenant. |
+| POST | `/api/csv-import/export-presets/` | Salva/atualiza preset por nome, tipo e colunas. |
+| PUT | `/api/csv-import/export-presets/{id}/` | Atualiza preset. |
+| DELETE | `/api/csv-import/export-presets/{id}/` | Inativa preset. |
+
+Regras:
+- `contribuintes_completo` e `escritorios_completo` são os modelos operacionais principais; campos sem dado podem ficar em branco.
+- `contribuintes_legado` e alias `contribuintes_certificados` aceitam/exportam os cabeçalhos do sistema antigo: `ATIVO`, `CODIGO`, `NOME`, `CGC`, `TELEFONE`, `CIDADE_NOME`, `ENDERECO`, `NUMERO`, `COMPLEMENTO`, `BAIRRO`, `CEP`, `UF`, `EMAIL1/2/3`, `ESCRITORIO`, `ESCRIT_NOME`, `TPEMPRESA` e `TPEMPRESA_DESCRICAO`.
+- `escritorios_legado` e alias `escritorios_certificados` aceitam/exportam o layout usado pelo legado/certificados: `codigo`, `nome`, `fantasia`, `email`, `email2`, `email3`, `endereco`, `bairro`, `cep`, `cidade`, `cidade_nome`, `uf`, `fone`, `fax`, `responsavel`.
+- `CODIGO` de contribuinte é preservado em `companies.external_code`; `codigo` de escritório é preservado em `accountants.external_code` e serve para vincular a coluna `ESCRITORIO` do CSV de contribuintes.
+- Contribuintes novos precisam de `Tipos de Contribuição` no CSV ou seleção em lote no preview.
+- Atualizações de contribuintes sem `Tipos de Contribuição` mantêm os vínculos cadastrados; seleção em lote substitui/sincroniza os vínculos das linhas importadas.
+- CCT/Tabelas faz upsert incremental por tipo, exercício, versão, porte e faixa; linhas ausentes no CSV permanecem cadastradas.
+- `contribuintes_rf`, `vinculos_contribuicao`, `regimes` e `portes` retornam erro amigável e não aparecem na UI/exportação.
+- Importação aceita até 10.000 linhas e 15 MB por arquivo. Arquivos XLS/XLSX multiaba não são processados nesta tela.
+- Os tipos `contribuintes_legado`, `escritorios_legado` e aliases de certificados exportam CSV com vírgula e sem BOM UTF-8 para compatibilidade direta com o importador atual do sistema externo de certificados.
+- Modo saneamento permite CNPJ inválido/zerado único com `quality_flags`; CNPJ ausente ou duplicado no arquivo permanece bloqueado.
+- Bancos, agências, contas e credenciais bancárias não entram em importação em massa por segurança operacional.
+
+### Integração com sistema externo de certificados
+
+O SindG não emite certificados. O sistema externo de certificados pode continuar consumindo CSV compatível pelos aliases `contribuintes_certificados` e `escritorios_certificados`. A partir da Fase 21B/21C, existe também uma API consultiva read-only para elegibilidade REPIS/adimplência, sincronização incremental e detalhe pontual de contribuintes/escritórios — com token técnico por tenant, escopo `certificates.read`, rate limit por token e auditoria em `integration_api_logs`.
+
+Contrato técnico: `docs/roadmap/api-consultiva-certificados.md`.
+
+Endpoints implementados:
+- `GET /api/integrations/certificates/repis/eligibility?external_code={codigo}&year={ano}`
+- `GET /api/integrations/certificates/repis/eligibility?document={cnpj}&year={ano}`
+- `GET /api/integrations/certificates/companies?external_code={codigo}`
+- `GET /api/integrations/certificates/companies?document={cnpj}`
+- `GET /api/integrations/certificates/accountants?external_code={codigo}`
+- `GET /api/integrations/certificates/accountants?document={documento}`
+- `GET /api/integrations/certificates/companies/changes?updated_since={datetime}&limit={n}&after_id={id}`
+- `GET /api/integrations/certificates/accountants/changes?updated_since={datetime}&limit={n}&after_id={id}`
+
+Administração SHZ Master de tokens técnicos:
+- `GET /admin/shz/api/sindicato/integration-tokens/?id={tenant_id}`
+- `POST /admin/shz/api/sindicato/integration-tokens/?id={tenant_id}`
+- `POST /admin/shz/api/sindicato/integration-tokens/rotate/?id={tenant_id}&token_id={token_id}`
+- `POST /admin/shz/api/sindicato/integration-tokens/revoke/?id={tenant_id}&token_id={token_id}`
+- `GET /admin/shz/api/sindicato/integration-logs/?id={tenant_id}&limit={n}`
+
+Regras:
+- Auth da API externa: `Authorization: Bearer {token}`.
+- Token é gerado/rotacionado pela SHZ Master no detalhe do sindicato, aba **Integrações**.
+- `external_code` tem prioridade sobre `document` quando ambos forem enviados.
+- Documentos duplicados retornam `409`; pendência cadastral crítica retorna `422`.
+- Rate limit padrão de 30 requisições por minuto por token (global, não por endpoint); a SHZ Master pode configurar limite específico por token. Excedente retorna `429` com header `Retry-After`.
+- `companies/changes` e `accountants/changes` paginam por `(updated_at, id)` com `next_cursor`; registro inativado (`status=0`) é o sinal de "removido" — não há exclusão física nem `deleted_at`.
+- A elegibilidade REPIS gera/reaproveita URL pública de segunda via apenas para boleto pendente, nunca para boleto pago ou cancelado.
+- A resposta não expõe credenciais bancárias, payload de boleto ou dados internos desnecessários.
+- Logs mascaram documentos e nunca gravam token em claro.
+
+Endpoint futuro previsto:
+- `GET /api/integrations/certificates/changes?since={datetime}` — índice multi-entidade opcional, se `companies/changes` e `accountants/changes` não forem suficientes.
+
 ## Central de Relatórios — Fase 16
 
 View principal: `GET /app/relatorios/`.
@@ -330,25 +425,27 @@ View imprimível: `GET /app/relatorios/imprimir/?report={slug}`.
 
 Todas as rotas exigem `tenant.feature.relatorios` e `tenant.relatorios.view`. Exportações CSV exigem também `tenant.relatorios.export` e gravam `audit_logs` com ação `REPORT_EXPORT`.
 
-Filtros aceitos: `exercise_year`, `contribution_type_id`, `status`, `due_from`, `due_to`, `paid_from`, `paid_to`, `city_id`, `activity_id`, `regime_id`, `company_size_id`, `accountant_id`, `company_id`, `registration_status`, `status_repis`, `direct_mail_enabled`, `registered_from`, `registered_to`.
+Filtros aceitos: `exercise_year`, `contribution_type_id`, `status`, `due_from`, `due_to`, `paid_from`, `paid_to`, `city_id`, `accountant_city`, `activity_id`, `regime_id`, `company_size_id`, `accountant_id`, `company_id`, `registration_status`, `status_repis`, `direct_mail_enabled`, `registered_from`, `registered_to`.
 
 | Método | Rota | Payload / Notas |
 | --- | --- | --- |
-| GET | `/api/relatorios/form-data/` | Opções de filtros: exercícios, tipos, cidades, CNAEs, regimes, portes e escritórios. |
+| GET | `/api/relatorios/form-data/` | Opções de filtros: exercícios, tipos, cidades/base dos contribuintes, cidades dos escritórios, CNAEs, regimes, portes e escritórios. |
 | GET | `/api/relatorios/financial/` | Extrato financeiro de boletos com cards consolidados. |
 | GET | `/api/relatorios/payments/` | Contribuições pagas e baixas registradas. `payment_mode`: `analytic`, `general`, `day`, `city`, `activity` ou `accountant`. |
 | GET | `/api/relatorios/open/` | Contribuições em aberto. `open_mode`: `analytic`, `general` ou `day`. |
 | GET | `/api/relatorios/overdue/` | Inadimplência agrupada por contribuinte. |
 | GET | `/api/relatorios/by-dimension/?dimension={type\|city\|activity\|accountant\|size\|regime\|city_activity\|city_accountant}` | Consolidação financeira por dimensão, incluindo Município/Atividade e Município/Escritório. |
+| GET | `/api/relatorios/company-summary/?dimension={general\|city\|activity\|accountant\|size\|regime\|city_activity\|city_accountant\|registered_month\|status}` | Resumo cadastral de quantidades de contribuintes, sem depender de boletos emitidos. Respeita filtros cadastrais e ignora soft-deleted. |
 | GET | `/api/relatorios/contribuintes/` | Listagem cadastral de contribuintes com filtros operacionais. `company_order`: `alphabetic`, `code`, `activity`, `accountant`, `city`, `city_activity`, `city_accountant`, `cancelled` ou `registered_at`. |
-| GET | `/api/relatorios/escritorios/` | Listagem cadastral de escritórios e carteira vinculada. |
+| GET | `/api/relatorios/escritorios/` | Listagem cadastral de escritórios e carteira vinculada. Aceita `city_id` para cidade/base dos contribuintes vinculados e `accountant_city` no formato `CIDADE-UF` para cidade/endereço do próprio escritório. Filtros de CNAE, regime, porte, REPIS e mala direta afetam a carteira/contagem vinculada. |
 | GET | `/api/relatorios/master-data/` | Resumo dos cadastros base ativos/inativos. |
 | GET | `/api/relatorios/repis-protocols/` | Listagem de protocolos/hash REPIS por contribuinte, exercício e filtros cadastrais. |
-| GET | `/api/relatorios/export/?report={financial\|payments\|open\|overdue\|by_dimension\|contribuintes\|escritorios\|master_data\|repis_protocols}` | CSV com `;`, limite de 10.000 linhas e auditoria. |
+| GET | `/api/relatorios/export/?report={financial\|payments\|open\|overdue\|by_dimension\|company_summary\|contribuintes\|escritorios\|master_data\|repis_protocols}` | CSV com `;`, limite de 10.000 linhas e auditoria. |
 
 ### Impressão de Relatórios
 
 - `/app/relatorios/imprimir/` usa os mesmos filtros e datasets do CSV, mas renderiza HTML A4 landscape com cabeçalho institucional, filtros aplicados, contagem e tabela formatada.
+- Nos relatórios de escritórios, os chips de impressão separam **Cidade do contribuinte** (`city_id`) de **Cidade do escritório** (`accountant_city`).
 - Exige `tenant.relatorios.export`, pois impressão formal equivale a extração de dados.
 - Registra `REPORT_PRINT` em `audit_logs`; não altera estado de negócio.
 

@@ -46,7 +46,8 @@ final class CaixaSigcbProvider implements BankingProvider
     /** @param array<string, mixed> $credentials Row from bank_api_credentials */
     public function __construct(array $credentials)
     {
-        $this->credentials = $credentials;
+        $this->credentials = (new ProviderCertificateResolver())
+            ->applyPartnerFallback($credentials, BankProviderRegistry::PROVIDER_CAIXA_SIGCB);
         $this->credService = new CredentialService();
         $this->apiLogger   = new ApiLogger();
     }

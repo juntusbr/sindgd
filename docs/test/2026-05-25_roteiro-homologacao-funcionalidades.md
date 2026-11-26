@@ -123,7 +123,7 @@ Regras de QA para Sicoob:
 - O provider é travado por FEBRABAN:
   - `001` usa `bb_api`;
   - `756` usa `sicoob_api`;
-  - `104` seguirá `caixa_sigcb` quando implementado/homologado.
+  - `104` usa `caixa_sigcb` apenas para boleto Caixa comum; Guias de Contribuição Sindical Urbana usam a configuração SITCS da conta Caixa.
 - Erros bancários devem aparecer como mensagens operacionais amigáveis, com payload técnico apenas em logs mascarados.
 - A homologação fina em produção depende de credenciais reais, convênio liberado, escopos/produtos autorizados pelo banco e, quando exigido, certificado válido.
 
@@ -206,7 +206,8 @@ Regras de QA para Sicoob:
    - Pix/Bolepix/Webhooks, quando estiver no escopo.
 5. Identificar o tipo de autenticação do ambiente:
    - **sandbox Sicoob:** a página de sandbox fornece `client_id` e `access_token` Bearer; no SindG, o Bearer entra como token estático (`token_type = static`);
-   - **produção/homologação formal:** credenciais/certificado conforme liberação da cooperativa e manual vigente.
+   - **produção/homologação formal por cooperado:** credenciais com Client ID e certificado digital A1 ICP-Brasil vinculado ao cooperado;
+   - **parceria homologada SHZ/SindG com Sicoob:** caminho futuro em roadmap; pode dispensar certificado digital do cliente, mas depende de parceria/homologação formal.
 6. Confirmar com a cooperativa/gerente:
    - contrato/convênio/código beneficiário;
    - agência/cooperativa/conta corrente;
@@ -220,7 +221,7 @@ Regras de QA para Sicoob:
    - `client_id` exibido pelo sandbox Sicoob;
    - tipo de token `static`;
    - `access_token` Bearer no campo próprio de token estático;
-   - certificado, quando exigido pelo ambiente/produto;
+   - certificado A1 do cooperado, quando a homologação formal seguir o modelo padrão por certificado da entidade;
    - webhook secret, quando validar webhooks.
 10. Clicar em **Testar conexão**.
 
@@ -234,13 +235,15 @@ Regras de QA para Sicoob:
 | Tipo de token | SindG | No sandbox Sicoob deve ser `static`, não OAuth2. |
 | Token estático | Portal sandbox Sicoob | Colar o `access_token` Bearer de sandbox. Deve ficar criptografado no SindG; não expor em prints. |
 | Client Secret | Produção/homologação formal, quando aplicável | Não é o padrão do sandbox Sicoob usado no QA; usar somente se o banco liberar esse fluxo para o ambiente. |
-| Certificado | Cooperativa/Sicoob | Usado apenas quando o produto/ambiente exigir. |
+| Certificado | Cooperativa/Sicoob | No modelo padrão por cooperado, usar certificado A1 ICP-Brasil e-CNPJ/e-CPF vinculado ao cliente. No modelo futuro de parceiro homologado, pode não ser necessário para o tenant. |
 | Webhook Secret | SindG/Sicoob | Usado para validar eventos de baixa/webhook quando o teste envolver notificação bancária. |
 | Produtos liberados | Portal Sicoob/cooperativa | Cobrança, Conta Corrente/Extrato e Pix/Bolepix podem ter liberações separadas. |
 
 **Cuidados específicos do Sicoob:**
 - Para o sandbox Sicoob usado no SindG, acessar a rota `/portal/sandbox`, copiar o `client_id` e colar o `access_token` Bearer como token estático. Não configurar OAuth2 para esse fluxo.
 - Para criar aplicação no portal, o Sicoob informa que é necessário possuir conta no Sicoob, selecionar APIs e gerar credencial quando o ambiente/produto exigir.
+- A documentação de padrões de segurança Sicoob informa que APIs com fluxo `client_credentials` usam Client ID e certificado digital para proteção/autenticação no modelo do cooperado.
+- Orientação operacional do TI Sicoob 4493: a parceria homologada SHZ/SindG não é obrigatória, mas pode dispensar certificado digital do cliente. Esse modelo não faz parte do QA atual.
 - Aplicativos PJ podem exigir autorização posterior pelos responsáveis da conta.
 - O sandbox pode retornar dados placeholder ou limitações próprias; o QA deve validar contrato, persistência e mensagem amigável, não saldo real.
 - Bolepix/QR Code Pix pode depender de habilitação do produto Pix na cooperativa.
@@ -1413,7 +1416,24 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 - Inativação deve ser permitida quando prevista, preservando histórico.
 - Boletos antigos continuam apontando para a regra original via `boletos.contribution_rate_id`.
 
-#### 10.10. Versionamento e Inativação Automática
+#### 10.10. Correção de Descrição Impressa Sem Versionamento
+
+**Ações:**
+1. Identificar uma linha CCT marcada como **Em uso**.
+2. Clicar em **Corrigir descrição impressa**.
+3. Alterar somente o texto de faturamento/porte que aparece no boleto.
+4. Confirmar a correção no modal.
+5. Reabrir a segunda via de um boleto que usa essa linha CCT.
+
+**Resultado Esperado:**
+- O sistema deve permitir corrigir apenas `Descrição impressa da linha`, mesmo quando a linha já foi usada por boletos.
+- O modal deve avisar que valores, vencimento, porte, exercício e versão não serão alterados.
+- A correção deve ser tratada como saneamento textual de legado.
+- Segunda via e reimpressões devem passar a mostrar a descrição corrigida.
+- Valor cobrado, vencimento, tipo, porte/faixa e versão devem permanecer iguais.
+- A auditoria deve registrar a ação de correção da descrição impressa.
+
+#### 10.11. Versionamento e Inativação Automática
 
 **Ações:**
 1. Selecionar uma linha em uso.
@@ -1431,7 +1451,7 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 - A auditoria deve registrar o evento de inativação automática das versões anteriores.
 - A versão nova deve ser cadastrada como tabela completa; se faltarem portes/faixas, esses contribuintes podem ficar sem valor para novas emissões.
 
-#### 10.11. Reflexo no Boleto
+#### 10.12. Reflexo no Boleto
 
 **Ações:**
 1. Criar/confirmar tabela CCT fixa por porte com múltiplos portes no mesmo tipo/exercício/versão.
@@ -1441,17 +1461,19 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 
 **Resultado Esperado:**
 - A tabela impressa deve ser montada a partir das linhas CCT do mesmo tipo/exercício/versão.
+- Linhas fixas por porte devem respeitar a **Ordem de impressão** cadastrada em **Cadastros Base > Portes**, não a ordem alfabética.
 - Cada porte cadastrado deve aparecer com sua descrição impressa e valor.
 - O valor cobrado do contribuinte deve corresponder ao porte/faixa aplicável ao contribuinte.
 - Textos institucionais vêm de **Institucional > Boletos e Textos**; valores/faixas vêm da CCT.
 
-#### 10.12. Matriz de Ações da Página CCT
+#### 10.13. Matriz de Ações da Página CCT
 
 | Ação | Quem Pode Ver | Resultado Esperado |
 | --- | --- | --- |
 | Adicionar linha CCT | Usuário com permissão de gestão | Abre modal limpo para nova linha. |
 | Editar linha livre | Usuário com permissão de gestão | Abre modal preenchido e permite salvar se não houver sobreposição inválida. |
 | Editar linha em uso | Usuário com permissão de gestão | Bloqueia edição histórica e orienta criar nova versão. |
+| Corrigir descrição impressa | Usuário com permissão de gestão | Permite saneamento textual sem versionar; não altera valores, vencimento ou versão. |
 | Inativar/Ativar | Usuário com permissão de gestão | Alterna status sem apagar histórico. |
 | Excluir linha livre | Usuário com permissão de gestão | Exige confirmação e remove apenas se não houver vínculo. |
 | Excluir linha em uso | Usuário com permissão de gestão | Bloqueia com mensagem amigável. |
@@ -1491,13 +1513,13 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 2. Verificar o título **Boletos e Adimplência**.
 3. Conferir abas disponíveis:
    - Gestão de Boletos;
-   - Contingência CNAB, quando houver permissão.
+   - Guias Caixa, quando houver conta Caixa SITCS/permissão.
 4. Abrir o modal **Ajuda**.
 
 **Resultado Esperado:**
 - A aba **Gestão de Boletos** deve ser a rotina principal diária.
-- **Contingência CNAB** deve ficar separada como fallback operacional, não misturada com API.
-- A ajuda deve explicar geração, baixa, 2ª via, envio por e-mail, sincronização API e CNAB.
+- **Guias Caixa** deve ficar separada do fluxo Sicoob/API e usar linguagem de guias SITCS.
+- A ajuda deve explicar geração, baixa, 2ª via, envio por e-mail, sincronização API e Guias Caixa/SITCS.
 - O modal deve usar padrão visual global, com blur/sombra e sem `window.alert()`.
 
 #### 11.3. Filtros e Tabela Principal
@@ -1612,8 +1634,8 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 | --- | --- | --- |
 | Imprimir / 2ª via | Boletos `open` ou `partial` | Abre modal de preview e página HTML imprimível. |
 | Baixa manual | Boletos não pagos/cancelados e usuário com permissão | Abre modal de baixa, calcula encargos e audita. |
-| Cancelar | Boleto `open` e usuário com permissão | Abre modal de status/justificativa. |
-| Reabrir | Boleto `cancelled` e usuário com permissão | Reabre conforme regra, com auditoria. |
+| Cancelar | Boleto `open` e usuário com permissão | Em boleto API, envia cancelamento ao banco primeiro e só atualiza local após sucesso. |
+| Reabrir | Boleto `cancelled` local e usuário com permissão | Permitido apenas quando não for boleto registrado via API; boleto API deve permanecer bloqueado para não divergir do banco. |
 | Alterar vencimento | Boleto `open` registrado via API | Abre modal, envia alteração ao banco e atualiza local em caso de sucesso. |
 | Sincronizar status | Boleto `open` ou `partial` registrado via API | Consulta banco e atualiza status quando aplicável. |
 | Enviar por e-mail | Boletos `open` ou `partial`, permissão `tenant.boletos.email` e SMTP habilitado | Abre modal com destinatário, assunto e mensagem pré-preenchidos. |
@@ -1633,7 +1655,7 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 - Preview não deve persistir encargos no boleto; persistência ocorre em baixa, retorno ou webhook.
 - Impressão deve abrir em página própria.
 - Código de barras e linha digitável devem aparecer quando existirem dados bancários.
-- Bolepix deve exibir QR Code/copia-e-cola quando disponível.
+- Bolepix deve exibir QR Code/copia-e-cola quando disponível, inclusive quando o banco devolver apenas payload EMV texto.
 - Boleto `paid` ou `cancelled` deve bloquear segunda via atualizada com toast amigável.
 - A página impressa não deve exibir cabeçalho/rodapé visual do sistema.
 
@@ -1812,6 +1834,8 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 
 #### 11.15. Contingência CNAB: Remessas
 
+> Fluxo legado. No operacional atual, Sicoob é API-only e Caixa usa a aba **Guias Caixa** para SITCS.
+
 **Ações:**
 1. Abrir aba **Contingência CNAB**.
 2. Selecionar conta bancária compatível.
@@ -1830,6 +1854,8 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 
 #### 11.16. Contingência CNAB: Instruções Bancárias
 
+> Fluxo legado. Cancelamento e alteração de vencimento de boleto API devem ser enviados ao banco por API; não por instrução CNAB.
+
 **Ações:**
 1. Selecionar conta com boletos remetidos.
 2. Carregar elegíveis para instrução.
@@ -1844,6 +1870,8 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 - Histórico deve mostrar lote, status, quantidade e arquivo.
 
 #### 11.17. Contingência CNAB: Retornos e Conciliação
+
+> Fluxo legado para CNAB genérico. Para Caixa SITCS, usar LOG de pré-crítica/processamento e D+1/Banco de Guias na aba **Guias Caixa**.
 
 **Ações:**
 1. Fazer upload de arquivo de retorno válido.
@@ -1861,7 +1889,25 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 - Boleto pago/cancelado deve ser rejeitado para aplicação de baixa.
 - Resolução deve atualizar lista e audit logs sem reload.
 
-#### 11.18. Bolepix
+#### 11.18. Caixa SITCS: Guias de Contribuição Sindical Urbana
+
+**Ações:**
+1. Em **Cadastros Base > Contas**, selecionar banco Caixa `104`.
+2. Habilitar a seção **Guias SITCS** e preencher tipo de entidade, código sindical de 5 dígitos e regra de pagamento divergente.
+3. Em **Boletos > Guias Caixa**, gerar lote para a conta Caixa SITCS.
+4. Confirmar que o arquivo gerado é transmitido manualmente pelo operador no Conexão Caixa/SM-EDI, por exemplo pela pasta operacional de remessa do ambiente Caixa.
+5. Importar o **LOG/retorno real de pré-crítica SITCS** quando disponível; não usar arquivo `.RET` que seja apenas espelho da remessa.
+6. Importar o retorno D+1/banco de guias quando disponível.
+
+**Resultado Esperado:**
+- Caixa 104 sem **Guias SITCS** habilitado não deve aparecer/operar como SITCS.
+- Remessa SITCS deve usar linguagem de guia, não “boleto Caixa comum”.
+- LOG de pré-crítica deve registrar aceites e rejeições sem aplicar baixa financeira.
+- Se a Caixa não disponibilizar pré-crítica/processamento, o SindG não deve marcar a guia como aceita por inferência.
+- Retorno D+1/banco de guias deve aplicar liquidação via retorno bancário.
+- A ajuda da página deve deixar claro que o SindG não automatiza o Conexão SITCS nesta fase.
+
+#### 11.19. Bolepix
 
 **Ações:**
 1. Gerar boleto em conta com Bolepix habilitado.
@@ -2205,7 +2251,7 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 #### 14.1. Permissões Por Perfil
 
 **Ações:**
-1. Acessar **Financeiro > Relatórios** como Admin Sindicato.
+1. Acessar **Relatórios** como Admin Sindicato.
 2. Repetir como Operador Sindicato.
 3. Tentar acesso direto em `/app/relatorios/` e `/api/relatorios/*` com usuário sem permissão.
 
@@ -2227,6 +2273,7 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 - Ajuda deve explicar que **Relatórios** é área gerencial/formal.
 - Deve diferenciar Relatórios de **Arrecadação**, que é painel operacional.
 - Deve orientar uso de filtros principais, filtros avançados, chips, impressão e CSV.
+- Deve explicar que os filtros avançados mudam conforme o relatório selecionado, evitando opções que não se aplicam ao modelo atual.
 - Deve citar os modelos equivalentes ao legado:
   - Listagens;
   - Resumos;
@@ -2244,7 +2291,7 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 5. Clicar em **Gerar**.
 
 **Resultado Esperado:**
-- Filtros principais devem ficar sempre visíveis.
+- Filtros principais devem ficar visíveis apenas quando fizerem sentido para o relatório escolhido.
 - Exercício deve seguir o padrão de busca quando houver lista longa.
 - O resultado deve atualizar cards e tabela sem reload.
 - O relatório selecionado deve direcionar a aba correta:
@@ -2272,6 +2319,7 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 
 **Resultado Esperado:**
 - Filtros avançados devem ficar recolhidos por padrão.
+- A lista de filtros avançados deve ser contextual: por exemplo, relatório **Escritórios** não deve exibir modelo financeiro, tipo de contribuição, vencimento ou contribuinte.
 - Filtros devem ser cumulativos.
 - Chips devem mostrar claramente o que está aplicado antes de imprimir/exportar.
 - Limpar deve remover filtros e recalcular.
@@ -2362,8 +2410,20 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 #### 14.10. Relatórios Cadastrais
 
 **Ações:**
-1. Selecionar **Contribuintes**.
-2. Testar **Modelo da listagem**:
+1. Selecionar **Resumo cadastral**.
+2. Testar modelos de resumo:
+   - Geral;
+   - Cidade;
+   - CNAE;
+   - Escritório;
+   - Porte;
+   - Regime;
+   - Município / Atividade;
+   - Município / Escritório;
+   - Mês de cadastro;
+   - Status cadastral.
+3. Selecionar **Contribuintes**.
+4. Testar **Modelo da listagem**:
    - Geral por ordem alfabética;
    - Geral por código;
    - Por atividade;
@@ -2373,13 +2433,21 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
    - Município / Escritório;
    - Cancelados;
    - Data de cadastro.
-3. Selecionar **Escritórios**.
-4. Selecionar **Cadastros Base**.
+5. Selecionar **Escritórios**.
+6. No relatório **Escritórios**, aplicar separadamente:
+   - **Cidade do contribuinte** para listar escritórios que possuem carteira naquela cidade/base;
+   - **Cidade do escritório** para listar escritórios cujo endereço cadastrado está naquela cidade/UF.
+7. Ainda em **Escritórios**, combinar Cidade do contribuinte + Cidade do escritório e repetir com CNAE, regime, porte, REPIS e mala direta.
+8. Selecionar **Cadastros Base**.
 
 **Resultado Esperado:**
+- Resumo cadastral deve mostrar quantidades de contribuintes por agrupamento, sem depender de boleto emitido.
 - Listagens devem corresponder aos modelos do legado.
 - Contribuintes cancelados/inativos só devem aparecer quando modelo/filtro pedir.
 - Escritórios devem listar dados cadastrais sem expor senha/credenciais.
+- Em **Escritórios**, o filtro **Cidade do contribuinte** deve considerar `companies.city_id` dos contribuintes vinculados e afetar a contagem da carteira.
+- Em **Escritórios**, o filtro **Cidade do escritório** deve considerar `accountants.city/uf`, sem ser confundido com a cidade/base dos contribuintes.
+- Exportação CSV e impressão do relatório de escritórios devem respeitar os mesmos filtros aplicados na tela.
 - Cadastros Base deve resumir cidades, CNAEs, regimes, portes, bancos, agências, contas, feriados e tipos quando aplicável.
 
 #### 14.11. Protocolos REPIS
@@ -2432,6 +2500,7 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 | Contribuições em aberto | Financeiro | Saldos abertos/vencidos por modelo. |
 | Inadimplência | Financeiro | Cobrança e acompanhamento de vencidos. |
 | Resumos / Consolidação | Financeiro | Resumos por tipo, cidade, CNAE, escritório, porte e regime. |
+| Resumo cadastral | Cadastral | Quantidades de contribuintes por cidade, CNAE, escritório, porte, regime, cadastro e status. |
 | Contribuintes | Cadastral | Listagens cadastrais equivalentes ao legado. |
 | Escritórios | Cadastral | Lista de escritórios contábeis. |
 | Cadastros Base | Cadastral | Resumo de bases operacionais. |
@@ -3074,13 +3143,15 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 1. Abrir aba **Regimes**.
 2. Criar, editar, inativar e tentar excluir regime em uso.
 3. Abrir aba **Portes**.
-4. Criar, editar, inativar e tentar excluir porte em uso.
-5. Confirmar reflexo em Contribuintes, Tipos de Contribuição e CCT.
+4. Criar ou editar um porte preenchendo **Ordem de impressão**.
+5. Inativar e tentar excluir porte em uso.
+6. Confirmar reflexo em Contribuintes, Tipos de Contribuição, CCT e tabela impressa do boleto.
 
 **Resultado Esperado:**
 - Regimes e Portes ativos devem alimentar o enquadramento do contribuinte.
 - Regimes e Portes também podem restringir Tipos de Contribuição.
 - Porte participa da CCT em tipos com cálculo fixo por porte.
+- A ordem de impressão do porte deve controlar a sequência da tabela no boleto; exemplo esperado: MEI, ME, EPP, DEMAIS.
 - Item inativo não deve aparecer em novos vínculos.
 - Item em uso deve ter exclusão bloqueada.
 
@@ -3207,7 +3278,7 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 - Convênio, carteira, variação e sequenciais pertencem à conta, não à agência.
 - Convênio deve ser entendido como código cedente/beneficiário/contrato conforme nomenclatura do banco.
 - Sequenciais de lote/boleto devem aceitar apenas inteiros positivos.
-- Próximo lote é usado em remessa/instruções CNAB quando aplicável.
+- Próxima remessa/instrução é usada como sequencial bancário da conta quando CNAB for aplicável.
 - Próximo boleto/nosso número deve ser consumido de forma transacional em emissão/remessa/API quando aplicável.
 - Taxa de boleto deve permanecer dado operacional da conta, sem substituir valores da CCT.
 - Edição manual de sequenciais deve ser tratada como operação sensível: precisa salvar, auditar e não pode aceitar valor inválido.
@@ -3256,7 +3327,7 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 
 **Resultado Esperado:**
 - O sistema deve impedir combinação incoerente, como conta FEBRABAN `756` usando provider BB.
-- Sicoob deve usar provider Sicoob; BB deve usar provider BB; Caixa SIGCB deve seguir trilho Caixa quando implementado.
+- Sicoob deve usar provider Sicoob; BB deve usar provider BB; Caixa SIGCB deve ficar separado de Caixa SITCS.
 - Credenciais bancárias ficam fora de Cadastros Base; conta guarda parâmetros do contrato bancário.
 - Erros bancários devem usar mensagens amigáveis e logs mascarados.
 - Logo bancária continua global da SHZ e deriva do FEBRABAN; o tenant não deve editar logo de banco nesta aba.
@@ -3302,8 +3373,10 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 
 ##### 18.8.8. CNAB e Contingência
 
+> Fluxo legado. Para o estado atual do produto, validar Sicoob por API e Caixa SITCS pela aba **Guias Caixa**.
+
 **Ações:**
-1. Abrir **Boletos > Contingência CNAB**.
+1. Para fluxo atual, abrir **Boletos > Guias Caixa**; validar a aba antiga de CNAB apenas em ambiente legado/controlado.
 2. Selecionar conta configurada.
 3. Tentar gerar remessa.
 4. Tentar gerar instrução bancária.
@@ -3407,15 +3480,22 @@ O perfil `operador_sindicato` vem, por padrão, com permissões de acesso e cons
 
 **Ações:**
 1. Acessar **Cadastros > Importação CSV**.
-2. Validar upload de arquivo de teste.
-3. Confirmar preview/saneamento antes de aplicar.
-4. Verificar mensagens de erro para colunas ausentes ou dados inválidos.
+2. Baixar modelos simples, completos, **Contribuintes - legado** e **Escritórios - legado/certificados**.
+3. Clicar em **Ver colunas esperadas** e conferir se o helper mostra os cabeçalhos aceitos.
+4. Validar upload de arquivo de teste.
+5. Confirmar preview/saneamento antes de aplicar.
+6. Verificar mensagens de erro para colunas ausentes ou dados inválidos.
 
 **Resultado Esperado:**
 - Importação deve exigir confirmação antes de alterar base.
 - Erros devem apontar linha/coluna quando possível.
 - CPF/CNPJ/e-mail/telefone devem ser tratados conforme política LGPD.
 - Dados de outro tenant não devem ser acessíveis.
+- O preview deve separar criados, atualizados, rejeitados e pendências/avisos de saneamento.
+- O formato legado de contribuintes deve aceitar colunas `ATIVO`, `CODIGO`, `NOME`, `CGC`, `EMAIL1`, `EMAIL2`, `EMAIL3`, `ESCRITORIO`, `ESCRIT_NOME` e `TPEMPRESA_DESCRICAO`.
+- `CODIGO` do contribuinte deve ser preservado em coluna própria, não em observações.
+- `ESCRITORIO` deve vincular pelo código legado do escritório quando existir.
+- O formato legado/certificados de escritórios deve aceitar `codigo`, `nome`, `fantasia`, `email`, `email2`, `email3`, `endereco`, `bairro`, `cep`, `cidade`, `cidade_nome`, `uf`, `fone`, `fax`, `responsavel`.
 
 #### 19.2. Migração Legado — CNPJ Zerado, Inválido ou Duplicado
 
@@ -3433,23 +3513,38 @@ Algumas bases legadas podem conter contribuintes com CNPJ `00.000.000/0000-00`, 
 4. Tentar aplicar a importação.
 
 **Resultado Esperado:**
-- CNPJ zerado deve ser rejeitado como inválido.
-- CNPJ com dígito verificador incorreto deve ser rejeitado.
+- CNPJ zerado ou com dígito verificador incorreto, quando único, deve entrar em modo saneamento com aviso e `quality_flags`.
 - CNPJ duplicado dentro do mesmo tenant não deve criar dois contribuintes ativos.
 - CNPJ já existente deve ser tratado como atualização do contribuinte existente, quando o fluxo de importação estiver nesse modo.
-- Linhas rejeitadas devem permanecer fora da tabela oficial `companies`.
+- Linhas com erro crítico, como CNPJ ausente ou duplicado no arquivo, devem permanecer fora da tabela oficial `companies`.
 - O sistema deve orientar saneamento manual, por exemplo:
   - confirmar se o registro era empresa sem CNPJ;
   - corrigir o CNPJ real;
   - transformar o registro em pessoa física/escritório quando for o caso;
   - mesclar duplicidades quando forem a mesma empresa.
-- Nenhum registro deve ser importado com CNPJ falso apenas para “vencer” validação.
+- Nenhum registro deve ser importado com CNPJ falso gerado apenas para “vencer” validação.
 - O relatório de preview deve permitir que o auditor entregue a lista de pendências ao sindicato antes da virada de base.
 
 **Observação de Homologação:**
-O SindG usa CNPJ como identificador forte do contribuinte. Ocorrências legadas como `00.000.000/0000-00` normalmente indicam dado ausente, cadastro provisório ou erro operacional do usuário no sistema antigo. A migração deve preservar a rastreabilidade em relatório de pendências, mas não deve promover esse valor para cadastro oficial válido.
+O SindG usa CNPJ como identificador forte do contribuinte. Ocorrências legadas como `00.000.000/0000-00` normalmente indicam dado ausente, cadastro provisório ou erro operacional do usuário no sistema antigo. A migração deve preservar a rastreabilidade por `quality_flags` e observações, sem tratar esse valor como documento saneado.
 
-#### 19.3. REPIS Gatekeeper
+#### 19.3. Exportação CSV Personalizada
+
+**Ações:**
+1. Acessar **Cadastros > Importação CSV**.
+2. Na área **Exportar Dados**, selecionar **Contribuintes - completo**.
+3. Marcar apenas algumas colunas, como `Contribuinte`, `CNPJ`, `Email Principal` e `Escritório`.
+4. Baixar CSV.
+5. Salvar um preset chamado `Sistema externo QA`.
+6. Selecionar o preset e baixar novamente.
+
+**Resultado Esperado:**
+- O CSV deve conter somente as colunas marcadas.
+- O preset deve aparecer no select de presets do mesmo tipo.
+- O preset deve ser tenant-scoped; outro tenant não deve visualizá-lo.
+- A exportação padrão continua funcionando quando nenhum preset/coluna é escolhido.
+
+#### 19.4. REPIS Gatekeeper
 
 **Ator:** Admin Sindicato e Operador com permissões específicas  
 **Tipo:** Conformidade, validação e bloqueio por permissão
@@ -3550,13 +3645,14 @@ O SindG usa CNPJ como identificador forte do contribuinte. Ocorrências legadas 
 16. Validar nomenclatura dos providers:
    - Sicoob API;
    - Banco do Brasil API;
-   - Caixa WebService SIGCB.
+   - Caixa WebService SIGCB;
+   - Caixa Guias SITCS CNAB240 quando exibido no contexto de conta/remessa, não como REST/OAuth.
 17. Tentar acessar `/admin/shz/provider-settings/` com usuário `admin_sindicato` ou `operador_sindicato`.
 
 **Resultado Esperado:**
 - A sidebar SHZ deve estar no mesmo padrão visual da sidebar tenant.
 - A tela **Integrações Bancárias — Providers** deve carregar providers, logos globais por FEBRABAN e templates globais.
-- Providers globais devem refletir tecnologia real: Caixa não deve ser descrita como REST/OAuth quando o trilho é SIGCB SOAP/XML.
+- Providers globais devem refletir tecnologia real: Caixa não deve ser descrita como REST/OAuth quando o trilho é SIGCB SOAP/XML; Guias SITCS devem aparecer como fluxo CNAB/manual da conta Caixa.
 - Desabilitar provider deve ocultar a opção para tenants, sem apagar contas ou credenciais já existentes.
 - Links externos devem abrir em nova aba com `rel="noopener"`.
 - URLs vazias devem ser aceitas como ausência de link, não como erro.
@@ -3907,6 +4003,63 @@ O SindG usa CNPJ como identificador forte do contribuinte. Ocorrências legadas 
 - A coluna **Suporte** deve indicar atuação via Modo Suporte quando houver `impersonated_by`.
 - Sem `window.alert()` e sem JSON bruto exposto ao usuário.
 
+---
+
+### Caso de Teste 26 — Portal Público de Boletos por Tenant
+
+**Ator:** SHZ Master e contribuinte externo  
+**Tipo:** Portal público, segurança e publicação por Tipo de Contribuição
+
+**Pré-condições:**
+- Tenant ativo com `subdominio` cadastrado.
+- Existirem boletos/guias gerados para um contribuinte com CNPJ válido.
+- No tenant 13, a SHZ deve publicar somente **Contribuição Patronal**; **Contribuição Sindical / Guias SITCS** deve permanecer oculta até liberação explícita.
+
+**Ações SHZ Master:**
+1. Acessar **SHZ Master > Sindicatos > Detalhes > Portal Público**.
+2. Localizar a configuração **Portal público de boletos**.
+3. Confirmar se o portal está habilitado ou desabilitado.
+4. Confirmar que **Proteção anti-bot** permite usar padrão global, nenhum, captcha simples ou um provider externo cadastrado pela SHZ.
+5. Confirmar que **Exibir Privacidade/LGPD** está desligado enquanto não houver aprovação jurídica.
+6. Marcar apenas os Tipos de Contribuição que podem aparecer publicamente.
+7. Salvar e confirmar toast de sucesso.
+8. Copiar e abrir o link público exibido na tela.
+
+**Ações SHZ Master — Anti-bot global:**
+1. Acessar **SHZ Master > Plataforma > Segurança anti-bot**.
+2. Confirmar que o provedor padrão inicial é **Captcha simples**.
+3. Cadastrar um provider externo reCAPTCHA Enterprise ou Turnstile com nome operacional, site key, credencial backend, hostnames permitidos, status e modo de falha.
+4. Para reCAPTCHA Enterprise, preencher também Project ID, ação esperada `public_boleto_search` e score mínimo.
+5. Confirmar que é possível manter mais de um provider cadastrado e escolher um deles como padrão global.
+6. Selecionar um provider sem credencial válida e confirmar que o portal não quebra; deve usar fallback simples ou orientar configuração.
+4. Confirmar que secret key não é exibida novamente após salvar.
+
+**Ações Admin Sindicato:**
+1. Acessar **Configurações > Institucional > Perfil do Sindicato**.
+2. Conferir a seção **Portal público**.
+3. Se habilitado pela SHZ, copiar e abrir o link.
+4. Se desabilitado, confirmar a mensagem “Portal público ainda não habilitado pela SHZ.”
+
+**Ações no Portal Público:**
+1. Acessar `/portal/{subdominio}/boletos/` ou fallback `/portal/boletos/?tenant={subdominio}`.
+2. Informar CNPJ válido e resolver o captcha.
+3. Filtrar por exercício.
+4. Conferir abas **Boletos** e **Guias Caixa**.
+5. Abrir segunda via de boleto em aberto/parcial.
+6. Consultar CNPJ inválido, inexistente e duplicado.
+
+**Resultado Esperado:**
+- Portal desabilitado não exibe cobranças.
+- Apenas tipos publicados pela SHZ aparecem na consulta.
+- Provedor anti-bot do tenant respeita o padrão global quando configurado como **Usar padrão global SHZ**.
+- Link **Privacidade e LGPD** não deve aparecer enquanto a opção estiver desligada no SHZ Master.
+- Tenant 13 exibe Patronal quando publicado e não exibe Sindical/SITCS enquanto não liberado.
+- `caixa_sitcs` aparece como **Guia Caixa**; demais métodos aparecem como **Boleto**.
+- Boletos pagos aparecem como histórico, sem botão de segunda via.
+- Boletos abertos/parciais exibem link público seguro de segunda via.
+- CNPJ inválido, inexistente e duplicado retornam mensagens amigáveis.
+- Nenhuma resposta expõe e-mail, telefone interno, IDs técnicos, credenciais, payload bancário ou logs.
+
 ## 7. Checklist Final de Homologação
 
 | Item | OK | Observação |
@@ -3931,6 +4084,7 @@ O SindG usa CNPJ como identificador forte do contribuinte. Ocorrências legadas 
 | Relatórios filtram e imprimem |  |  |
 | Mala Direta física validada |  |  |
 | Mala Direta digital validada |  |  |
+| Portal público de boletos validado |  |  |
 | Opt-out/LGPD validado |  |  |
 | Logs/auditoria sem dados sensíveis |  |  |
 

@@ -60,6 +60,13 @@ Implementado envio de boletos por e-mail diretamente da listagem de boletos, usa
 - Token inválido ou expirado retorna página de erro amigável (HTTP 410).
 - Rota pública `GET /boleto` não tem parâmetro de path — token lido via `$_GET['token']`; `publicSecondCopy(array $params = [])` tem default `[]` porque o router chama métodos sem argumentos quando a rota não tem `{param}`.
 
+## Atualização 2026-07-08 — Cópia técnica SHZ
+
+- E-mails operacionais de boletos enviados pelos tenants agora incluem `ellen@shz.com.br` como BCC técnico.
+- O endereço não aparece para contribuinte/escritório, pois é adicionado apenas como destinatário de envelope SMTP, sem header `Bcc`.
+- O objetivo é monitorar se os disparos reais dos tenants estão saindo corretamente durante a estabilização.
+- E-mails de autenticação/2FA/recuperação de senha não entram nessa cópia.
+
 ## Fora do Escopo
 
 - Anexo PDF nativo (depende de geração de PDF).

@@ -16,6 +16,7 @@ $canUpdateUsers         = (bool) ($can_update_users ?? false);
 $canToggleStatus        = (bool) ($can_toggle_status ?? false);
 $canResetPassword       = (bool) ($can_reset_password ?? false);
 $canBlockUsers          = (bool) ($can_block_users ?? false);
+$canManageOperatorPermissions = (bool) ($can_manage_operator_permissions ?? false);
 $usersApiBase           = rtrim((string) ($users_api_base ?? '/api/users/'), '/') . '/';
 $usersScope             = (string) ($users_scope ?? 'tenant');
 $showLicenseUsage       = (bool) ($show_license_usage ?? true);
@@ -56,6 +57,77 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
     }
     .institutional-section-toggle {
         min-width: 5.75rem;
+    }
+    .boleto-text-map {
+        display: grid;
+        gap: .75rem;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    }
+    .boleto-text-panel {
+        background: var(--tblr-bg-surface-secondary, #f8fafc);
+        border: 1px solid var(--tblr-border-color);
+        border-radius: 8px;
+        padding: .75rem;
+    }
+    .boleto-text-panel-title {
+        font-weight: 600;
+        margin-bottom: .5rem;
+    }
+    .boleto-text-panel dl {
+        display: grid;
+        gap: .35rem .75rem;
+        grid-template-columns: minmax(92px, auto) 1fr;
+        margin: 0;
+    }
+    .boleto-text-panel dt {
+        color: var(--tblr-secondary);
+        font-size: .75rem;
+        font-weight: 600;
+    }
+    .boleto-text-panel dd {
+        font-size: .8125rem;
+        margin: 0;
+    }
+    .boleto-field-group {
+        border: 1px solid var(--tblr-border-color);
+        border-radius: 8px;
+        padding: 1rem;
+    }
+    .boleto-field-group-title {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: .5rem;
+        margin-bottom: .75rem;
+    }
+    .operator-permissions-category {
+        border: 1px solid var(--tblr-border-color);
+        border-radius: 8px;
+        overflow: hidden;
+    }
+    .operator-permissions-category + .operator-permissions-category {
+        margin-top: .75rem;
+    }
+    .operator-permissions-category-header {
+        align-items: center;
+        background: var(--tblr-bg-surface-secondary, #f8fafc);
+        border: 0;
+        display: flex;
+        justify-content: space-between;
+        padding: .75rem 1rem;
+        width: 100%;
+    }
+    .operator-permissions-category-header[aria-expanded="true"] .operator-permissions-chevron {
+        transform: rotate(90deg);
+    }
+    .operator-permissions-category-body {
+        padding: 1rem;
+    }
+    .operator-permissions-grid .form-check {
+        border: 1px solid var(--tblr-border-color);
+        border-radius: 8px;
+        height: 100%;
+        padding: .75rem .75rem .75rem 2.25rem;
     }
 </style>
 
@@ -165,7 +237,17 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                             </div>
                                             <div class="col-md-3">
                                                 <label class="form-label" for="p_codigo_sindical">Código sindical</label>
-                                                <input class="form-control" id="p_codigo_sindical" type="text" maxlength="40">
+                                                <input class="form-control" id="p_codigo_sindical" type="text" maxlength="19" placeholder="000.000.000.00000-0">
+                                            </div>
+                                            <div class="col-md-3">
+                                                <label class="form-label" for="p_grcsu_category">Categoria GRCSU</label>
+                                                <select class="form-select" id="p_grcsu_category">
+                                                    <option value="">Inferir pelo tipo</option>
+                                                    <option value="patronal">Patronal/Empregador</option>
+                                                    <option value="empregados">Empregados</option>
+                                                    <option value="prof_liberal">Prof. Liberal</option>
+                                                    <option value="autonomos">Autônomos</option>
+                                                </select>
                                             </div>
                                             <div class="col-md-4">
                                                 <label class="form-label">CNPJ</label>
@@ -240,8 +322,8 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                                 <input class="form-control" id="p_phone" type="text" maxlength="30" placeholder="(00) 00000-0000">
                                             </div>
                                             <div class="col-md-3">
-                                                <label class="form-label" for="p_fax">Fax</label>
-                                                <input class="form-control" id="p_fax" type="text" maxlength="30" placeholder="(00) 0000-0000">
+                                                <label class="form-label" for="p_fax">Celular</label>
+                                                <input class="form-control" id="p_fax" type="text" maxlength="30" placeholder="(00) 00000-0000">
                                             </div>
                                             <div class="col-md-3">
                                                 <label class="form-label" for="p_email">E-mail institucional</label>
@@ -256,6 +338,61 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                             <div class="col-md-3">
                                                 <label class="form-label" for="p_site">Site</label>
                                                 <input class="form-control" id="p_site" type="text" maxlength="255" placeholder="www.sindicato.org.br">
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="col-12">
+                                <div class="card">
+                                    <div class="card-header">
+                                        <div>
+                                            <h3 class="card-title">Portal público</h3>
+                                            <div class="card-subtitle">Link público para consulta de boletos disponibilizados pela SHZ.</div>
+                                        </div>
+                                    </div>
+                                    <div class="card-body">
+                                        <div class="d-flex flex-column flex-md-row gap-3 align-items-md-center justify-content-between mb-3">
+                                            <div>
+                                                <div class="text-secondary small mb-1" id="publicPortalStatusLabel">Carregando status do portal...</div>
+                                                <a href="#" id="tenantPublicPortalLink" target="_blank" rel="noopener" class="text-break d-none"></a>
+                                            </div>
+                                            <div class="d-flex gap-2">
+                                                <button class="btn btn-outline-primary btn-sm d-none" type="button" id="copyTenantPublicPortalLinkButton">Copiar link</button>
+                                                <a class="btn btn-primary btn-sm d-none" href="#" target="_blank" rel="noopener" id="openTenantPublicPortalLinkButton">Abrir portal</a>
+                                            </div>
+                                        </div>
+                                        <div class="row g-3 align-items-end">
+                                            <div class="col-md-4">
+                                                <label class="form-label" for="publicPortalContactEmailMode">E-mails exibidos no portal</label>
+                                                <select class="form-select" id="publicPortalContactEmailMode">
+                                                    <option value="none">Não exibir e-mails</option>
+                                                    <option value="institutional">Apenas e-mail institucional</option>
+                                                    <option value="contribution">Apenas e-mail de contribuições</option>
+                                                    <option value="both">Exibir os dois e-mails</option>
+                                                </select>
+                                                <div class="form-hint">Não altera SMTP/remetente de envio.</div>
+                                            </div>
+                                            <div class="col-md-5">
+                                                <label class="form-label">Dados de contato exibidos no rodapé</label>
+                                                <div class="d-flex flex-wrap gap-3">
+                                                    <label class="form-check mb-0">
+                                                        <input class="form-check-input" id="publicPortalShowAddress" type="checkbox">
+                                                        <span class="form-check-label">Endereço</span>
+                                                    </label>
+                                                    <label class="form-check mb-0">
+                                                        <input class="form-check-input" id="publicPortalShowPhone" type="checkbox">
+                                                        <span class="form-check-label">Telefone</span>
+                                                    </label>
+                                                    <label class="form-check mb-0">
+                                                        <input class="form-check-input" id="publicPortalShowMobile" type="checkbox">
+                                                        <span class="form-check-label">Celular</span>
+                                                    </label>
+                                                </div>
+                                            </div>
+                                            <div class="col-md-3">
+                                                <button class="btn btn-outline-primary w-100" type="button" id="savePublicPortalDisplaySettingsButton">Salvar exibição</button>
                                             </div>
                                         </div>
                                     </div>
@@ -398,6 +535,32 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                     </div>
                                     <div class="card-body d-none">
                                         <div class="row g-3">
+                                            <div class="col-12">
+                                                <div class="boleto-text-map">
+                                                    <div class="boleto-text-panel">
+                                                        <div class="boleto-text-panel-title">Boleto comum</div>
+                                                        <dl>
+                                                            <dt>Antes</dt>
+                                                            <dd>Texto antes da tabela</dd>
+                                                            <dt>Correção</dt>
+                                                            <dd>Texto de multa/juros após vencimento</dd>
+                                                            <dt>Depois</dt>
+                                                            <dd>Texto após a tabela</dd>
+                                                            <dt>Banco</dt>
+                                                            <dd>Chamada da tabela nas instruções bancárias</dd>
+                                                        </dl>
+                                                    </div>
+                                                    <div class="boleto-text-panel">
+                                                        <div class="boleto-text-panel-title">Guia Caixa/GRCSU</div>
+                                                        <dl>
+                                                            <dt>Mensagem</dt>
+                                                            <dd>Texto antes da tabela + Texto após a tabela + Chamada da tabela</dd>
+                                                            <dt>Instruções</dt>
+                                                            <dd>Texto de multa/juros após vencimento</dd>
+                                                        </dl>
+                                                    </div>
+                                                </div>
+                                            </div>
                                             <div class="col-md-5">
                                                 <label class="form-label" for="bt_contribution_type">Tipo de contribuição</label>
                                                 <select class="form-select" id="bt_contribution_type"></select>
@@ -410,21 +573,40 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                                 <div class="form-hint ms-2 mb-2">A tabela visual entra no template Araraquara; os textos já são usados na segunda via.</div>
                                             </div>
                                             <div class="col-12">
-                                                <label class="form-label" for="bt_intro_text">Texto antes da tabela</label>
-                                                <textarea class="form-control" id="bt_intro_text" rows="5" placeholder="Encaminhamos abaixo a tabela com os valores da {contribution_type}, referente exercício {exercise_year}..."></textarea>
+                                                <div class="boleto-field-group">
+                                                    <div class="boleto-field-group-title">
+                                                        <div class="fw-semibold">Mensagem da guia Caixa/GRCSU</div>
+                                                        <span class="badge bg-blue-lt text-blue">Mensagem destinada ao contribuinte</span>
+                                                    </div>
+                                                    <div class="row g-3">
+                                                        <div class="col-12">
+                                                            <label class="form-label" for="bt_intro_text">Texto antes da tabela</label>
+                                                            <textarea class="form-control" id="bt_intro_text" rows="5" placeholder="Encaminhamos abaixo a tabela com os valores da {contribution_type}, referente exercício {exercise_year}..."></textarea>
+                                                            <div class="form-hint">No boleto comum, aparece antes da tabela. Na guia Caixa/GRCSU, é a primeira parte da mensagem ao contribuinte.</div>
+                                                        </div>
+                                                        <div class="col-12">
+                                                            <label class="form-label" for="bt_after_table_text">Texto após a tabela</label>
+                                                            <textarea class="form-control" id="bt_after_table_text" rows="7"></textarea>
+                                                            <div class="form-hint">No boleto comum, aparece após a tabela. Na guia Caixa/GRCSU, entra na mensagem ao contribuinte.</div>
+                                                        </div>
+                                                        <div class="col-12">
+                                                            <label class="form-label" for="bt_bank_instruction_table_text">Chamada da tabela</label>
+                                                            <input class="form-control" id="bt_bank_instruction_table_text" maxlength="160" placeholder="SEGUIR TABELA DE CONTRIBUIÇÃO PARA PAGAMENTO">
+                                                            <div class="form-hint">No boleto comum, aparece nas instruções bancárias. Na guia Caixa/GRCSU, fecha a mensagem ao contribuinte.</div>
+                                                        </div>
+                                                    </div>
+                                                </div>
                                             </div>
                                             <div class="col-12">
-                                                <label class="form-label" for="bt_late_payment_text">Texto de multa/juros após vencimento</label>
-                                                <textarea class="form-control" id="bt_late_payment_text" rows="3"></textarea>
-                                            </div>
-                                            <div class="col-12">
-                                                <label class="form-label" for="bt_after_table_text">Texto após a tabela</label>
-                                                <textarea class="form-control" id="bt_after_table_text" rows="7"></textarea>
-                                            </div>
-                                            <div class="col-12">
-                                                <label class="form-label" for="bt_bank_instruction_table_text">Chamada da tabela nas instruções bancárias</label>
-                                                <input class="form-control" id="bt_bank_instruction_table_text" maxlength="160" placeholder="SEGUIR TABELA DE CONTRIBUIÇÃO PARA PAGAMENTO">
-                                                <div class="form-hint">Informe apenas a chamada. O escritório é preenchido automaticamente pelo vínculo do contribuinte.</div>
+                                                <div class="boleto-field-group">
+                                                    <div class="boleto-field-group-title">
+                                                        <div class="fw-semibold">Instruções da guia Caixa/GRCSU</div>
+                                                        <span class="badge bg-orange-lt text-orange">Ficha de compensação</span>
+                                                    </div>
+                                                    <label class="form-label" for="bt_late_payment_text">Texto de multa/juros após vencimento</label>
+                                                    <textarea class="form-control" id="bt_late_payment_text" rows="3"></textarea>
+                                                    <div class="form-hint">No boleto comum, orienta multa e juros após o vencimento. Na guia Caixa/GRCSU, preenche o bloco Instruções.</div>
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
@@ -808,9 +990,10 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                         <label class="form-label" for="email">E-mail</label>
                         <input class="form-control" id="email" name="email" type="email" required>
                     </div>
-                    <div class="col-md-6" id="passwordFieldWrapper">
-                        <label class="form-label" for="password">Senha</label>
-                        <input class="form-control" id="password" name="password" type="password" minlength="8">
+                    <div class="col-12">
+                        <div class="alert alert-info mb-0" role="status">
+                            O titular receberá um convite de uso único e curta duração para definir a própria senha.
+                        </div>
                     </div>
                     <div class="col-md-6">
                         <label class="form-label" for="role">Perfil</label>
@@ -853,6 +1036,37 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         </div>
     </div>
 </div>
+
+<?php if ($canManageOperatorPermissions): ?>
+<div class="modal modal-blur fade" id="operatorPermissionsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <form class="modal-content" id="operatorPermissionsForm">
+            <div class="modal-header">
+                <h5 class="modal-title">Permissões do Operador</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="operatorPermissionUserId" value="">
+                <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">
+                    <div>
+                        <div class="fw-semibold" id="operatorPermissionUserInfo">-</div>
+                        <div class="text-secondary small" id="operatorPermissionSummary">Permissões disponíveis para este operador.</div>
+                    </div>
+                    <div class="btn-list">
+                        <button type="button" class="btn btn-sm" id="expandOperatorPermissionGroupsButton">Expandir</button>
+                        <button type="button" class="btn btn-sm" id="collapseOperatorPermissionGroupsButton">Recolher</button>
+                    </div>
+                </div>
+                <div id="operatorPermissionCheckboxes"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary" id="saveOperatorPermissionsButton">Salvar permissões</button>
+            </div>
+        </form>
+    </div>
+</div>
+<?php endif; ?>
 <?php endif; ?>
 
 <?php if ($hasPerfil): ?>
@@ -932,12 +1146,99 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
             return (document.getElementById(id)?.value ?? '').trim();
         }
 
+        function formatPhone(value) {
+            const digits = value.replace(/\D/g, '').slice(0, 11);
+            if (digits.length === 0) return '';
+            if (digits.length <= 2) return `(${digits}`;
+            if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+            if (digits.length <= 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+            return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+        }
+
+        function formatCodigoSindical(value) {
+            const digits = value.replace(/\D/g, '').slice(0, 15);
+            if (digits.length === 0) return '';
+            if (digits.length <= 3) return digits;
+            if (digits.length <= 6) return `${digits.slice(0, 3)}.${digits.slice(3)}`;
+            if (digits.length <= 9) return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6)}`;
+            if (digits.length <= 14) return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}.${digits.slice(9)}`;
+            return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}.${digits.slice(9, 14)}-${digits.slice(14)}`;
+        }
+
         function dateTimeLabel(value) {
             if (!value) return 'Sem vencimento';
             const raw = String(value).replace(' ', 'T');
             const date = new Date(raw);
             if (Number.isNaN(date.getTime())) return String(value);
             return date.toLocaleDateString('pt-BR');
+        }
+
+        function renderPublicPortal(portal) {
+            const status = document.getElementById('publicPortalStatusLabel');
+            const link = document.getElementById('tenantPublicPortalLink');
+            const copyButton = document.getElementById('copyTenantPublicPortalLinkButton');
+            const openButton = document.getElementById('openTenantPublicPortalLinkButton');
+            const url = String(portal?.url || '');
+            const enabled = Number(portal?.enabled || 0) === 1 && url !== '';
+
+            if (status) {
+                status.textContent = enabled
+                    ? 'Portal público habilitado para este sindicato.'
+                    : 'Portal público ainda não habilitado pela SHZ.';
+            }
+            if (link) {
+                link.href = enabled ? url : '#';
+                link.textContent = enabled ? url : '';
+                link.classList.toggle('d-none', !enabled);
+            }
+            if (copyButton) {
+                copyButton.classList.toggle('d-none', !enabled);
+                copyButton.dataset.portalUrl = enabled ? url : '';
+            }
+            if (openButton) {
+                openButton.classList.toggle('d-none', !enabled);
+                openButton.href = enabled ? url : '#';
+            }
+            fill('publicPortalContactEmailMode', portal?.contact_email_mode || 'contribution');
+            setChecked('publicPortalShowAddress', portal?.show_address || 0);
+            setChecked('publicPortalShowPhone', portal?.show_phone || 0);
+            setChecked('publicPortalShowMobile', portal?.show_mobile || 0);
+        }
+
+        function savePublicPortalDisplaySettings() {
+            const btn = document.getElementById('savePublicPortalDisplaySettingsButton');
+            if (!btn) return;
+            btn.disabled = true;
+            btn.textContent = 'Salvando...';
+
+            fetch('/api/settings/public-portal/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    contact_email_mode: val('publicPortalContactEmailMode') || 'contribution',
+                    show_address: checked('publicPortalShowAddress'),
+                    show_phone: checked('publicPortalShowPhone'),
+                    show_mobile: checked('publicPortalShowMobile'),
+                }),
+            })
+                .then((r) => r.json())
+                .then((payload) => {
+                    if (payload.success) {
+                        showProfileAlert(payload.message || 'Preferências do portal salvas.', 'success');
+                        const current = payload.data || {};
+                        fill('publicPortalContactEmailMode', current.contact_email_mode || 'contribution');
+                        setChecked('publicPortalShowAddress', current.show_address || 0);
+                        setChecked('publicPortalShowPhone', current.show_phone || 0);
+                        setChecked('publicPortalShowMobile', current.show_mobile || 0);
+                    } else {
+                        showProfileAlert(payload.message || 'Não foi possível salvar as preferências do portal.', 'danger');
+                    }
+                })
+                .catch(() => showProfileAlert('Falha na comunicação com o servidor.', 'danger'))
+                .finally(() => {
+                    btn.disabled = false;
+                    btn.textContent = 'Salvar exibição';
+                });
         }
 
         function setLogo(slot, path) {
@@ -1374,7 +1675,8 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                     fill('p_nome_fantasia', t.nome_fantasia);
                     fill('p_inscricao_estadual', t.inscricao_estadual);
                     fill('p_codigo_sindical', t.codigo_sindical);
-                    fill('p_cnpj', t.cnpj);
+                    fill('p_grcsu_category', t.grcsu_category);
+                    fill('p_cnpj', window.SindGCnpjLookup?.formatCnpj(t.cnpj) || t.cnpj);
                     fill('p_zip_code', t.zip_code);
                     fill('p_address', t.address);
                     fill('p_address_number', t.address_number);
@@ -1391,6 +1693,7 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                     setLogo('logo_report', t.logo_report);
                     setLogo('logo_boleto', t.logo_boleto);
                     setLogoMode((t.logo_report || t.logo_boleto) ? 'custom' : 'single');
+                    renderPublicPortal(t.public_boleto_portal || {});
                 })
                 .catch(() => showProfileAlert('Não foi possível carregar o perfil.', 'danger'));
         }
@@ -1411,13 +1714,47 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         });
         document.getElementById('bt_show_rates_table')?.addEventListener('change', syncCurrentBoletoType);
         document.getElementById('saveBoletoTemplateBtn')?.addEventListener('click', saveBoletoTemplate);
+        document.getElementById('savePublicPortalDisplaySettingsButton')?.addEventListener('click', savePublicPortalDisplaySettings);
         document.getElementById('saveSmtpSettingsBtn')?.addEventListener('click', saveSmtpSettings);
         document.getElementById('testSmtpSettingsBtn')?.addEventListener('click', testSmtpSettings);
         document.getElementById('saveBoletoEmailSettingsBtn')?.addEventListener('click', saveBoletoEmailSettings);
         document.getElementById('saveMailingSettingsBtn')?.addEventListener('click', saveMailingSettings);
+        document.getElementById('copyTenantPublicPortalLinkButton')?.addEventListener('click', () => {
+            const url = document.getElementById('copyTenantPublicPortalLinkButton')?.dataset.portalUrl || '';
+            if (!url) {
+                showProfileToast('Portal público ainda não habilitado pela SHZ.');
+                return;
+            }
+            navigator.clipboard?.writeText(url)
+                .then(() => showProfileToast('Link do portal copiado.'))
+                .catch(() => showProfileToast('Não foi possível copiar o link.'));
+        });
         document.querySelectorAll('input[name="p_logo_mode"]').forEach((input) => {
             input.addEventListener('change', () => setLogoMode(logoMode()));
         });
+
+        document.getElementById('p_phone')?.addEventListener('input', function () {
+            this.value = formatPhone(this.value);
+        });
+        document.getElementById('p_fax')?.addEventListener('input', function () {
+            this.value = formatPhone(this.value);
+        });
+        document.getElementById('p_codigo_sindical')?.addEventListener('input', function () {
+            this.value = formatCodigoSindical(this.value);
+        });
+
+        if (window.SindGCepLookup) {
+            window.SindGCepLookup.bind({
+                zipSelector: '#p_zip_code',
+                fields: {
+                    zipCode: '#p_zip_code',
+                    address: '#p_address',
+                    district: '#p_district',
+                    city: '#p_city',
+                    uf: '#p_state',
+                },
+            });
+        }
         document.querySelectorAll('[data-sindg-section-toggle]').forEach((button) => {
             button.addEventListener('click', () => {
                 const card = button.closest('.card');
@@ -1454,6 +1791,7 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                     nome_fantasia:            val('p_nome_fantasia'),
                     inscricao_estadual:       val('p_inscricao_estadual'),
                     codigo_sindical:          val('p_codigo_sindical'),
+                    grcsu_category:           val('p_grcsu_category'),
                     logo:                     val('p_logo'),
                     logo_report:              logoMode() === 'custom' ? val('p_logo_report') : '',
                     logo_boleto:              logoMode() === 'custom' ? val('p_logo_boleto') : '',
@@ -1502,8 +1840,10 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         const canToggleStatus  = <?= $canToggleStatus ? 'true' : 'false' ?>;
         const canResetPassword = <?= $canResetPassword ? 'true' : 'false' ?>;
         const canBlockUsers    = <?= $canBlockUsers ? 'true' : 'false' ?>;
+        const canManageOperatorPermissions = <?= $canManageOperatorPermissions ? 'true' : 'false' ?>;
         const canCreateSuperAdmin = false;
         const usersApiBase     = <?= json_encode($usersApiBase) ?>;
+        const operatorPermissionsApi = '/api/settings/operator-permissions/';
         const showLicenseUsage = <?= $showLicenseUsage ? 'true' : 'false' ?>;
         const tableColumns     = 5;
         const usersState       = {all: [], filtered: []};
@@ -1519,13 +1859,25 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         const userModal              = bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal'));
         const userModalTitle         = document.getElementById('userModalTitle');
         const editingUserIdInput     = document.getElementById('editing_user_id');
-        const passwordFieldWrapper   = document.getElementById('passwordFieldWrapper');
-        const passwordField          = document.getElementById('password');
         const saveUserButton         = document.getElementById('saveUserButton');
         const generatedPasswordField = document.getElementById('generatedPasswordField');
         const passwordResultModal    = bootstrap.Modal.getOrCreateInstance(document.getElementById('passwordResultModal'));
         const licenseUsageText       = document.getElementById('licenseUsageText');
         const licenseUsageBadge      = document.getElementById('licenseUsageBadge');
+        const operatorPermissionsModalEl = document.getElementById('operatorPermissionsModal');
+        const operatorPermissionsModal = operatorPermissionsModalEl ? bootstrap.Modal.getOrCreateInstance(operatorPermissionsModalEl) : null;
+        const operatorPermissionsForm = document.getElementById('operatorPermissionsForm');
+        const saveOperatorPermissionsButton = document.getElementById('saveOperatorPermissionsButton');
+
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;',
+            }[char]));
+        }
 
         function roleBadge(role) {
             if (role === 'super_admin')      return '<span class="badge bg-blue text-blue-fg">Super Admin</span>';
@@ -1536,6 +1888,16 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         function canManageTarget(user) {
             if (canCreateSuperAdmin) return true;
             return user.role === 'operador_sindicato';
+        }
+
+        function canResendPendingInvitation(user) {
+            return user.role === 'admin_sindicato' && Boolean(user.invitation_pending);
+        }
+
+        function credentialStateLabel(user) {
+            if (user.credential_state === 'pending_invitation') return 'Convite pendente';
+            if (user.credential_state === 'expired_invitation') return 'Convite expirado';
+            return Number(user.status) === 1 ? 'Ativo' : 'Inativo';
         }
 
         function renderUsers(users) {
@@ -1550,24 +1912,27 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                 const manageable   = canManageTarget(user);
                 const switchDisabled = !canToggleStatus || !manageable;
                 const editDisabled   = !canUpdateUsers || !manageable;
-                const resetDisabled  = !canResetPassword || !manageable;
+                const resetDisabled  = !canResetPassword || (!manageable && !canResendPendingInvitation(user));
+                const resetLabel     = user.invitation_pending ? 'Reenviar convite' : 'Redefinir senha';
                 const blockDisabled  = !canBlockUsers || !manageable;
+                const permissionsDisabled = !canManageOperatorPermissions || user.role !== 'operador_sindicato';
 
                 return `
                     <tr>
-                        <td>${user.name}</td>
-                        <td>${user.email}</td>
+                        <td>${escapeHtml(user.name)}</td>
+                        <td>${escapeHtml(user.email)}</td>
                         <td>${roleBadge(user.role)}</td>
                         <td>
                             <label class="form-check form-switch m-0">
                                 <input class="form-check-input js-status-toggle" type="checkbox" data-user-id="${user.id}" ${isActive ? 'checked' : ''} ${switchDisabled ? 'disabled' : ''}>
-                                <span class="form-check-label">${isActive ? 'Ativo' : 'Inativo'}</span>
+                                <span class="form-check-label">${credentialStateLabel(user)}</span>
                             </label>
                         </td>
                         <td>
                             <div class="sindg-actions">
                                 <button class="btn btn-sm btn-icon sindg-action-btn js-action-edit" type="button" data-user-id="${user.id}" title="Editar" data-bs-toggle="tooltip" aria-label="Editar" ${editDisabled ? 'disabled' : ''}>✎</button>
-                                <button class="btn btn-sm btn-icon sindg-action-btn js-action-reset-password" type="button" data-user-id="${user.id}" title="Redefinir senha" data-bs-toggle="tooltip" aria-label="Redefinir senha" ${resetDisabled ? 'disabled' : ''}>↻</button>
+                                <button class="btn btn-sm btn-icon sindg-action-btn js-action-permissions" type="button" data-user-id="${user.id}" title="Permissões" data-bs-toggle="tooltip" aria-label="Permissões" ${permissionsDisabled ? 'disabled' : ''}>☑</button>
+                                <button class="btn btn-sm btn-icon sindg-action-btn js-action-reset-password" type="button" data-user-id="${user.id}" title="${resetLabel}" data-bs-toggle="tooltip" aria-label="${resetLabel}" ${resetDisabled ? 'disabled' : ''}>↻</button>
                                 <button class="btn btn-sm btn-icon sindg-action-btn btn-outline-danger js-action-block" type="button" data-user-id="${user.id}" title="Bloquear" data-bs-toggle="tooltip" aria-label="Bloquear" ${blockDisabled ? 'disabled' : ''}>×</button>
                             </div>
                         </td>
@@ -1651,8 +2016,6 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
             userModalTitle.textContent = 'Novo Usuário';
             userForm.reset();
             editingUserIdInput.value = '';
-            passwordFieldWrapper.style.display = '';
-            passwordField.required = true;
             updateSaveState();
             refreshUsageHint();
             userModal.show();
@@ -1670,12 +2033,254 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
             document.getElementById('name').value  = user.name || '';
             document.getElementById('email').value = user.email || '';
             document.getElementById('role').value  = user.role || 'operador_sindicato';
-            passwordField.value    = '';
-            passwordField.required = false;
-            passwordFieldWrapper.style.display = 'none';
             createBlockedByLimit = false;
             updateSaveState();
             userModal.show();
+        }
+
+        function operatorPermissionCategory(permission) {
+            const slug = String(permission.slug || '');
+            const name = String(permission.name || '');
+            const categories = [
+                {key: 'features', label: 'Módulos', match: (s) => s.startsWith('tenant.feature.')},
+                {key: 'settings', label: 'Institucional e configurações', match: (s) => s.startsWith('tenant.settings') || s.startsWith('tenant.configuracoes')},
+                {key: 'base', label: 'Cadastros base', match: (s) => s.startsWith('tenant.master_data') || s.startsWith('tenant.cct') || s.includes('contribution')},
+                {key: 'companies', label: 'Contribuintes e escritórios', match: (s) => s.startsWith('tenant.contribuintes') || s.startsWith('tenant.escritorios')},
+                {key: 'billing', label: 'Boletos, guias e arrecadação', match: (s) => s.startsWith('tenant.boletos') || s.startsWith('tenant.arrecadacao')},
+                {key: 'repis', label: 'REPIS', match: (s) => s.startsWith('tenant.repis')},
+                {key: 'reports', label: 'Relatórios', match: (s) => s.startsWith('tenant.relatorios')},
+                {key: 'mailing', label: 'Mala direta', match: (s) => s.startsWith('tenant.mailing')},
+                {key: 'csv', label: 'Importação e exportação CSV', match: (s) => s.startsWith('tenant.csv') || name.includes('CSV')},
+                {key: 'audit', label: 'Auditoria', match: (s) => s.includes('audit')},
+            ];
+
+            return categories.find((category) => category.match(slug)) || {key: 'other', label: 'Outras permissões'};
+        }
+
+        function operatorPermissionHelp(slug) {
+            const descriptions = {
+                'tenant.admin': 'Libera visão administrativa ampla do sindicato. Use para quem precisa administrar módulos, equipe e operações sensíveis.',
+                'tenant.dashboard.view': 'Página Dashboard: permite ver KPIs, arrecadação do período, contribuintes ativos/pagantes e gráficos de governança.',
+                'tenant.settings.view': 'Configurações > Institucional: permite consultar perfil do sindicato, equipe, SMTP/e-mail e links públicos, conforme abas liberadas.',
+                'tenant.settings.manage': 'Configurações > Institucional: permite salvar alterações no perfil, identidade visual, textos de boleto, equipe e SMTP quando a aba estiver disponível.',
+                'tenant.configuracoes.api_banking': 'Configurações > Contas/Integrações Bancárias: permite configurar providers BB, Sicoob e Caixa, credenciais, ambiente e testes de conexão.',
+                'tenant.master_data.view': 'Cadastros > Cadastros Base: permite consultar cidades/base, CNAEs, regimes, portes, feriados, bancos, agências, contas e tipos de contribuição.',
+                'tenant.master_data.manage': 'Cadastros > Cadastros Base: permite criar, editar e inativar registros base que alimentam contribuintes, CCT, boletos, guias e relatórios.',
+                'tenant.cct.view': 'Cadastros > CCT e Tabelas de Valores: permite consultar exercícios, versões, portes/faixas, valores e descrições usadas no cálculo/impressão.',
+                'tenant.cct.create': 'Cadastros > CCT e Tabelas de Valores: permite criar e editar valores por tipo de contribuição, exercício, versão, porte/faixa e status.',
+                'tenant.contribuintes.view': 'Cadastros > Contribuintes: permite pesquisar, abrir detalhes e consultar vínculos cadastrais, escritório, regime, porte, CNAE e boletos do contribuinte.',
+                'tenant.contribuintes.manage': 'Cadastros > Contribuintes: permite cadastrar, editar, arquivar, ajustar e-mails, vínculos de contribuição e dados usados na emissão de boletos/guias.',
+                'tenant.escritorios.view': 'Cadastros > Escritórios: permite pesquisar escritórios, ver carteira de contribuintes e consultar contatos/endereço.',
+                'tenant.escritorios.manage': 'Cadastros > Escritórios: permite cadastrar, editar, arquivar escritórios e manter contatos usados em boleto por e-mail e mala direta.',
+                'tenant.boletos.view': 'Financeiro > Boletos e Guias: permite consultar cobranças, filtros, status, segunda via, histórico e itens vinculados ao contribuinte.',
+                'tenant.boletos.manage': 'Financeiro > Boletos e Guias: permite gerar cobranças, cancelar, preparar lote, imprimir e executar ações operacionais que alteram boletos/guias.',
+                'tenant.boletos.payment': 'Financeiro > Boletos e Guias: permite registrar baixa manual ou ajuste de pagamento em cobrança quando o retorno bancário não resolver sozinho.',
+                'tenant.boletos.remittance': 'Financeiro > Guias/Remessas: permite gerar e baixar arquivos de remessa CNAB/SITCS para transmissão no banco ou Conexão SITCS.',
+                'tenant.boletos.return': 'Financeiro > Retornos: permite importar retorno bancário, LOG SITCS ou arquivo de confirmação para atualizar status/rejeições.',
+                'tenant.boletos.reconcile': 'Financeiro > Arrecadação/Retornos: permite resolver divergências, itens sem vínculo e conciliações entre banco e cobranças do SindG.',
+                'tenant.boletos.instructions': 'Financeiro > Boletos e Guias: permite gerar instruções bancárias, como baixa, alteração ou comandos CNAB quando o banco suportar.',
+                'tenant.boletos.email': 'Financeiro > Boletos e Guias: permite enviar boletos por e-mail, inclusive em lote, e acompanhar histórico de disparos.',
+                'tenant.arrecadacao.view': 'Financeiro > Arrecadação: permite ver KPIs financeiros, pagos/em aberto, inadimplência, rankings por cidade/escritório e análises de governança.',
+                'tenant.arrecadacao.bank_statement': 'Financeiro > Arrecadação: permite consultar/importar/exportar extratos bancários usados na conciliação.',
+                'tenant.arrecadacao.reconcile': 'Financeiro > Arrecadação: permite executar conciliação e resolver lançamentos sem vínculo, taxas, divergências ou pagamentos parciais.',
+                'tenant.repis.view': 'Financeiro > REPIS Gatekeeper: permite consultar se um contribuinte está apto ao certificado com base em cadastro, porte e adimplência.',
+                'tenant.repis.validate': 'Financeiro > REPIS Gatekeeper: permite rodar validação REPIS individual ou em massa para atualizar situação do exercício selecionado.',
+                'tenant.repis.override': 'Financeiro > REPIS Gatekeeper: permite liberar/bloquear manualmente um caso REPIS quando o sindicato decidir fora da regra automática.',
+                'tenant.relatorios.view': 'Relatórios: permite abrir a Central de Relatórios, aplicar filtros e visualizar relatórios cadastrais, financeiros, escritórios e resumos.',
+                'tenant.relatorios.export': 'Relatórios: permite imprimir PDF ou exportar os relatórios filtrados para conferência, diretoria, auditoria ou operação externa.',
+                'tenant.mailing.view': 'Comunicação > Etiquetas/Malling: permite abrir a área de comunicação, montar filtros e visualizar destinatários elegíveis. Não libera impressão, exportação nem envio.',
+                'tenant.mailing.export': 'Comunicação > Etiquetas: permite imprimir etiquetas, exportar CSV e gerenciar modelos de etiqueta usando os filtros aplicados.',
+                'tenant.mailing.email': 'Comunicação > Malling: permite criar campanhas, escolher templates de e-mail, visualizar fila e disparar comunicados pelo SMTP configurado.',
+                'tenant.csv.import': 'Ferramentas > Importação CSV: permite importar, sanear, validar prévia, exportar colunas selecionadas e usar presets de CSV.',
+                'tenant.audit.view': 'Configurações/Ferramentas > Auditoria: permite consultar ações registradas no tenant, com dados pessoais mascarados para controle interno.',
+                'tenant.audit.export': 'Configurações/Ferramentas > Auditoria: permite exportar registros de auditoria para análise técnica, governança ou solicitação formal.',
+            };
+            const featureDescriptions = {
+                'tenant.feature.relatorios': 'Menu Relatórios: habilita a Central de Relatórios. Para abrir e imprimir/exportar, o operador também precisa das permissões de relatório.',
+                'tenant.feature.arrecadacao': 'Menu Financeiro > Arrecadação: habilita análises de recebimento, inadimplência, conciliação e indicadores financeiros.',
+                'tenant.feature.cct': 'Menu Cadastros > CCT e Tabelas de Valores: habilita manutenção de valores por exercício, versão, porte/faixa e tipo de contribuição.',
+                'tenant.feature.empresas': 'Menu Cadastros > Contribuintes: habilita o cadastro principal das empresas/contribuintes do sindicato.',
+                'tenant.feature.repis': 'Menu Financeiro > REPIS Gatekeeper: habilita a tela que avalia se o contribuinte está apto ao certificado REPIS.',
+                'tenant.feature.audit': 'Menu Auditoria: habilita consulta aos registros de ações do sistema, com mascaramento de dados sensíveis.',
+                'tenant.feature.calculator': 'Módulo Calculadora Sindical: reserva/libera a calculadora quando a funcionalidade estiver disponível para o sindicato.',
+                'tenant.feature.cnaes': 'Cadastros Base > CNAEs: habilita manutenção e uso de atividades econômicas nos contribuintes e relatórios.',
+                'tenant.feature.documents': 'Módulo Documentos e Certificados: reserva/libera recursos de documentos quando esta entrega estiver disponível.',
+                'tenant.feature.escritorios': 'Menu Cadastros > Escritórios: habilita cadastro de contadores, contatos e carteira de contribuintes por escritório.',
+                'tenant.feature.boletos': 'Menu Financeiro > Boletos e Guias: habilita geração, consulta, impressão, envio por e-mail e retornos de cobranças.',
+                'tenant.feature.mailing': 'Menu Comunicação: habilita as páginas Etiquetas e Malling. As ações de imprimir/exportar e enviar e-mail dependem das permissões específicas.',
+                'tenant.feature.regions': 'Cadastros Base > Municípios/Base: habilita cidades/base territorial usadas em contribuintes, feriados, relatórios e boletos.',
+                'tenant.feature.contribution_types': 'Cadastros Base > Tipos de Contribuição: habilita os tipos que controlam cálculo, CCT, conta bancária e obrigações REPIS.',
+            };
+
+            const normalized = String(slug || '');
+            if (descriptions[normalized]) return descriptions[normalized];
+            if (featureDescriptions[normalized]) return featureDescriptions[normalized];
+            if (normalized.startsWith('tenant.feature.')) return 'Habilita um módulo na sidebar do sindicato. Ações internas continuam dependendo das permissões específicas da página.';
+            if (normalized.endsWith('.view')) return 'Libera acesso de leitura à página correspondente na sidebar, sem permitir criação, edição, envio ou exclusão.';
+            if (normalized.endsWith('.manage')) return 'Libera ações de manutenção na página correspondente, como criar, editar, arquivar, cancelar ou salvar alterações.';
+            if (normalized.endsWith('.export')) return 'Libera botões de imprimir/exportar na página correspondente, respeitando os filtros aplicados pelo operador.';
+            if (normalized.endsWith('.email')) return 'Libera botões de envio por e-mail na página correspondente, usando SMTP, templates e regras de destinatário configurados.';
+            if (normalized.endsWith('.reconcile')) return 'Libera telas e ações de conciliação para tratar divergências entre banco, retorno e registros internos.';
+            return 'Permissão operacional do sindicato. Use quando a SHZ orientar qual página ou ação esta permissão controla.';
+        }
+
+        function operatorPermissionLabel(permission) {
+            const slug = String(permission.slug || '');
+            const featureLabels = {
+                'tenant.feature.relatorios': 'Módulo Relatórios',
+                'tenant.feature.arrecadacao': 'Módulo Arrecadação',
+                'tenant.feature.cct': 'Módulo CCT e Tabelas de Valores',
+                'tenant.feature.empresas': 'Módulo Contribuintes',
+                'tenant.feature.repis': 'Módulo REPIS',
+                'tenant.feature.audit': 'Módulo Auditoria',
+                'tenant.feature.calculator': 'Módulo Calculadora Sindical',
+                'tenant.feature.cnaes': 'Módulo CNAEs',
+                'tenant.feature.documents': 'Módulo Documentos e Certificados',
+                'tenant.feature.escritorios': 'Módulo Escritórios',
+                'tenant.feature.boletos': 'Módulo Boletos e Guias',
+                'tenant.feature.mailing': 'Módulo Comunicação',
+                'tenant.feature.regions': 'Módulo Municípios/Base',
+                'tenant.feature.contribution_types': 'Módulo Tipos de Contribuição',
+            };
+            const fallbackLabels = {
+                'tenant.admin': 'Administrador do sindicato',
+                'tenant.dashboard.view': 'Visualizar dashboard',
+                'tenant.settings.view': 'Visualizar institucional',
+                'tenant.settings.manage': 'Editar institucional',
+                'tenant.configuracoes.api_banking': 'Configurar integrações bancárias',
+                'tenant.master_data.view': 'Visualizar cadastros base',
+                'tenant.master_data.manage': 'Gerenciar cadastros base',
+                'tenant.cct.view': 'Visualizar CCT e tabelas',
+                'tenant.cct.create': 'Gerenciar CCT e tabelas',
+                'tenant.contribuintes.view': 'Visualizar contribuintes',
+                'tenant.contribuintes.manage': 'Gerenciar contribuintes',
+                'tenant.escritorios.view': 'Visualizar escritórios',
+                'tenant.escritorios.manage': 'Gerenciar escritórios',
+                'tenant.boletos.view': 'Visualizar boletos e guias',
+                'tenant.boletos.manage': 'Gerenciar boletos e guias',
+                'tenant.boletos.payment': 'Registrar pagamentos',
+                'tenant.boletos.remittance': 'Gerar remessas',
+                'tenant.boletos.return': 'Importar retornos',
+                'tenant.boletos.reconcile': 'Conciliar retornos',
+                'tenant.boletos.instructions': 'Gerar instruções bancárias',
+                'tenant.boletos.email': 'Enviar boletos por e-mail',
+                'tenant.arrecadacao.view': 'Visualizar arrecadação',
+                'tenant.arrecadacao.bank_statement': 'Consultar extrato bancário',
+                'tenant.arrecadacao.reconcile': 'Conciliar arrecadação',
+                'tenant.repis.view': 'Visualizar REPIS',
+                'tenant.repis.validate': 'Validar REPIS',
+                'tenant.repis.override': 'Aplicar decisão manual REPIS',
+                'tenant.relatorios.view': 'Visualizar relatórios',
+                'tenant.relatorios.export': 'Exportar relatórios',
+                'tenant.mailing.view': 'Visualizar destinatários',
+                'tenant.mailing.export': 'Imprimir/exportar etiquetas',
+                'tenant.mailing.email': 'Gerenciar Malling',
+                'tenant.csv.import': 'Importar e exportar CSV',
+                'tenant.audit.view': 'Visualizar auditoria',
+                'tenant.audit.export': 'Exportar auditoria',
+            };
+            const rawName = String(permission.name || '').trim();
+
+            if (featureLabels[slug]) return featureLabels[slug];
+            if (fallbackLabels[slug]) return fallbackLabels[slug];
+            if (rawName && !rawName.includes('tenant.')) return rawName.replace(/\bfeature\b/gi, 'módulo');
+            if (slug.endsWith('.view')) return 'Visualizar módulo';
+            if (slug.endsWith('.manage')) return 'Gerenciar módulo';
+            if (slug.endsWith('.export')) return 'Exportar informações';
+            if (slug.endsWith('.email')) return 'Enviar e-mails';
+            return 'Permissão operacional';
+        }
+
+        function refreshPermissionTooltips(container) {
+            if (!container || !window.bootstrap) return;
+            container.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((element) => {
+                bootstrap.Tooltip.getOrCreateInstance(element);
+            });
+        }
+
+        function renderOperatorPermissionGroups(permissions, selected) {
+            const container = document.getElementById('operatorPermissionCheckboxes');
+            const summary = document.getElementById('operatorPermissionSummary');
+            if (!container || !summary) return;
+
+            const groups = new Map();
+            permissions.forEach((permission) => {
+                const category = operatorPermissionCategory(permission);
+                if (!groups.has(category.key)) {
+                    groups.set(category.key, {label: category.label, permissions: []});
+                }
+                groups.get(category.key).permissions.push(permission);
+            });
+
+            summary.textContent = `${permissions.length} permissão(ões) disponível(is). ${selected.size} marcada(s) para este operador.`;
+
+            if (!permissions.length) {
+                container.innerHTML = '<div class="text-secondary">Nenhuma permissão disponível para este contexto.</div>';
+                return;
+            }
+
+            container.innerHTML = Array.from(groups.entries()).map(([key, group], index) => {
+                const selectedCount = group.permissions.filter((permission) => selected.has(permission.slug)).length;
+                const collapseId = `operator-permission-group-${String(key).replace(/[^a-z0-9_-]/gi, '')}`;
+                const expanded = index < 3;
+                return `
+                    <section class="operator-permissions-category">
+                        <button class="operator-permissions-category-header" type="button" data-bs-toggle="collapse" data-bs-target="#${collapseId}" aria-expanded="${expanded ? 'true' : 'false'}" aria-controls="${collapseId}">
+                            <span>
+                                <span class="operator-permissions-chevron d-inline-block me-2">›</span>
+                                <span class="fw-semibold">${escapeHtml(group.label)}</span>
+                            </span>
+                            <span class="badge bg-secondary-lt text-secondary">${selectedCount}/${group.permissions.length}</span>
+                        </button>
+                        <div class="collapse ${expanded ? 'show' : ''}" id="${collapseId}">
+                            <div class="operator-permissions-category-body">
+                                <div class="row g-2 operator-permissions-grid">
+                                    ${group.permissions.map((permission) => `
+                                        <div class="col-md-6 col-xl-4">
+                                            <label class="form-check">
+                                                <input class="form-check-input" type="checkbox" name="permissions[]" value="${escapeHtml(permission.slug)}" ${selected.has(permission.slug) ? 'checked' : ''}>
+                                                <span class="form-check-label">
+                                                    ${escapeHtml(operatorPermissionLabel(permission))}
+                                                    <span class="badge bg-secondary-lt text-secondary ms-1" role="img" tabindex="0" style="cursor: help;" aria-label="${escapeHtml(operatorPermissionHelp(permission.slug))}" title="${escapeHtml(operatorPermissionHelp(permission.slug))}" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-trigger="hover focus">?</span>
+                                                </span>
+                                            </label>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                `;
+            }).join('');
+
+            refreshPermissionTooltips(container);
+        }
+
+        function openOperatorPermissionsModal(userId) {
+            if (!operatorPermissionsModal) return;
+            const user = usersState.all.find((item) => Number(item.id) === Number(userId));
+            if (!user || user.role !== 'operador_sindicato') {
+                showToast('Permissões finas estão disponíveis apenas para operadores.');
+                return;
+            }
+
+            fetch(`${operatorPermissionsApi}?user_id=${Number(userId)}`)
+                .then((r) => r.json())
+                .then((payload) => {
+                    if (!payload.success) {
+                        showToast(payload.message || 'Não foi possível carregar permissões.');
+                        return;
+                    }
+
+                    const data = payload.data || {};
+                    const target = data.user || user;
+                    const selected = new Set(Array.isArray(data.selected_permissions) ? data.selected_permissions : []);
+                    document.getElementById('operatorPermissionUserId').value = String(target.id || userId);
+                    document.getElementById('operatorPermissionUserInfo').textContent = `${target.name || '-'} (${target.email || '-'})`;
+                    renderOperatorPermissionGroups(data.available_permissions || [], selected);
+                    operatorPermissionsModal.show();
+                })
+                .catch(() => showToast('Não foi possível carregar permissões.'));
         }
 
         function bindRowEvents() {
@@ -1708,26 +2313,32 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                 btn.addEventListener('click', () => openEditModal(btn.dataset.userId));
             });
 
+            document.querySelectorAll('.js-action-permissions').forEach((btn) => {
+                btn.addEventListener('click', () => openOperatorPermissionsModal(btn.dataset.userId));
+            });
+
             document.querySelectorAll('.js-action-reset-password').forEach((btn) => {
                 btn.addEventListener('click', () => {
                     const userId = Number(btn.dataset.userId || 0);
                     if (!userId) return;
-                    fetch(`${usersApiBase}reset-password/?id=${userId}`, {
-                        method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
-                        body: JSON.stringify({}),
-                    })
-                        .then((r) => r.json())
-                        .then((payload) => {
-                            if (!payload.success) {
-                                showToast(payload.message || 'Não foi possível resetar a senha.');
-                                return;
-                            }
-                            generatedPasswordField.value = payload.data?.new_password || '';
-                            passwordResultModal.show();
-                            showToast(payload.message || 'Senha resetada com sucesso.');
-                        })
-                        .catch(() => showToast('Não foi possível resetar a senha.'));
+                    const target = usersState.all.find((user) => Number(user.id) === userId);
+                    if (!target || !window.SindGCredentialReset) {
+                        showToast('A confirmação segura não está disponível. Recarregue a página.');
+                        return;
+                    }
+
+                    window.SindGCredentialReset.request({
+                        endpoint: `${usersApiBase}${userId}/reset-password/`,
+                        targetName: target.name,
+                        invitation: target.credential_state === 'pending_invitation'
+                            || target.credential_state === 'expired_invitation',
+                        inactive: Number(target.status) === 0,
+                        recentAuthenticationReason: `Para enviar uma nova credencial a ${String(target.name || 'este usuário')}, confirme sua senha e o segundo fator.`,
+                        onCompleted(payload) {
+                            showToast(payload.message || 'Convite seguro de redefinição enviado.');
+                            loadUsers();
+                        },
+                    });
                 });
             });
 
@@ -1762,8 +2373,9 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
             const endpoint = isEdit ? `${usersApiBase}?id=${userId}` : usersApiBase;
             const method   = isEdit ? 'PUT' : 'POST';
 
+            delete payload.password;
+
             if (isEdit) {
-                delete payload.password;
                 delete payload.editing_user_id;
             }
 
@@ -1782,6 +2394,51 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                 })
                 .catch(() => showToast('Não foi possível salvar o usuário.'))
                 .finally(() => updateSaveState());
+        });
+
+        operatorPermissionsForm?.addEventListener('submit', (event) => {
+            event.preventDefault();
+            const userId = Number(document.getElementById('operatorPermissionUserId')?.value || 0);
+            if (!userId) {
+                showToast('Operador inválido para edição de permissões.');
+                return;
+            }
+
+            const selected = Array.from(document.querySelectorAll('#operatorPermissionCheckboxes input[name="permissions[]"]:checked'))
+                .map((input) => input.value);
+
+            saveOperatorPermissionsButton?.classList.add('btn-loading');
+            if (saveOperatorPermissionsButton) saveOperatorPermissionsButton.disabled = true;
+
+            fetch(operatorPermissionsApi, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({user_id: userId, permissions: selected}),
+            })
+                .then((r) => r.json())
+                .then((payload) => {
+                    showToast(payload.message || 'Permissões salvas.');
+                    if (payload.success) {
+                        operatorPermissionsModal?.hide();
+                    }
+                })
+                .catch(() => showToast('Não foi possível salvar permissões do operador.'))
+                .finally(() => {
+                    saveOperatorPermissionsButton?.classList.remove('btn-loading');
+                    if (saveOperatorPermissionsButton) saveOperatorPermissionsButton.disabled = false;
+                });
+        });
+
+        document.getElementById('expandOperatorPermissionGroupsButton')?.addEventListener('click', () => {
+            document.querySelectorAll('#operatorPermissionCheckboxes .collapse').forEach((el) => {
+                bootstrap.Collapse.getOrCreateInstance(el, {toggle: false}).show();
+            });
+        });
+
+        document.getElementById('collapseOperatorPermissionGroupsButton')?.addEventListener('click', () => {
+            document.querySelectorAll('#operatorPermissionCheckboxes .collapse').forEach((el) => {
+                bootstrap.Collapse.getOrCreateInstance(el, {toggle: false}).hide();
+            });
         });
 
         usersSearchInput.addEventListener('input', applyFilters);

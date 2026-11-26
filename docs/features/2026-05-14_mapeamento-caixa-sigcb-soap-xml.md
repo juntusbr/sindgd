@@ -11,11 +11,12 @@ Registrar a decisão arquitetural para a futura integração Caixa Econômica Fe
 
 - Provider futuro: `caixa_sigcb`.
 - Não usar OAuth2 para Caixa SIGCB.
-- Usar mTLS com certificado A1/e-CNPJ do sindicato.
+- Usar SSL/HTTPS conforme manual SIGCB; certificado de cliente/mTLS só deve ser exigido se a Caixa confirmar no convênio específico.
 - Calcular `<AUTENTICACAO>` com SHA-256 binário + Base64.
 - Usar CNAB 240 Caixa como fallback permanente.
 - Não prometer webhook Caixa.
 - Não implementar envio de boleto por e-mail via banco nesta fase.
+- Confirmar com a Caixa a adequação do SIGCB para CNPJ alfanumérico da Receita Federal: XML, `<AUTENTICACAO>` e CNAB 240.
 
 ## Bolepix Caixa
 
@@ -40,4 +41,4 @@ O manual do WebService indica suporte a cobrança híbrida via `TIPO = HIBRIDO`.
 
 ## Próximo Passo
 
-Implementar `CaixaSigcbProvider` e `CaixaCnab240Provider` apenas quando houver convênio, credencial de serviço e certificado A1 reais para homologação.
+Implementar `CaixaSigcbProvider` e `CaixaCnab240Provider` apenas quando houver convênio e credenciais reais para homologação; certificado de cliente será usado apenas se a Caixa exigir no convênio.

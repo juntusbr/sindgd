@@ -14,7 +14,7 @@ Criar as entidades de catálogo que viabilizam validação territorial, econômi
 | Cidades | `cities` | `code_ibge`, `name`, `uf` |
 | Atividades (CNAE) | `activities` | `cnae_code` (formato `00.00-0-00`), `description` |
 | Regimes de apuração | `regimes` | `name` |
-| Portes do contribuinte | `company_sizes` | `acronym`, `name` |
+| Portes do contribuinte | `company_sizes` | `acronym`, `name`, `display_order` |
 
 Todas com: `id`, `tenant_id`, `status`, `created_at`, `updated_at`.
 

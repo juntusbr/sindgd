@@ -4,6 +4,8 @@
     let currentOptions = {};
     let companyControl = null;
     let accountantControl = null;
+    let confirming = false;
+    let pendingPayload = null;
 
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -41,6 +43,16 @@
         return chunks.join(' ');
     }
 
+    function isGuiasMode() {
+        return currentOptions.mode === 'guias';
+    }
+
+    function labels() {
+        return isGuiasMode()
+            ? {singular: 'guia', plural: 'guias', title: 'Gerar sindical', cctEmpty: 'Cadastre uma tabela CCT ativa para este tipo antes de gerar guias.'}
+            : {singular: 'boleto', plural: 'boletos', title: 'Gerar patronal', cctEmpty: 'Cadastre uma tabela CCT ativa para este tipo antes de gerar boletos.'};
+    }
+
     function ensureStyles() {
         if (document.getElementById('sindgBoletoGeneratorStyles')) {
             return;
@@ -65,11 +77,11 @@
                     <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
                         <form class="modal-content" id="batchForm">
                             <div class="modal-header">
-                                <h5 class="modal-title">Gerar boletos</h5>
+                                <h5 class="modal-title">Gerar patronal</h5>
                                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
                             </div>
                             <div class="modal-body">
-                                <div class="row g-3">
+                                <div class="row g-3" id="batchFormFields">
                                     <div class="col-md-6">
                                         <label class="form-label" for="batch_contribution_type_id">Tipo de contribuição</label>
                                         <select class="form-select" id="batch_contribution_type_id" required></select>
@@ -94,10 +106,12 @@
                                         <div class="form-hint" id="batch_company_hint">Deixe vazio para gerar para todos os contribuintes ativos vinculados ao tipo selecionado. Se um escritório for selecionado, o lote será limitado à carteira dele.</div>
                                     </div>
                                 </div>
+                                <div id="batchConfirmContent" class="d-none"></div>
                             </div>
                             <div class="modal-footer">
+                                <button type="button" class="btn d-none" id="batchBackButton">Voltar</button>
                                 <button type="button" class="btn" data-bs-dismiss="modal">Cancelar</button>
-                                <button type="submit" class="btn btn-orange" id="saveBatchButton">Gerar</button>
+                                <button type="submit" class="btn btn-orange" id="saveBatchButton">Verificar</button>
                             </div>
                         </form>
                     </div>
@@ -122,6 +136,7 @@
                     document.body.classList.add('modal-open');
                 }
                 currentOptions = {};
+                resetConfirmStep();
             });
         }
 
@@ -129,6 +144,12 @@
         if (!form.dataset.sindgBoletoGeneratorBound) {
             form.dataset.sindgBoletoGeneratorBound = '1';
             form.addEventListener('submit', submit);
+        }
+
+        const backButton = document.getElementById('batchBackButton');
+        if (backButton && !backButton.dataset.sindgBoletoGeneratorBound) {
+            backButton.dataset.sindgBoletoGeneratorBound = '1';
+            backButton.addEventListener('click', resetConfirmStep);
         }
 
         const typeSelect = document.getElementById('batch_contribution_type_id');
@@ -216,7 +237,7 @@
         if (hint) {
             hint.textContent = years.length > 0
                 ? 'Exercícios com CCT ativa para o tipo selecionado.'
-                : 'Cadastre uma tabela CCT ativa para este tipo antes de gerar boletos.';
+                : labels().cctEmpty;
         }
 
         if (button) {
@@ -244,7 +265,11 @@
         const button = document.getElementById('saveBatchButton');
         if (button) {
             button.disabled = Boolean(disabled);
-            button.textContent = disabled ? 'Gerando...' : 'Gerar';
+            if (!confirming) {
+                button.textContent = disabled ? 'Verificando...' : 'Verificar';
+            } else {
+                button.textContent = disabled ? 'Gerando...' : 'Confirmar e Gerar';
+            }
         }
     }
 
@@ -269,23 +294,97 @@
         refreshCompanyControl(lockCompany);
     }
 
+    function resetConfirmStep() {
+        confirming = false;
+        pendingPayload = null;
+        document.getElementById('batchFormFields')?.classList.remove('d-none');
+        const confirmDiv = document.getElementById('batchConfirmContent');
+        if (confirmDiv) {
+            confirmDiv.classList.add('d-none');
+            confirmDiv.innerHTML = '';
+        }
+        document.getElementById('batchBackButton')?.classList.add('d-none');
+        const saveBtn = document.getElementById('saveBatchButton');
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Verificar';
+        }
+    }
+
+    function showConfirmStep(count, isAllEligible, payload) {
+        confirming = true;
+        pendingPayload = payload;
+
+        document.getElementById('batchFormFields')?.classList.add('d-none');
+        document.getElementById('batchBackButton')?.classList.remove('d-none');
+
+        const typeText = document.getElementById('batch_contribution_type_id')?.selectedOptions[0]?.text || '-';
+        const label = labels();
+        const dueDateText = payload.due_date
+            ? new Date(payload.due_date + 'T12:00:00').toLocaleDateString('pt-BR')
+            : '-';
+
+        const today = new Date().toISOString().slice(0, 10);
+        const isPastDue = payload.due_date && payload.due_date < today;
+        const warnings = [
+            isAllEligible ? `<strong>Nenhum contribuinte selecionado.</strong> A geração será feita para <strong>todos</strong> os ${escapeHtml(String(count))} contribuintes elegíveis do tipo selecionado.` : '',
+            isPastDue ? `<strong>Vencimento anterior a hoje.</strong> A geração ficará com vencimento já passado.` : '',
+        ].filter(Boolean).map((msg) => `<div class="form-hint text-warning mt-2">${msg}</div>`).join('');
+
+        const confirmDiv = document.getElementById('batchConfirmContent');
+        confirmDiv.innerHTML = `
+            <p class="mb-2">Confirme os dados antes de gerar:</p>
+            <table class="table table-sm table-bordered mb-0">
+                <tbody>
+                    <tr><th class="w-40">Tipo</th><td>${escapeHtml(typeText)}</td></tr>
+                    <tr><th>Exercício</th><td>${escapeHtml(String(payload.exercise_year))}</td></tr>
+                    <tr><th>Vencimento</th><td>${escapeHtml(dueDateText)}</td></tr>
+                    <tr><th>${escapeHtml(label.plural.charAt(0).toUpperCase() + label.plural.slice(1))} a gerar</th><td><strong>${escapeHtml(String(count))}</strong></td></tr>
+                </tbody>
+            </table>${warnings}
+        `;
+        confirmDiv.classList.remove('d-none');
+
+        const saveBtn = document.getElementById('saveBatchButton');
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Confirmar e Gerar';
+        }
+    }
+
     function open(options) {
         currentOptions = options || {};
+        currentOptions.mode = currentOptions.mode === 'guias' ? 'guias' : 'boletos';
         const lockCompany = Boolean(currentOptions.lockCompany && currentOptions.companyId);
         const modal = ensureModal();
         const form = document.getElementById('batchForm');
         form.reset();
+        resetConfirmStep();
+        const label = labels();
+        const title = modal.querySelector('.modal-title');
+        if (title) {
+            title.textContent = label.title;
+        }
         document.getElementById('batch_due_date').value = '';
         const hint = document.getElementById('batch_company_hint');
         if (hint) {
             hint.textContent = lockCompany
-                ? `Geração individual para ${currentOptions.companyName || 'o contribuinte selecionado'}.`
+                ? `Geração individual de ${label.singular} para ${currentOptions.companyName || 'o contribuinte selecionado'}.`
                 : 'Deixe vazio para gerar para todos os contribuintes ativos vinculados ao tipo selecionado.';
         }
 
         loadFormData()
             .then((data) => {
-                fillSelect(document.getElementById('batch_contribution_type_id'), data.contribution_types || [], (item) => `${typeLabel(item)} / ${accountLabel(item)}`);
+                const contributionTypes = (data.contribution_types || []).filter((type) => {
+                    const sitcsEnabled = Number(type.caixa_sitcs_enabled || 0) === 1;
+                    return isGuiasMode() ? sitcsEnabled : !sitcsEnabled;
+                });
+                if (contributionTypes.length === 0) {
+                    throw new Error(isGuiasMode()
+                        ? 'Nenhum tipo SITCS habilitado para gerar guias.'
+                        : 'Nenhum tipo habilitado para gerar boletos.');
+                }
+                fillSelect(document.getElementById('batch_contribution_type_id'), contributionTypes, (item) => `${typeLabel(item)} / ${accountLabel(item)}`);
                 fillSelectWithPlaceholder(document.getElementById('batch_accountant_id'), data.accountants || [], accountantLabel, 'Todos os escritórios');
                 refreshExerciseOptions();
                 refreshCompanyOptions(lockCompany);
@@ -298,22 +397,175 @@
                 }
                 modalInstance.show();
             })
-            .catch((error) => showToast(error.message || 'Não foi possível abrir a geração de boletos.'));
+            .catch((error) => showToast(error.message || `Não foi possível abrir a geração de ${label.plural}.`));
     }
 
-    function submit(event) {
-        event.preventDefault();
+    function selectedContributionType() {
+        const typeId = Number(document.getElementById('batch_contribution_type_id')?.value || 0);
+        return (formData?.contribution_types || []).find((type) => Number(type.id || 0) === typeId) || null;
+    }
 
-        const select = document.getElementById('batch_company_ids');
-        const lockCompany = Boolean(currentOptions.lockCompany && currentOptions.companyId);
-        const payload = {
-            contribution_type_id: Number(document.getElementById('batch_contribution_type_id').value),
-            exercise_year: Number(document.getElementById('batch_exercise_year').value),
-            due_date: document.getElementById('batch_due_date').value,
-            accountant_id: Number(document.getElementById('batch_accountant_id')?.value || 0),
-            company_ids: lockCompany ? [Number(currentOptions.companyId)] : selectedValues(select),
-        };
+    function generatedIds(result) {
+        return (result?.data?.generated || [])
+            .map((item) => Number(item.id || 0))
+            .filter(Boolean);
+    }
 
+    function openDownload(id) {
+        if (!id) {
+            return;
+        }
+
+        const anchor = document.createElement('a');
+        anchor.href = `/api/boletos/remittances/download/?id=${encodeURIComponent(id)}`;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+    }
+
+    function generateRemittanceAfterGuides(result) {
+        const ids = generatedIds(result);
+        const type = selectedContributionType();
+        const bankAccountId = Number(type?.bank_account_id || 0);
+
+        if (ids.length === 0 || bankAccountId <= 0) {
+            showToast('Guias criadas, mas não foi possível identificar os dados para gerar a remessa.');
+            modalInstance.hide();
+            currentOptions.onSuccess?.(result);
+            return Promise.resolve();
+        }
+
+        return fetch('/api/boletos/remittances/generate/', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({bank_account_id: bankAccountId, boleto_ids: ids, ack_sitcs_exclusions: true}),
+        })
+            .then((response) => response.json())
+            .then((payload) => {
+                if (!payload.success) {
+                    showToast(`Guias criadas, mas a remessa não foi gerada: ${payload.message || 'verifique os dados da conta.'}`);
+                    modalInstance.hide();
+                    currentOptions.onSuccess?.(result);
+                    return;
+                }
+
+                const remittance = payload.data || {};
+                const filename = remittance.filename ? ` ${remittance.filename}` : '';
+                showToast(`Guias criadas e remessa${filename} disponível para download.`);
+                currentOptions.onSuccess?.(result, payload);
+                modalInstance.hide();
+                openDownload(remittance.id);
+            })
+            .catch(() => {
+                showToast('Guias criadas, mas não foi possível gerar a remessa.');
+                modalInstance.hide();
+                currentOptions.onSuccess?.(result);
+            });
+    }
+
+    function showSitcsExclusions(invalidCompanies, message, validCount) {
+        confirming = true;
+        pendingPayload = {...(pendingPayload || {}), ack_sitcs_exclusions: true};
+        document.getElementById('batchFormFields')?.classList.add('d-none');
+        document.getElementById('batchBackButton')?.classList.remove('d-none');
+        const rows = invalidCompanies.slice(0, 30).map((company) => {
+            const issues = (company.issues || []).map((issue) => issue.label || issue.code).join('; ');
+            return `<tr>
+                <td>${escapeHtml(company.razao_social || '-')}<div class="text-muted small">${escapeHtml(company.cnpj || '-')}</div></td>
+                <td>${escapeHtml(issues || '-')}</td>
+            </tr>`;
+        }).join('');
+        const confirmDiv = document.getElementById('batchConfirmContent');
+        confirmDiv.innerHTML = `
+            <div class="alert alert-warning">
+                <div class="fw-semibold">${escapeHtml(message || 'Alguns contribuintes ficarão fora da geração SITCS.')}</div>
+                <div>${escapeHtml(String(validCount || 0))} guia(s) válida(s) podem ser geradas agora.</div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered mb-0">
+                    <thead><tr><th>Contribuinte</th><th>Motivo</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>
+            <div class="form-hint mt-2">Depois de corrigidos, os contribuintes excluídos poderão entrar em uma geração futura.</div>`;
+        confirmDiv.classList.remove('d-none');
+        const button = document.getElementById('saveBatchButton');
+        if (button) {
+            button.disabled = Number(validCount || 0) <= 0;
+            button.textContent = 'Gerar apenas válidos';
+        }
+    }
+
+    function ensureProgressModal() {
+        let modal = document.getElementById('apiGenerationProgressModal');
+        if (!modal) {
+            document.body.insertAdjacentHTML('beforeend', `
+                <div class="modal modal-blur fade" id="apiGenerationProgressModal" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title">Registro bancário em andamento</h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                            </div>
+                            <div class="modal-body">
+                                <div class="d-flex justify-content-between mb-2">
+                                    <div class="fw-semibold" id="apiGenerationProgressTitle">0 / 0 registrados</div>
+                                    <div class="text-muted small" id="apiGenerationProgressStatus">Processando...</div>
+                                </div>
+                                <div class="progress mb-3"><div class="progress-bar bg-orange" id="apiGenerationProgressBar" style="width:0%"></div></div>
+                                <div class="text-muted small" id="apiGenerationProgressDetails">Pendentes: 0 · Erros: 0</div>
+                            </div>
+                            <div class="modal-footer"><button type="button" class="btn" data-bs-dismiss="modal">Fechar</button></div>
+                        </div>
+                    </div>
+                </div>
+            `);
+            modal = document.getElementById('apiGenerationProgressModal');
+        }
+        return modal;
+    }
+
+    function renderProgress(job) {
+        const total = Number(job?.total || 0);
+        const registered = Number(job?.registered || 0);
+        const errors = Number(job?.errors || 0);
+        const pending = Number(job?.pending || 0) + Number(job?.processing || 0);
+        const done = registered + errors;
+        const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+        document.getElementById('apiGenerationProgressTitle').textContent = `${registered} / ${total} registrados`;
+        document.getElementById('apiGenerationProgressStatus').textContent = job?.status === 'completed' ? 'Concluído' : 'Processando em segundo plano';
+        document.getElementById('apiGenerationProgressBar').style.width = `${pct}%`;
+        document.getElementById('apiGenerationProgressDetails').textContent = `Pendentes: ${pending} · Erros: ${errors}`;
+    }
+
+    function pollJob(jobId) {
+        if (!jobId) return;
+        fetch('/api/boletos/generation-jobs/process/', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({id: jobId}),
+        })
+            .then((response) => response.json())
+            .then((payload) => {
+                if (!payload.success) {
+                    showToast(payload.message || 'Não foi possível consultar o progresso.');
+                    return;
+                }
+                const job = payload.data || {};
+                renderProgress(job);
+                if (['completed', 'failed', 'cancelled'].includes(job.status)) {
+                    showToast(`Processamento concluído: ${Number(job.registered || 0)} registrado(s), ${Number(job.errors || 0)} com erro.`);
+                    currentOptions.onSuccess?.({success: true, data: {job}});
+                    return;
+                }
+                setTimeout(() => pollJob(jobId), 1500);
+            })
+            .catch(() => setTimeout(() => pollJob(jobId), 3000));
+    }
+
+    function doGenerate(payload) {
         setSubmitDisabled(true);
         fetch('/api/boletos/generate/', {
             method: 'POST',
@@ -321,14 +573,28 @@
             body: JSON.stringify(payload),
         })
             .then((response) => response.json())
-            .then((payload) => {
-                setSubmitDisabled(false);
-                if (payload.success) {
-                    const data = payload.data || {};
+            .then((result) => {
+                if (result.success) {
+                    if (isGuiasMode() && currentOptions.autoRemittance) {
+                        return generateRemittanceAfterGuides(result).finally(() => setSubmitDisabled(false));
+                    }
+
+                    setSubmitDisabled(false);
+                    const data = result.data || {};
+                    if (data.api_async && data.job_id) {
+                        showToast(result.message || 'Registro bancário iniciado em segundo plano.');
+                        const progressModal = ensureProgressModal();
+                        renderProgress(data.job || {id: data.job_id, total: data.api_attempted || 0});
+                        bootstrap.Modal.getOrCreateInstance(progressModal).show();
+                        modalInstance.hide();
+                        pollJob(data.job_id);
+                        currentOptions.onSuccess?.(result);
+                        return;
+                    }
                     const apiErrors = data.api_errors || [];
                     const attempted = Number(data.api_attempted || 0);
                     const registered = Number(data.api_registered || 0);
-                    let message = payload.message || 'Boletos gerados com sucesso.';
+                    let message = result.message || `${labels().plural.charAt(0).toUpperCase() + labels().plural.slice(1)} gerados com sucesso.`;
                     if (attempted > 0 && apiErrors.length > 0) {
                         const firstBankError = apiErrors.find((item) => item.bank_error)?.bank_error;
                         message += ` ${registered}/${attempted} registrado(s) via API bancária.`;
@@ -338,15 +604,81 @@
                     }
                     showToast(message);
                     modalInstance.hide();
-                    currentOptions.onSuccess?.(payload);
+                    currentOptions.onSuccess?.(result);
                     return;
                 }
 
-                showToast(bankErrorMessage(payload, 'Não foi possível gerar boletos.'));
+                setSubmitDisabled(false);
+                const data = result.data || {};
+                const invalidCompanies = Array.isArray(data.invalid_companies) ? data.invalid_companies : [];
+                if (data.requires_confirmation && invalidCompanies.length > 0) {
+                    showToast(result.message || 'Alguns contribuintes ficarão fora da geração.');
+                    showSitcsExclusions(invalidCompanies, result.message || '', Number(data.valid_count || 0));
+                    return;
+                }
+                showToast(bankErrorMessage(result, `Não foi possível gerar ${labels().plural}.`));
+                resetConfirmStep();
             })
             .catch(() => {
                 setSubmitDisabled(false);
-                showToast('Não foi possível gerar boletos.');
+                showToast(`Não foi possível gerar ${labels().plural}.`);
+                resetConfirmStep();
+            });
+    }
+
+    function submit(event) {
+        event.preventDefault();
+
+        // Phase 2: confirmed — generate
+        if (confirming && pendingPayload) {
+            doGenerate(pendingPayload);
+            return;
+        }
+
+        // Phase 1: gather payload and show confirmation
+        const select = document.getElementById('batch_company_ids');
+        const lockCompany = Boolean(currentOptions.lockCompany && currentOptions.companyId);
+        const payload = {
+            contribution_type_id: Number(document.getElementById('batch_contribution_type_id').value),
+            exercise_year: Number(document.getElementById('batch_exercise_year').value),
+            due_date: document.getElementById('batch_due_date').value,
+            accountant_id: Number(document.getElementById('batch_accountant_id')?.value || 0),
+            company_ids: lockCompany ? [Number(currentOptions.companyId)] : selectedValues(select),
+            registration_mode: isGuiasMode() ? 'cnab' : 'api',
+        };
+
+        // If specific companies are locked or explicitly selected, we know the exact count
+        if (lockCompany) {
+            showConfirmStep(1, false, payload);
+            return;
+        }
+
+        if (payload.company_ids.length > 0) {
+            showConfirmStep(payload.company_ids.length, false, payload);
+            return;
+        }
+
+        // No specific companies selected — fetch count from diagnostics
+        setSubmitDisabled(true);
+        const diagParams = new URLSearchParams({
+            contribution_type_id: String(payload.contribution_type_id),
+            exercise_year: String(payload.exercise_year),
+            due_date: String(payload.due_date || ''),
+        });
+        if (payload.accountant_id) {
+            diagParams.set('accountant_id', String(payload.accountant_id));
+        }
+
+        fetch(`/api/boletos/generation-diagnostics/?${diagParams.toString()}`)
+            .then((r) => r.json())
+            .then((result) => {
+                setSubmitDisabled(false);
+                const count = result.data?.summary?.missing ?? '?';
+                showConfirmStep(count, true, payload);
+            })
+            .catch(() => {
+                setSubmitDisabled(false);
+                showToast(`Não foi possível calcular o total de ${labels().plural}.`);
             });
     }
 

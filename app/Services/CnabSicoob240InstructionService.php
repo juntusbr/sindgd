@@ -32,7 +32,7 @@ final class CnabSicoob240InstructionService
         }
 
         if ((int) ($account['next_batch_number'] ?? 0) <= 0) {
-            throw new InvalidArgumentException('Sequencial de lote deve ser inteiro positivo.');
+            throw new InvalidArgumentException('Sequencial bancário da instrução deve ser inteiro positivo.');
         }
     }
 

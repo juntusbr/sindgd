@@ -15,7 +15,7 @@ use Throwable;
 final class HolidayController extends Controller
 {
     #[OA\Get(
-        path: '/api/holidays',
+        path: '/api/master-data/holidays',
         operationId: 'holidaysList',
         summary: 'Lista feriados do tenant (nacionais, estaduais e municipais)',
         tags: ['Feriados'],
@@ -89,7 +89,7 @@ final class HolidayController extends Controller
     }
 
     #[OA\Post(
-        path: '/api/holidays',
+        path: '/api/master-data/holidays',
         operationId: 'holidaysStore',
         summary: 'Criar feriado municipal manual',
         tags: ['Feriados'],
@@ -160,7 +160,7 @@ final class HolidayController extends Controller
     }
 
     #[OA\Put(
-        path: '/api/holidays',
+        path: '/api/master-data/holidays',
         operationId: 'holidaysUpdate',
         summary: 'Atualizar feriado municipal manual',
         tags: ['Feriados'],
@@ -256,7 +256,7 @@ final class HolidayController extends Controller
     }
 
     #[OA\Delete(
-        path: '/api/holidays',
+        path: '/api/master-data/holidays',
         operationId: 'holidaysDestroy',
         summary: 'Excluir feriado municipal manual',
         tags: ['Feriados'],

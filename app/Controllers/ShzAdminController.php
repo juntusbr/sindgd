@@ -10,11 +10,32 @@ use App\Core\Logger;
 use App\Core\Router;
 use App\Core\Session;
 use App\Models\User;
+use App\Repositories\ShzDashboardRepository;
+use App\Repositories\ShzAntiBotSettingsRepository;
+use App\Repositories\ShzPrivacyNoticeRepository;
+use App\Repositories\ShzProviderSettingsRepository;
+use App\Repositories\ShzVisualCatalogRepository;
+use App\Repositories\PublicBoletoPortalRepository;
+use App\Repositories\TenantSecuritySettingsRepository;
+use App\Repositories\TenantUiPreferencesRepository;
+use App\Security\CredentialService;
 use App\Security\Permissions;
 use App\Security\Roles;
+use App\Security\UserCredentialState;
+use App\Services\PrivacyNoticeService;
+use App\Services\CredentialResetException;
+use App\Services\CredentialResetService;
+use App\Services\ImpersonationException;
+use App\Services\ImpersonationService;
+use App\Services\AuthEmailOutboxDispatcher;
+use App\Services\TenantProvisioningException;
+use App\Services\TenantProvisioningService;
+use App\Services\UserCreationException;
+use App\Services\UserCreationService;
 use App\Support\Cnpj;
 use OpenApi\Attributes as OA;
 use PDO;
+use RuntimeException;
 use Throwable;
 
 final class ShzAdminController extends Controller
@@ -46,6 +67,17 @@ final class ShzAdminController extends Controller
         'documents'   => ['empresas', 'master_data'],
         'audit'       => [],
     ];
+
+    public function __construct(
+        private ?ShzProviderSettingsRepository $providerSettingsRepository = null,
+        private ?ShzVisualCatalogRepository $visualCatalogRepository = null,
+        private ?ShzPrivacyNoticeRepository $privacyNoticeRepository = null,
+        private ?ShzDashboardRepository $dashboardRepository = null,
+        private ?PublicBoletoPortalRepository $publicBoletoPortalRepository = null,
+        private ?ShzAntiBotSettingsRepository $antiBotSettingsRepository = null,
+        private ?TenantUiPreferencesRepository $tenantUiPreferencesRepository = null
+    ) {
+    }
 
     protected function auditLog(string $action, string $entity, ?int $id = null, array $old = [], array $new = [], ?int $tenantId = null): void
     {
@@ -98,17 +130,10 @@ final class ShzAdminController extends Controller
             return;
         }
 
-        $pdo = Database::getInstance()->getConnection();
-
         Router::json([
             'success' => true,
             'data' => [
-                'cards' => [
-                    'sindicatos_ativos' => $this->count($pdo, 'tenants', 'status = 1'),
-                    'usuarios_ativos' => $this->count($pdo, 'users', 'status = 1'),
-                    'modulos_ativos' => $this->countActiveFeatures($pdo),
-                    'sindicatos_suspensos' => $this->count($pdo, 'tenants', 'status = 0'),
-                ],
+                'cards' => $this->dashboardRepository()->cards(),
                 'server' => [
                     'php' => PHP_VERSION,
                     'database' => 'online',
@@ -116,7 +141,7 @@ final class ShzAdminController extends Controller
                 ],
                 'sindicato_growth' => [
                     'labels' => $this->growthSeriesLabels(),
-                    'values' => $this->growthSeriesValues($pdo),
+                    'values' => $this->dashboardRepository()->growthSeriesValues(),
                 ],
             ],
             'message' => 'Painel SHZ carregado.',
@@ -179,14 +204,14 @@ final class ShzAdminController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['name', 'cnpj', 'subdominio', 'admin_name', 'admin_email', 'admin_password'],
+                required: ['name', 'cnpj', 'subdominio', 'admin_name', 'admin_email', 'confirmed'],
                 properties: [
                     new OA\Property(property: 'name',           type: 'string'),
                     new OA\Property(property: 'cnpj',           type: 'string'),
                     new OA\Property(property: 'subdominio',     type: 'string'),
                     new OA\Property(property: 'admin_name',     type: 'string'),
                     new OA\Property(property: 'admin_email',    type: 'string', format: 'email'),
-                    new OA\Property(property: 'admin_password', type: 'string'),
+                    new OA\Property(property: 'confirmed',      type: 'boolean', example: true),
                     new OA\Property(property: 'max_users',      type: 'integer', nullable: true),
                     new OA\Property(property: 'max_companies',  type: 'integer', nullable: true),
                     new OA\Property(property: 'features',       type: 'array', items: new OA\Items(type: 'string')),
@@ -202,141 +227,75 @@ final class ShzAdminController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Dados invalidos.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Senha e segundo fator recentes são necessários.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 500, description: 'Falha transacional no provisionamento.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function sindicatosStore(): void
     {
-        $sessionUser = $this->requireRole([Roles::SUPER_ADMIN], true);
+        $sessionUser = $this->requireUser(true);
 
         if ($sessionUser === null) {
             return;
         }
 
-        if (!$this->hasPermission(Permissions::SHZ_TENANTS_VIEW, $sessionUser)) {
-            $this->forbid(true);
-            return;
-        }
-
         $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
-        $name = trim((string) ($payload['name'] ?? ''));
-        $cnpj = Cnpj::normalize((string) ($payload['cnpj'] ?? ''));
-        $subdomain = trim((string) ($payload['subdominio'] ?? ''));
-        $adminName = trim((string) ($payload['admin_name'] ?? ''));
-        $adminEmail = trim((string) ($payload['admin_email'] ?? ''));
-        $adminPassword = (string) ($payload['admin_password'] ?? '');
         $maxUsers = $this->nullablePositiveLimit(array_key_exists('max_users', $payload) ? $payload['max_users'] : 10);
         $maxCompanies = $this->nullablePositiveLimit(array_key_exists('max_companies', $payload) ? $payload['max_companies'] : 100);
         $features = $payload['features'] ?? [];
-
-        if ($name === '' || $cnpj === '' || $subdomain === '' || $adminName === '' || $adminEmail === '' || $adminPassword === '') {
-            $this->respond(false, [], 'Preencha todos os campos obrigatórios para criar o sindicato.', 422);
-            return;
-        }
-
-        if (!Cnpj::validate($cnpj)) {
-            $this->respond(false, [], 'CNPJ do sindicato inválido.', 422);
-            return;
-        }
 
         if (!is_array($features)) {
             $features = [];
         }
 
         $features = $this->normalizeTenantFeatures($features);
-        $pdo = Database::getInstance()->getConnection();
-        $pdo->beginTransaction();
-
         try {
-            $tenantStatement = $pdo->prepare(
-                'INSERT INTO tenants (uuid, name, cnpj, subdominio, status, features)
-                 VALUES (:uuid, :name, :cnpj, :subdominio, 1, :features)'
+            $result = (new TenantProvisioningService())->provision(
+                $sessionUser,
+                (string) ($payload['name'] ?? ''),
+                (string) ($payload['cnpj'] ?? ''),
+                (string) ($payload['subdominio'] ?? ''),
+                (string) ($payload['admin_name'] ?? ''),
+                (string) ($payload['admin_email'] ?? ''),
+                $maxUsers,
+                $maxCompanies,
+                $features,
+                !empty($_SESSION['is_impersonating']),
+                is_array($_SESSION['recent_auth'] ?? null) ? $_SESSION['recent_auth'] : [],
+                ($payload['confirmed'] ?? null) === true
             );
-            $tenantStatement->execute([
-                'uuid' => $this->uuidV4(),
-                'name' => $name,
-                'cnpj' => $cnpj,
-                'subdominio' => $subdomain,
-                'features' => json_encode($features, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            ]);
-            $tenantId = (int) $pdo->lastInsertId();
-
-            $adminStatement = $pdo->prepare(
-                'INSERT INTO users (tenant_id, name, email, password, role, status)
-                 VALUES (:tenant_id, :name, :email, :password, :role, 1)'
-            );
-            $adminStatement->execute([
-                'tenant_id' => $tenantId,
-                'name' => $adminName,
-                'email' => $adminEmail,
-                'password' => password_hash($adminPassword, PASSWORD_DEFAULT),
-                'role' => Roles::ADMIN_SINDICATO,
-            ]);
-            $adminUserId = (int) $pdo->lastInsertId();
-
-            $limitsStatement = $pdo->prepare(
-                'INSERT INTO tenant_limits (tenant_id, max_users, max_companies, subscription_expires_at)
-                 VALUES (:tenant_id, :max_users, :max_companies, NULL)'
-            );
-            $limitsStatement->execute([
-                'tenant_id' => $tenantId,
-                'max_users' => $maxUsers,
-                'max_companies' => $maxCompanies,
-            ]);
-
-            $regimeStatement = $pdo->prepare(
-                'INSERT INTO regimes (tenant_id, name) VALUES (:tenant_id, :name)'
-            );
-            foreach (['Simples Nacional', 'Indefinido'] as $regime) {
-                $regimeStatement->execute(['tenant_id' => $tenantId, 'name' => $regime]);
-            }
-
-            $sizeStatement = $pdo->prepare(
-                'INSERT INTO company_sizes (tenant_id, acronym, name) VALUES (:tenant_id, :acronym, :name)'
-            );
-            foreach ([
-                ['acronym' => 'MEI',    'name' => 'Microempreendedor Individual'],
-                ['acronym' => 'ME',     'name' => 'Microempresa'],
-                ['acronym' => 'EPP',    'name' => 'Empresa de Pequeno Porte'],
-                ['acronym' => 'DEMAIS', 'name' => 'Demais'],
-                ['acronym' => 'INDEF',  'name' => 'Indefinido'],
-            ] as $size) {
-                $sizeStatement->execute(['tenant_id' => $tenantId] + $size);
-            }
-
-            $bankStatement = $pdo->prepare(
-                'INSERT INTO banks (tenant_id, code_febraban, name, logo_path) VALUES (:tenant_id, :code_febraban, :name, :logo_path)'
-            );
-            foreach ([
-                ['code_febraban' => BankProviderRegistry::FEBRABAN_BB,     'name' => 'Banco do Brasil S.A.'],
-                ['code_febraban' => BankProviderRegistry::FEBRABAN_SICOOB, 'name' => 'Banco Cooperativo Sicoob S.A.'],
-            ] as $bank) {
-                $logoPath = BankProviderRegistry::defaultLogoPath($bank['code_febraban']);
-                $bankStatement->execute(['tenant_id' => $tenantId, 'logo_path' => ($logoPath !== '' ? $logoPath : null)] + $bank);
-            }
-
-            $pdo->commit();
-        } catch (Throwable $exception) {
-            $pdo->rollBack();
-            $this->respond(false, [], (string) $exception->getCode() === '23000'
-                ? 'CNPJ, subdomínio ou e-mail já cadastrado.'
-                : 'Não foi possível criar o sindicato.', 422);
+        } catch (TenantProvisioningException $exception) {
+            $data = $exception->statusCode() === 428
+                ? [
+                    'step_up_required' => true,
+                    'valid_for_seconds' => \App\Services\RecentAuthenticationService::TTL_SECONDS,
+                ]
+                : ($exception->reasonCode() === 'provisioning_confirmation_required'
+                    ? ['confirmation_required' => true]
+                    : []);
+            $this->respond(false, $data, $exception->getMessage(), $exception->statusCode());
             return;
         }
 
-        $this->auditLog('CREATE', 'tenants', $tenantId, [], [
-            'name' => $name,
-            'cnpj' => $cnpj,
-            'subdominio' => $subdomain,
-            'status' => 1,
-            'features' => $features,
-            'max_users' => $maxUsers,
-            'max_companies' => $maxCompanies,
-            'admin_user_id' => $adminUserId ?? null,
-        ], $tenantId);
-
         $this->respond(true, [
-            'tenant_id' => $tenantId,
-        ], 'Sindicato criado com sucesso.', 201);
+            'tenant_id' => (int) $result['tenant_id'],
+            'admin_user_id' => (int) $result['admin_user_id'],
+            'admin_status' => 'pending_activation',
+            'invitation_expires_at' => (string) $result['invitation_expires_at'],
+        ], 'Sindicato criado. O administrador receberá um convite para ativar a conta.', 201);
+
+        $queueId = (int) $result['invitation_queue_id'];
+        if ($queueId > 0) {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            if (function_exists('fastcgi_finish_request')) {
+                fastcgi_finish_request();
+            }
+            (new AuthEmailOutboxDispatcher())->dispatch($queueId);
+        }
     }
 
     public function sindicatoDetails(array $params): void
@@ -367,6 +326,9 @@ final class ShzAdminController extends Controller
             'tenant' => $tenant,
             'panel' => 'shz',
             'theme' => 'dark',
+            'can_reset_tenant_user_password' => $this->canCurrentlyResetTenantUserPassword(
+                (int) ($user['id'] ?? 0)
+            ),
         ]);
     }
 
@@ -378,6 +340,26 @@ final class ShzAdminController extends Controller
         security: [['session' => []]],
         parameters: [
             new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Dados gerais retornados.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Sindicato nao encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Get(
+        path: '/admin/shz/api/sindicato/geral',
+        operationId: 'shzSindicatoDetailsGeneralByQuery',
+        summary: 'Dados gerais de um sindicato usando id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Dados gerais retornados.',
@@ -437,6 +419,26 @@ final class ShzAdminController extends Controller
                 ]
             )
         ),
+        responses: [
+            new OA\Response(response: 200, description: 'Dados atualizados.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Sindicato nao encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Put(
+        path: '/admin/shz/api/sindicato/geral',
+        operationId: 'shzSindicatoSaveGeneralByQuery',
+        summary: 'Atualizar dados gerais do sindicato usando id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
         responses: [
             new OA\Response(response: 200, description: 'Dados atualizados.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
@@ -588,6 +590,24 @@ final class ShzAdminController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
+    #[OA\Get(
+        path: '/admin/shz/api/sindicato/usuarios',
+        operationId: 'shzSindicatoDetailsUsersByQuery',
+        summary: 'Lista usuarios de um sindicato usando id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Usuarios retornados.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
     public function sindicatoDetailsUsers(array $params): void
     {
         if ($this->requirePermission(Permissions::SHZ_TENANTS_VIEW, true) === null) {
@@ -596,18 +616,24 @@ final class ShzAdminController extends Controller
 
         $tenantId = $this->resolveTenantId($params);
         $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, name, email, role, status
+            "SELECT users.id, users.name, users.email, users.role, users.status,
+                    users.credential_activated_at, tokens.expires_at AS invitation_expires_at
              FROM users
-             WHERE tenant_id = :tenant_id
-               AND role <> :role_super_admin
-             ORDER BY id DESC'
+             LEFT JOIN user_password_reset_tokens AS tokens
+               ON tokens.user_id = users.id
+              AND tokens.used_at IS NULL
+              AND tokens.purpose IN ('user_invitation', 'tenant_admin_invitation', 'super_admin_invitation')
+             WHERE users.tenant_id = :tenant_id
+               AND users.role <> :role_super_admin
+             ORDER BY users.id DESC"
         );
         $statement->execute([
             'tenant_id' => $tenantId,
             'role_super_admin' => Roles::SUPER_ADMIN,
         ]);
 
-        $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Usuários do sindicato carregados.');
+        $rows = array_map(UserCredentialState::enrich(...), $statement->fetchAll(PDO::FETCH_ASSOC));
+        $this->respond(true, $rows, 'Usuários do sindicato carregados.');
     }
 
     #[OA\Post(
@@ -639,6 +665,34 @@ final class ShzAdminController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Dados invalidos.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Limite de tentativas excedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'Convite nao entregue; conta revertida.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Post(
+        path: '/admin/shz/api/sindicato/usuarios',
+        operationId: 'shzSindicatoCreateUserByQuery',
+        summary: 'Criar usuario em um sindicato usando id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        responses: [
+            new OA\Response(response: 201, description: 'Usuario criado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Dados invalidos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Limite de tentativas excedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'Convite nao entregue; conta revertida.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function sindicatoCreateUser(array $params): void
@@ -651,60 +705,43 @@ final class ShzAdminController extends Controller
 
         $tenantId = $this->resolveTenantId($params);
 
-        if ($tenantId <= 0 || $this->findTenant($tenantId) === null) {
-            $this->respond(false, [], 'Sindicato não encontrado.', 404);
-            return;
-        }
-
-        if (!$this->canManageTenantPermissions($actor, $tenantId)) {
-            $this->forbid(true, 'Sem permissão para criar usuários neste tenant.');
+        if ($tenantId <= 0) {
+            $this->respond(false, [], 'Sindicato inválido.', 422);
             return;
         }
 
         $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
-        $name = trim((string) ($payload['name'] ?? ''));
-        $email = trim((string) ($payload['email'] ?? ''));
-        $role = $this->tenantUserRole((string) ($payload['role'] ?? Roles::OPERADOR_SINDICATO));
-        $password = 'Sg' . strtoupper(bin2hex(random_bytes(2))) . '!' . (string) random_int(100, 999);
-
-        if ($name === '' || $email === '') {
-            $this->respond(false, [], 'Nome e e-mail são obrigatórios.', 422);
-            return;
-        }
-
-        if ($role === null) {
-            $this->respond(false, [], 'Perfil inválido para usuário do sindicato.', 422);
-            return;
-        }
+        $name = (string) ($payload['name'] ?? '');
+        $email = (string) ($payload['email'] ?? '');
+        $role = (string) ($payload['role'] ?? Roles::OPERADOR_SINDICATO);
+        $isImpersonating = (string) ($actor['role'] ?? '') === Roles::SUPER_ADMIN
+            && !empty($_SESSION['is_impersonating']);
+        $effectiveTenantId = $isImpersonating
+            ? (int) ($_SESSION['impersonation']['tenant_id'] ?? ($actor['tenant_id'] ?? 0))
+            : null;
 
         try {
-            $user = new User([
-                'tenant_id' => $tenantId,
-                'name' => $name,
-                'email' => $email,
-                'password' => $password,
-                'role' => $role,
-                'status' => 1,
-            ]);
-            $user->save();
+            $result = (new UserCreationService())->createTenantUser(
+                $actor,
+                $tenantId,
+                $name,
+                $email,
+                $role,
+                $isImpersonating,
+                $effectiveTenantId
+            );
 
-            $created = $user->toArray();
-            $this->auditLog('CREATE', 'users', (int) ($created['id'] ?? 0), [], [
-                'tenant_id' => $tenantId,
-                'name' => $name,
-                'email' => $email,
-                'role' => $role,
-                'status' => 1,
-            ], $tenantId);
-
-            unset($created['password']);
-            $this->respond(true, [
-                'user' => $created,
-                'new_password' => $password,
-            ], 'Usuário do sindicato criado com sucesso.', 201);
-        } catch (Throwable $exception) {
-            $isDuplicatedEmail = (string) $exception->getCode() === '23000';
-            $this->respond(false, [], $isDuplicatedEmail ? 'E-mail já cadastrado.' : 'Não foi possível criar usuário do sindicato.', $isDuplicatedEmail ? 422 : 500);
+            $this->respond(
+                true,
+                $result,
+                'Usuário criado. O convite para definir a senha foi enviado ao titular.',
+                201
+            );
+        } catch (UserCreationException $exception) {
+            if ($exception->retryAfter() !== null) {
+                header('Retry-After: ' . $exception->retryAfter());
+            }
+            $this->respond(false, [], $exception->getMessage(), $exception->statusCode());
         }
     }
 
@@ -728,6 +765,27 @@ final class ShzAdminController extends Controller
                 ]
             )
         ),
+        responses: [
+            new OA\Response(response: 200, description: 'Usuario atualizado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Usuario nao encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Put(
+        path: '/admin/shz/api/sindicato/usuario',
+        operationId: 'shzSindicatoUpdateUserByQuery',
+        summary: 'Atualizar usuario de sindicato usando id e user_id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id',      in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'user_id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
         responses: [
             new OA\Response(response: 200, description: 'Usuario atualizado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
@@ -780,6 +838,11 @@ final class ShzAdminController extends Controller
 
         if ($role === null) {
             $this->respond(false, [], 'Perfil inválido para usuário do sindicato.', 422);
+            return;
+        }
+
+        if (!$this->canManageAdminSindicatoRole($actor, $role, $targetUser)) {
+            $this->forbid(true, 'Sem permissão para editar usuários Admin Sindicato.');
             return;
         }
 
@@ -838,6 +901,25 @@ final class ShzAdminController extends Controller
         parameters: [
             new OA\Parameter(name: 'id',      in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'user_id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Permissoes retornadas.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Get(
+        path: '/admin/shz/api/sindicato/usuario/permissoes',
+        operationId: 'shzSindicatoUserPermissionsByQuery',
+        summary: 'Permissoes de um usuario de sindicato usando id e user_id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id',      in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'user_id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Permissoes retornadas.',
@@ -922,6 +1004,33 @@ final class ShzAdminController extends Controller
         parameters: [
             new OA\Parameter(name: 'id',      in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'user_id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'permissions', type: 'array', items: new OA\Items(type: 'string')),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Permissoes salvas.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Post(
+        path: '/admin/shz/api/sindicato/usuario/permissoes',
+        operationId: 'shzSindicatoSaveUserPermissionsByQuery',
+        summary: 'Salvar permissoes de usuario de sindicato usando id e user_id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id',      in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'user_id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
         ],
         requestBody: new OA\RequestBody(
             required: true,
@@ -1063,15 +1172,22 @@ final class ShzAdminController extends Controller
     #[OA\Post(
         path: '/admin/shz/api/sindicato/{id}/usuarios/{user_id}/reset-password',
         operationId: 'shzSindicatoResetUserPassword',
-        summary: 'Resetar senha de usuario de sindicato — retorna nova senha temporaria',
+        summary: 'Enviar convite seguro de redefinicao para usuario de sindicato',
         tags: ['Admin SHZ'],
         security: [['session' => []]],
         parameters: [
             new OA\Parameter(name: 'id',      in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'user_id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
         ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['confirmed'],
+                properties: [new OA\Property(property: 'confirmed', type: 'boolean', example: true)]
+            )
+        ),
         responses: [
-            new OA\Response(response: 200, description: 'Senha resetada.',
+            new OA\Response(response: 200, description: 'Convite enviado ou convite valido ja existente.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
             new OA\Response(response: 401, description: 'Nao autenticado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
@@ -1079,40 +1195,96 @@ final class ShzAdminController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Usuario nao encontrado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Confirmacao explicita obrigatoria.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Limite de solicitacoes excedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Senha e segundo fator recentes sao necessarios.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'Falha ao entregar o convite.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Post(
+        path: '/admin/shz/api/sindicato/usuario/reset-password',
+        operationId: 'shzSindicatoResetUserPasswordByQuery',
+        summary: 'Enviar convite seguro de redefinicao usando id e user_id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id',      in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'user_id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['confirmed'],
+                properties: [new OA\Property(property: 'confirmed', type: 'boolean', example: true)]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Convite enviado ou convite valido ja existente.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Usuario nao encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Confirmacao explicita obrigatoria.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Limite de solicitacoes excedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Senha e segundo fator recentes sao necessarios.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'Falha ao entregar o convite.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function sindicatoResetUserPassword(array $params): void
     {
-        if ($this->requirePermission(Permissions::SHZ_TENANTS_VIEW, true) === null) {
+        $actor = $this->requireRole([Roles::SUPER_ADMIN], true);
+
+        if ($actor === null) {
             return;
         }
 
         $tenantId = $this->resolveTenantId($params);
         $userId = (int) ($params['user_id'] ?? ($_GET['user_id'] ?? 0));
-        $targetUser = $this->findTenantUser($tenantId, $userId);
+        $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+        $confirmed = ($payload['confirmed'] ?? null) === true;
 
-        if ($targetUser === null) {
-            $this->respond(false, [], 'Usuário do sindicato não encontrado.', 404);
+        try {
+            $result = (new CredentialResetService())->requestTenantReset(
+                $actor,
+                $tenantId,
+                $userId,
+                !empty($_SESSION['is_impersonating']),
+                is_array($_SESSION['recent_auth'] ?? null) ? $_SESSION['recent_auth'] : [],
+                $confirmed
+            );
+        } catch (CredentialResetException $exception) {
+            if ($exception->retryAfter() !== null) {
+                header('Retry-After: ' . $exception->retryAfter());
+            }
+            $data = $exception->statusCode() === 428
+                ? [
+                    'step_up_required' => true,
+                    'valid_for_seconds' => \App\Services\RecentAuthenticationService::TTL_SECONDS,
+                ]
+                : ($exception->reasonCode() === 'reset_confirmation_required'
+                    ? ['confirmation_required' => true]
+                    : []);
+            $this->respond(false, $data, $exception->getMessage(), $exception->statusCode());
             return;
         }
 
-        $password = 'Sg' . strtoupper(bin2hex(random_bytes(2))) . '!' . (string) random_int(100, 999);
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'UPDATE users SET password = :password WHERE id = :id'
-        );
-        $statement->execute([
-            'id' => (int) $targetUser['id'],
-            'password' => password_hash($password, PASSWORD_DEFAULT),
-        ]);
-        $this->auditLog('RESET_PASSWORD', 'users', (int) $targetUser['id'], [], [
-            'id' => (int) $targetUser['id'],
-            'email' => (string) $targetUser['email'],
-        ], $tenantId);
+        $isInvitation = (bool) ($result['invitation'] ?? true);
+        $message = $result['already_pending']
+            ? ($isInvitation ? 'Já existe um convite válido para este usuário.' : 'Já existe uma redefinição de senha em andamento para este usuário.')
+            : ($isInvitation ? 'Convite seguro enviado. Sessões e códigos anteriores foram revogados.' : 'Redefinição de senha enviada. Sessões e códigos anteriores foram revogados.');
 
-        $this->respond(true, [
-            'new_password' => $password,
-            'user_name' => (string) $targetUser['name'],
-        ], 'Senha resetada com sucesso.');
+        $this->respond(true, $result, $message);
     }
 
     #[OA\Get(
@@ -1123,6 +1295,24 @@ final class ShzAdminController extends Controller
         security: [['session' => []]],
         parameters: [
             new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Limites e modulos retornados.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Get(
+        path: '/admin/shz/api/sindicato/limites-modulos',
+        operationId: 'shzSindicatoDetailsLimitsFeaturesByQuery',
+        summary: 'Limites e modulos habilitados de um sindicato usando id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Limites e modulos retornados.',
@@ -1147,12 +1337,14 @@ final class ShzAdminController extends Controller
         }
 
         $limits = $this->tenantLimits((int) $tenant['id']);
+        $invitationTtlMinutes = (new TenantSecuritySettingsRepository())->invitationTtlMinutes((int) $tenant['id']);
 
         $this->respond(true, [
             'max_users' => isset($limits['max_users']) && $limits['max_users'] !== null ? (int) $limits['max_users'] : null,
             'max_companies' => isset($limits['max_companies']) && $limits['max_companies'] !== null ? (int) $limits['max_companies'] : null,
             'subscription_expires_at' => (string) ($limits['subscription_expires_at'] ?? ''),
             'features' => $this->toArrayValue($tenant['features'] ?? []),
+            'invitation_ttl_days' => (int) round($invitationTtlMinutes / 1440),
         ], 'Limites e módulos carregados.');
     }
 
@@ -1172,6 +1364,7 @@ final class ShzAdminController extends Controller
                     new OA\Property(property: 'max_users',     type: 'integer', nullable: true),
                     new OA\Property(property: 'max_companies', type: 'integer', nullable: true),
                     new OA\Property(property: 'features',      type: 'array', items: new OA\Items(type: 'string')),
+                    new OA\Property(property: 'invitation_ttl_days', type: 'integer', minimum: 1, maximum: 30, description: 'Prazo do convite em dias (1-30).'),
                 ]
             )
         ),
@@ -1182,11 +1375,39 @@ final class ShzAdminController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 403, description: 'Sem permissao.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Prazo do convite invalido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Post(
+        path: '/admin/shz/api/sindicato/limites-modulos',
+        operationId: 'shzSindicatoSaveLimitsFeaturesByQuery',
+        summary: 'Salvar limites e modulos habilitados de um sindicato usando id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Limites e modulos salvos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Prazo do convite invalido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function sindicatoSaveLimitsFeatures(array $params): void
     {
-        if ($this->requirePermission(Permissions::SHZ_TENANTS_VIEW, true) === null) {
+        $sessionUser = $this->requireRole([Roles::SUPER_ADMIN], true);
+        if ($sessionUser === null) {
+            return;
+        }
+
+        if (!$this->hasPermission(Permissions::SHZ_TENANTS_VIEW, $sessionUser)) {
+            $this->forbid(true);
             return;
         }
 
@@ -1203,6 +1424,16 @@ final class ShzAdminController extends Controller
         $maxCompanies = $this->nullablePositiveLimit(array_key_exists('max_companies', $payload) ? $payload['max_companies'] : 100);
         $subscription = $this->normalizeDateTimeOrNull($payload['subscription_expires_at'] ?? null);
         $features = $payload['features'] ?? [];
+        $invitationTtlProvided = array_key_exists('invitation_ttl_days', $payload);
+        if (
+            $invitationTtlProvided
+            && (!is_int($payload['invitation_ttl_days'])
+                || $payload['invitation_ttl_days'] < 1
+                || $payload['invitation_ttl_days'] > 30)
+        ) {
+            $this->respond(false, [], 'O prazo do convite deve ser um número inteiro entre 1 e 30 dias.', 422);
+            return;
+        }
 
         if ($subscription === false) {
             $this->respond(false, [], 'Validade contratual inválida.', 422);
@@ -1212,10 +1443,21 @@ final class ShzAdminController extends Controller
         $features = $this->normalizeTenantFeatures(is_array($features) ? $features : []);
 
         $oldLimits = $this->tenantLimits($tenantId);
+        $securitySettings = new TenantSecuritySettingsRepository();
+        $oldInvitationTtlDays = (int) round($securitySettings->invitationTtlMinutes($tenantId) / 1440);
+        $invitationTtlDays = $invitationTtlProvided
+            ? (int) $payload['invitation_ttl_days']
+            : $oldInvitationTtlDays;
         $pdo = Database::getInstance()->getConnection();
         $pdo->beginTransaction();
 
         try {
+            if (!$this->isCurrentGlobalSuperAdmin($pdo, (int) ($sessionUser['id'] ?? 0))) {
+                $pdo->rollBack();
+                $this->forbid(true);
+                return;
+            }
+
             $tenantStatement = $pdo->prepare(
                 'UPDATE tenants
                  SET features = :features
@@ -1241,6 +1483,14 @@ final class ShzAdminController extends Controller
                 'subscription_expires_at' => $subscription,
             ]);
 
+            if ($invitationTtlProvided) {
+                $securitySettings->save(
+                    $tenantId,
+                    $invitationTtlDays * 1440,
+                    (int) ($sessionUser['id'] ?? 0)
+                );
+            }
+
             $pdo->commit();
         } catch (Throwable) {
             $pdo->rollBack();
@@ -1251,11 +1501,13 @@ final class ShzAdminController extends Controller
         $this->auditLog('UPDATE', 'tenant_limits', $tenantId, [
             'features' => $this->toArrayValue($tenant['features'] ?? []),
             'limits' => $oldLimits,
+            'invitation_ttl_days' => $oldInvitationTtlDays,
         ], [
             'features' => $features,
             'max_users' => $maxUsers,
             'max_companies' => $maxCompanies,
             'subscription_expires_at' => $subscription,
+            'invitation_ttl_days' => $invitationTtlDays,
         ], $tenantId);
 
         $this->respond(true, [], 'Limites e módulos atualizados com sucesso.');
@@ -1269,6 +1521,24 @@ final class ShzAdminController extends Controller
         security: [['session' => []]],
         parameters: [
             new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Logs de auditoria retornados.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Get(
+        path: '/admin/shz/api/sindicato/auditoria',
+        operationId: 'shzSindicatoAuditByQuery',
+        summary: 'Ultimas 50 entradas de auditoria de um sindicato usando id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Logs de auditoria retornados.',
@@ -1299,6 +1569,191 @@ final class ShzAdminController extends Controller
         $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Auditoria do sindicato carregada.');
     }
 
+    public function sindicatoPublicBoletoPortal(array $params): void
+    {
+        if ($this->requirePermission(Permissions::SHZ_TENANTS_VIEW, true) === null) {
+            return;
+        }
+
+        $tenantId = $this->resolveTenantId($params);
+        $tenant = $this->findTenant($tenantId);
+
+        if ($tenant === null) {
+            $this->respond(false, [], 'Sindicato não encontrado.', 404);
+            return;
+        }
+
+        $slug = (string) ($tenant['subdominio'] ?? '');
+        $baseUrl = rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/');
+        $portalPath = '/portal/boletos/?tenant=' . rawurlencode($slug);
+
+        try {
+            $this->respond(true, [
+                'settings' => $this->publicBoletoPortalRepository()->settings($tenantId),
+                'contribution_types' => $this->publicBoletoPortalRepository()->contributionTypesForMaster($tenantId),
+                'anti_bot_providers' => $this->antiBotSettingsRepository()->providers(true),
+                'portal_url' => ($baseUrl !== '' ? $baseUrl : '') . $portalPath,
+                'pretty_portal_url' => ($baseUrl !== '' ? $baseUrl : '') . '/portal/' . rawurlencode($slug) . '/boletos/',
+            ], 'Configuração do portal público carregada.');
+        } catch (Throwable $exception) {
+            Logger::write('Falha ao carregar portal público de boletos do tenant', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'error' => $exception->getMessage(),
+            ], 'shz');
+            $this->respond(false, [], 'Não foi possível carregar a configuração do portal público.', 500);
+        }
+    }
+
+    public function sindicatoSavePublicBoletoPortal(array $params): void
+    {
+        $actor = $this->requireRole([Roles::SUPER_ADMIN], true);
+
+        if ($actor === null) {
+            return;
+        }
+
+        if (!$this->hasPermission(Permissions::SHZ_TENANTS_VIEW, $actor)) {
+            $this->forbid(true);
+            return;
+        }
+
+        $tenantId = $this->resolveTenantId($params);
+        $tenant = $this->findTenant($tenantId);
+
+        if ($tenant === null) {
+            $this->respond(false, [], 'Sindicato não encontrado.', 404);
+            return;
+        }
+
+        $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+        $enabled = (bool) ($payload['enabled'] ?? false);
+        $captchaEnabled = array_key_exists('captcha_enabled', $payload) ? (bool) $payload['captcha_enabled'] : true;
+        $antiBotProvider = trim((string) ($payload['anti_bot_provider'] ?? 'global'));
+        if (!in_array($antiBotProvider, ['global', 'none', 'simple', 'recaptcha', 'turnstile'], true)) {
+            $this->respond(false, [], 'Provedor anti-bot inválido para o portal.', 422);
+            return;
+        }
+        $antiBotProviderId = isset($payload['anti_bot_provider_id']) ? (int) $payload['anti_bot_provider_id'] : null;
+        if ($antiBotProviderId !== null && $antiBotProviderId <= 0) {
+            $antiBotProviderId = null;
+        }
+        if ($antiBotProviderId !== null) {
+            $providerRow = $this->antiBotSettingsRepository()->findProvider($antiBotProviderId);
+            if ($providerRow === null || (int) ($providerRow['status'] ?? 0) !== 1) {
+                $this->respond(false, [], 'Provedor anti-bot configurado não encontrado ou inativo.', 422);
+                return;
+            }
+        }
+        $privacyLinkEnabled = (bool) ($payload['privacy_link_enabled'] ?? false);
+        $typeIds = array_values(array_unique(array_map('intval', is_array($payload['contribution_type_ids'] ?? null)
+            ? $payload['contribution_type_ids']
+            : []
+        )));
+
+        try {
+            $old = [
+                'settings' => $this->publicBoletoPortalRepository()->settings($tenantId),
+                'types' => array_values(array_filter(
+                    $this->publicBoletoPortalRepository()->contributionTypesForMaster($tenantId),
+                    static fn (array $type): bool => (int) ($type['published'] ?? 0) === 1
+                )),
+            ];
+
+            $this->publicBoletoPortalRepository()->saveSettings($tenantId, $enabled, $captchaEnabled, $privacyLinkEnabled, $typeIds, $antiBotProvider, $antiBotProviderId);
+
+            $this->auditLog('UPDATE_PUBLIC_BOLETO_PORTAL', 'tenant_public_boleto_portal_settings', $tenantId, $old, [
+                'enabled' => $enabled ? 1 : 0,
+                'captcha_enabled' => $captchaEnabled ? 1 : 0,
+                'anti_bot_provider' => $antiBotProvider,
+                'anti_bot_provider_id' => $antiBotProviderId,
+                'privacy_link_enabled' => $privacyLinkEnabled ? 1 : 0,
+                'contribution_type_ids' => $typeIds,
+            ], $tenantId);
+
+            $this->respond(true, [], 'Portal público de boletos atualizado.');
+        } catch (Throwable $exception) {
+            Logger::write('Falha ao salvar portal público de boletos do tenant', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'error' => $exception->getMessage(),
+            ], 'shz');
+            $this->respond(false, [], 'Não foi possível salvar a configuração do portal público.', 500);
+        }
+    }
+
+    public function sindicatoUiPreferences(array $params): void
+    {
+        if ($this->requirePermission(Permissions::SHZ_TENANTS_VIEW, true) === null) {
+            return;
+        }
+
+        $tenantId = $this->resolveTenantId($params);
+        $tenant = $this->findTenant($tenantId);
+
+        if ($tenant === null) {
+            $this->respond(false, [], 'Sindicato não encontrado.', 404);
+            return;
+        }
+
+        try {
+            $this->respond(true, [
+                'settings' => $this->tenantUiPreferencesRepository()->settings($tenantId),
+            ], 'Preferências de exibição carregadas.');
+        } catch (Throwable $exception) {
+            Logger::write('Falha ao carregar preferências de exibição do tenant', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'error' => $exception->getMessage(),
+            ], 'shz');
+            $this->respond(false, [], 'Não foi possível carregar as preferências de exibição.', 500);
+        }
+    }
+
+    public function sindicatoSaveUiPreferences(array $params): void
+    {
+        $actor = $this->requireRole([Roles::SUPER_ADMIN], true);
+
+        if ($actor === null) {
+            return;
+        }
+
+        if (!$this->hasPermission(Permissions::SHZ_TENANTS_VIEW, $actor)) {
+            $this->forbid(true);
+            return;
+        }
+
+        $tenantId = $this->resolveTenantId($params);
+        $tenant = $this->findTenant($tenantId);
+
+        if ($tenant === null) {
+            $this->respond(false, [], 'Sindicato não encontrado.', 404);
+            return;
+        }
+
+        $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+        $reportsShowIndicators = array_key_exists('reports_show_indicators', $payload)
+            ? (bool) $payload['reports_show_indicators']
+            : true;
+        $regimeNormalAutoSelect = array_key_exists('regime_normal_auto_select', $payload)
+            ? (bool) $payload['regime_normal_auto_select']
+            : false;
+
+        try {
+            $this->tenantUiPreferencesRepository()->save($tenantId, $reportsShowIndicators, $regimeNormalAutoSelect);
+            $this->auditLog('UPDATE_UI_PREFERENCES', 'tenant_ui_preferences', $tenantId, [], [
+                'reports_show_indicators'   => $reportsShowIndicators ? 1 : 0,
+                'regime_normal_auto_select' => $regimeNormalAutoSelect ? 1 : 0,
+            ], $tenantId);
+            $this->respond(true, [
+                'settings' => $this->tenantUiPreferencesRepository()->settings($tenantId),
+            ], 'Preferências de exibição atualizadas.');
+        } catch (Throwable $exception) {
+            Logger::write('Falha ao salvar preferências de exibição do tenant', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'error' => $exception->getMessage(),
+            ], 'shz');
+            $this->respond(false, [], 'Não foi possível salvar as preferências de exibição.', 500);
+        }
+    }
+
     #[OA\Post(
         path: '/admin/shz/api/sindicato/{id}/quick-action',
         operationId: 'shzSindicatoQuickAction',
@@ -1314,6 +1769,8 @@ final class ShzAdminController extends Controller
                 required: ['action'],
                 properties: [
                     new OA\Property(property: 'action', type: 'string', enum: ['impersonate', 'suspend', 'reset_admin_password']),
+                    new OA\Property(property: 'purpose', type: 'string', minLength: 10, maxLength: 500),
+                    new OA\Property(property: 'ticket', type: 'string', minLength: 3, maxLength: 64),
                 ]
             )
         ),
@@ -1324,7 +1781,50 @@ final class ShzAdminController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 403, description: 'Sem permissao.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Sindicato nao encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Modo suporte ja esta ativo.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Acao invalida.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Autenticacao recente necessaria para impersonate.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Post(
+        path: '/admin/shz/api/sindicato/quick-action',
+        operationId: 'shzSindicatoQuickActionByQuery',
+        summary: 'Acoes rapidas em sindicato usando id por query string',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['action'],
+                properties: [
+                    new OA\Property(property: 'action', type: 'string', enum: ['impersonate', 'suspend', 'reset_admin_password']),
+                    new OA\Property(property: 'purpose', type: 'string', minLength: 10, maxLength: 500),
+                    new OA\Property(property: 'ticket', type: 'string', minLength: 3, maxLength: 64),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Acao executada.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Sindicato nao encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Modo suporte ja esta ativo.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Acao invalida.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Autenticacao recente necessaria para impersonate.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -1342,42 +1842,21 @@ final class ShzAdminController extends Controller
         $tenantId = $this->resolveTenantId($params);
         $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
         $action = (string) ($payload['action'] ?? '');
+
+        if ($action === 'impersonate') {
+            $this->activateImpersonation(
+                $user,
+                $tenantId,
+                (string) ($payload['purpose'] ?? ''),
+                (string) ($payload['ticket'] ?? '')
+            );
+            return;
+        }
+
         $tenant = $this->findTenant($tenantId);
 
         if ($tenant === null) {
             $this->respond(false, [], 'Sindicato não encontrado.', 404);
-            return;
-        }
-
-        if ($action === 'impersonate') {
-            if ((int) ($tenant['status'] ?? 0) !== 1) {
-                $this->respond(false, [], 'Sindicato suspenso não pode ser impersonado.', 422);
-                return;
-            }
-
-            $_SESSION['impersonation_original'] = [
-                'tenant_id' => (int) ($user['tenant_id'] ?? 0),
-                'tenant_name' => (string) ($user['tenant_name'] ?? ''),
-                'features' => $user['features'] ?? [],
-            ];
-            $_SESSION['user']['permissions'] = $this->resolvedPermissionSlugs(
-                (string) ($user['role'] ?? ''),
-                (int) ($user['id'] ?? 0)
-            );
-            $_SESSION['impersonation'] = [
-                'tenant_id' => (int) $tenant['id'],
-                'tenant_name' => (string) $tenant['name'],
-            ];
-            $_SESSION['is_impersonating'] = true;
-            $_SESSION['tenant_id'] = (int) $tenant['id'];
-            $_SESSION['user']['tenant_id'] = (int) $tenant['id'];
-            $_SESSION['user']['tenant_name'] = (string) $tenant['name'];
-            $_SESSION['user']['features'] = $this->toArrayValue($tenant['features'] ?? []);
-            $this->auditLog('IMPERSONATE_START', 'tenants', (int) $tenant['id'], [], [
-                'tenant_name' => (string) $tenant['name'],
-            ], (int) $tenant['id']);
-
-            $this->respond(true, ['redirect' => '/app/dashboard/'], 'Modo suporte ativado.');
             return;
         }
 
@@ -1432,9 +1911,11 @@ final class ShzAdminController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['tenant_id'],
+                required: ['tenant_id', 'purpose', 'ticket'],
                 properties: [
                     new OA\Property(property: 'tenant_id', type: 'integer'),
+                    new OA\Property(property: 'purpose', type: 'string', minLength: 10, maxLength: 500),
+                    new OA\Property(property: 'ticket', type: 'string', minLength: 3, maxLength: 64),
                 ]
             )
         ),
@@ -1445,7 +1926,13 @@ final class ShzAdminController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 403, description: 'Sem permissao.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Modo suporte ja esta ativo.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Tenant inexistente ou inativo.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Tenant invalido ou suspenso.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Senha e segundo fator recentes sao necessarios.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -1453,54 +1940,106 @@ final class ShzAdminController extends Controller
     {
         Session::start();
 
-        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS, true);
+        $user = $this->requireUser(true);
 
-        if ($user === null || (string) ($user['role'] ?? '') !== Roles::SUPER_ADMIN) {
-            $this->forbid(true, 'Apenas Super Admin pode iniciar modo suporte.');
+        if ($user === null) {
             return;
         }
 
         $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
         $tenantId = (int) ($payload['tenant_id'] ?? ($_POST['tenant_id'] ?? 0));
 
-        if ($tenantId <= 0) {
-            $this->respond(false, [], 'Tenant inválido para suporte.', 422);
+        $this->activateImpersonation(
+            $user,
+            $tenantId,
+            (string) ($payload['purpose'] ?? ''),
+            (string) ($payload['ticket'] ?? '')
+        );
+    }
+
+    /** @param array<string, mixed> $sessionActor */
+    private function activateImpersonation(
+        array $sessionActor,
+        int $tenantId,
+        string $purpose,
+        string $ticket
+    ): void {
+        try {
+            $context = (new ImpersonationService())->begin(
+                $sessionActor,
+                $tenantId,
+                !empty($_SESSION['is_impersonating']),
+                is_array($_SESSION['recent_auth'] ?? null) ? $_SESSION['recent_auth'] : [],
+                $purpose,
+                $ticket
+            );
+        } catch (ImpersonationException $exception) {
+            $data = $exception->statusCode() === 428
+                ? [
+                    'step_up_required' => true,
+                    'valid_for_seconds' => \App\Services\RecentAuthenticationService::TTL_SECONDS,
+                ]
+                : [];
+            $this->respond(false, $data, $exception->getMessage(), $exception->statusCode());
             return;
         }
 
-        $tenant = $this->findTenant($tenantId);
-
-        if ($tenant === null || (int) ($tenant['status'] ?? 0) !== 1) {
-            $this->respond(false, [], 'Tenant não encontrado ou inativo.', 404);
+        $actor = $context['actor'];
+        $tenant = $context['tenant'];
+        $permissions = $context['permissions'];
+        if (!Session::regenerate()) {
+            (new ImpersonationService())->auditAutomaticStop(
+                (int) ($actor['id'] ?? 0),
+                (int) ($tenant['id'] ?? 0),
+                'session_rotation_failed',
+                (string) ($context['correlation_id'] ?? '')
+            );
+            $this->respond(false, [], 'Não foi possível proteger a sessão de suporte. Tente novamente.', 500);
             return;
         }
 
         $_SESSION['impersonation_original'] = [
-            'tenant_id' => (int) ($user['tenant_id'] ?? 0),
-            'tenant_name' => (string) ($user['tenant_name'] ?? ''),
-            'features' => $user['features'] ?? [],
+            'tenant_id' => null,
+            'tenant_name' => '',
+            'features' => [],
+            'permissions' => $permissions,
+            'actor_credential_version' => (int) $actor['credential_version'],
         ];
-        $_SESSION['user']['permissions'] = $this->resolvedPermissionSlugs(
-            (string) ($user['role'] ?? ''),
-            (int) ($user['id'] ?? 0)
-        );
         $_SESSION['impersonation'] = [
+            'real_actor_id' => (int) $actor['id'],
+            'actor_credential_version' => (int) $actor['credential_version'],
             'tenant_id' => (int) $tenant['id'],
             'tenant_name' => (string) $tenant['name'],
+            'started_at' => (int) $context['started_at'],
+            'expires_at' => (int) $context['expires_at'],
+            'correlation_id' => (string) $context['correlation_id'],
+            'transition_nonce' => (string) $context['transition_nonce'],
+            'support_permissions' => 'full_tenant_support_product_pending',
+            'purpose' => (string) $context['purpose'],
+            'ticket' => (string) $context['ticket'],
+            'approver' => 'product_pending',
         ];
         $_SESSION['is_impersonating'] = true;
         $_SESSION['tenant_id'] = (int) $tenant['id'];
-        $_SESSION['user']['tenant_id'] = (int) $tenant['id'];
-        $_SESSION['user']['tenant_name'] = (string) $tenant['name'];
-        $_SESSION['user']['features'] = $this->toArrayValue($tenant['features'] ?? []);
-        $this->auditLog('IMPERSONATE_START', 'tenants', (int) $tenant['id'], [], [
+        $_SESSION['user'] = [
+            'id' => (int) $actor['id'],
+            'tenant_id' => (int) $tenant['id'],
             'tenant_name' => (string) $tenant['name'],
-        ], (int) $tenant['id']);
+            'name' => (string) $actor['name'],
+            'email' => (string) $actor['email'],
+            'role' => Roles::SUPER_ADMIN,
+            'status' => 1,
+            'features' => $this->toArrayValue($tenant['features'] ?? []),
+            'permissions' => $permissions,
+            'credential_version' => (int) $actor['credential_version'],
+        ];
 
         $this->respond(true, [
-            'redirect' => '/app/dashboard/',
+            'redirect' => '/app/home/',
             'tenant_name' => (string) $tenant['name'],
-        ], 'Modo suporte ativado.');
+            'expires_at' => gmdate(DATE_ATOM, (int) $context['expires_at']),
+            'ttl_seconds' => ImpersonationService::TTL_SECONDS,
+        ], 'Modo suporte ativado por até 60 minutos.');
     }
 
     #[OA\Post(
@@ -1510,7 +2049,7 @@ final class ShzAdminController extends Controller
         tags: ['Admin SHZ'],
         security: [['session' => []]],
         responses: [
-            new OA\Response(response: 200, description: 'Modo suporte encerrado.',
+            new OA\Response(response: 200, description: 'Modo suporte encerrado ou já inativo; pode exigir novo login.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
             new OA\Response(response: 401, description: 'Nao autenticado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
@@ -1522,45 +2061,62 @@ final class ShzAdminController extends Controller
     {
         Session::start();
 
-        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS, true);
+        $user = $this->requireUser(true);
 
         if ($user === null || (string) ($user['role'] ?? '') !== Roles::SUPER_ADMIN) {
             $this->forbid(true, 'Apenas Super Admin pode encerrar modo suporte.');
             return;
         }
 
-        $original = $_SESSION['impersonation_original'] ?? [];
-
-        $currentTenantId = (int) ($_SESSION['impersonation']['tenant_id'] ?? ($_SESSION['tenant_id'] ?? 0));
-        $this->auditLog('IMPERSONATE_STOP', 'tenants', $currentTenantId > 0 ? $currentTenantId : null, [], [], $currentTenantId > 0 ? $currentTenantId : null);
-
-        if (is_array($original)) {
-            $_SESSION['tenant_id'] = (int) ($original['tenant_id'] ?? 0);
-            $_SESSION['tenant_id'] = $_SESSION['tenant_id'] > 0 ? $_SESSION['tenant_id'] : null;
-            $_SESSION['user']['tenant_id'] = $_SESSION['tenant_id'];
-            $_SESSION['user']['tenant_name'] = (string) ($original['tenant_name'] ?? '');
-            $_SESSION['user']['features'] = $original['features'] ?? [];
+        $isImpersonating = !empty($_SESSION['is_impersonating']);
+        if (!$isImpersonating) {
+            $this->respond(true, [
+                'redirect' => '/admin/shz/',
+                'already_stopped' => true,
+            ], 'Modo suporte já estava encerrado.');
+            return;
         }
 
+        $context = $_SESSION['impersonation'] ?? [];
+        if (!is_array($context)) {
+            Session::destroy();
+            $this->respond(true, ['redirect' => '/login/'], 'Modo suporte encerrado. Faça login novamente.');
+            return;
+        }
+
+        $result = (new ImpersonationService())->stop($user, $context, true);
+        $actor = $result['actor'] ?? null;
+        $permissions = $result['permissions'] ?? null;
+
+        if (
+            ($result['invalidate_session'] ?? true) === true
+            || !is_array($actor)
+            || !is_array($permissions)
+            || !Session::regenerate()
+        ) {
+            Session::destroy();
+            $this->respond(true, ['redirect' => '/login/'], 'Modo suporte encerrado. Faça login novamente.');
+            return;
+        }
+
+        $_SESSION['tenant_id'] = null;
+        $_SESSION['user'] = [
+            'id' => (int) ($actor['id'] ?? 0),
+            'tenant_id' => null,
+            'tenant_name' => '',
+            'name' => (string) ($actor['name'] ?? ''),
+            'email' => (string) ($actor['email'] ?? ''),
+            'role' => Roles::SUPER_ADMIN,
+            'status' => (int) ($actor['status'] ?? 0),
+            'features' => [],
+            'permissions' => array_values(array_map('strval', $permissions)),
+            'credential_version' => (int) ($actor['credential_version'] ?? 0),
+        ];
         unset($_SESSION['is_impersonating'], $_SESSION['impersonation'], $_SESSION['impersonation_original']);
 
         $this->respond(true, [
             'redirect' => '/admin/shz/',
         ], 'Modo suporte encerrado.');
-    }
-
-    private function count(PDO $pdo, string $table, ?string $where = null): int
-    {
-        $sql = "SELECT COUNT(*) FROM {$table}";
-
-        if ($where !== null) {
-            $sql .= " WHERE {$where}";
-        }
-
-        $statement = $pdo->prepare($sql);
-        $statement->execute();
-
-        return (int) $statement->fetchColumn();
     }
 
     private function growthSeriesLabels(): array
@@ -1572,41 +2128,6 @@ final class ShzAdminController extends Controller
         }
 
         return $labels;
-    }
-
-    private function growthSeriesValues(PDO $pdo): array
-    {
-        $values = [];
-
-        for ($i = 5; $i >= 0; $i--) {
-            $month = date('Y-m', strtotime("-{$i} months"));
-            $statement = $pdo->prepare(
-                'SELECT COUNT(*)
-                 FROM tenants
-                 WHERE DATE_FORMAT(created_at, "%Y-%m") = :month'
-            );
-            $statement->execute(['month' => $month]);
-            $values[] = (int) $statement->fetchColumn();
-        }
-
-        return $values;
-    }
-
-    private function countActiveFeatures(PDO $pdo): int
-    {
-        $statement = $pdo->prepare(
-            'SELECT features FROM tenants WHERE status = 1'
-        );
-        $statement->execute();
-        $featuresRows = $statement->fetchAll(PDO::FETCH_COLUMN);
-        $total = 0;
-
-        foreach ($featuresRows as $features) {
-            $decoded = $this->toArrayValue($features);
-            $total += count($decoded);
-        }
-
-        return $total;
     }
 
     private function tenantLimits(int $tenantId): ?array
@@ -1677,6 +2198,18 @@ final class ShzAdminController extends Controller
             : null;
     }
 
+    private function canManageAdminSindicatoRole(array $actor, string $role, ?array $targetUser = null): bool
+    {
+        $touchesAdminSindicato = $role === Roles::ADMIN_SINDICATO
+            || (string) ($targetUser['role'] ?? '') === Roles::ADMIN_SINDICATO;
+
+        if (!$touchesAdminSindicato) {
+            return true;
+        }
+
+        return $this->hasPermission(Permissions::USERS_CREATE_ADMIN_SINDICATO, $actor);
+    }
+
     private function manageablePermissionsCatalog(array $actor): array
     {
         $isSuperAdmin = (string) ($actor['role'] ?? '') === Roles::SUPER_ADMIN;
@@ -1688,6 +2221,8 @@ final class ShzAdminController extends Controller
         if (!$isSuperAdmin) {
             $sql .= ' AND scope <> :scope_shz';
             $params['scope_shz'] = 'shz';
+            $sql .= ' AND slug <> :create_admin_sindicato_permission';
+            $params['create_admin_sindicato_permission'] = Permissions::USERS_CREATE_ADMIN_SINDICATO;
         }
 
         $sql .= ' ORDER BY name ASC';
@@ -1713,6 +2248,38 @@ final class ShzAdminController extends Controller
         }
 
         return $tenantId > 0 && (int) ($actor['tenant_id'] ?? 0) === $tenantId;
+    }
+
+    private function isCurrentGlobalSuperAdmin(PDO $pdo, int $userId): bool
+    {
+        if ($userId <= 0) {
+            return false;
+        }
+
+        $statement = $pdo->prepare(
+            'SELECT id, tenant_id, role, status
+             FROM users
+             WHERE id = :id
+             LIMIT 1
+             FOR UPDATE'
+        );
+        $statement->execute(['id' => $userId]);
+        $actor = $statement->fetch(PDO::FETCH_ASSOC);
+
+        if (
+            !$actor
+            || (string) ($actor['role'] ?? '') !== Roles::SUPER_ADMIN
+            || $actor['tenant_id'] !== null
+            || (int) ($actor['status'] ?? 0) !== 1
+        ) {
+            return false;
+        }
+
+        return in_array(
+            Permissions::SHZ_TENANTS_VIEW,
+            $this->resolvedPermissionSlugs(Roles::SUPER_ADMIN, $userId),
+            true
+        );
     }
 
     private function rolePermissionsMap(string $role): array
@@ -1773,6 +2340,33 @@ final class ShzAdminController extends Controller
         return $map;
     }
 
+    private function canCurrentlyResetTenantUserPassword(int $actorId): bool
+    {
+        if ($actorId <= 0) {
+            return false;
+        }
+
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT role, status FROM users WHERE id = :id LIMIT 1'
+        );
+        $statement->execute(['id' => $actorId]);
+        $actor = $statement->fetch(PDO::FETCH_ASSOC);
+
+        if (
+            !$actor
+            || (int) ($actor['status'] ?? 0) !== 1
+            || (string) ($actor['role'] ?? '') !== Roles::SUPER_ADMIN
+        ) {
+            return false;
+        }
+
+        return in_array(
+            Permissions::SHZ_USERS_RESET_PASSWORD,
+            $this->resolvedPermissionSlugs((string) $actor['role'], $actorId),
+            true
+        );
+    }
+
     private function nullablePositiveLimit(mixed $value): ?int
     {
         if ($value === null || $value === '') {
@@ -1825,6 +2419,393 @@ final class ShzAdminController extends Controller
         return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
     }
 
+    public function privacyNoticesPage(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS);
+
+        if ($user === null) {
+            return;
+        }
+
+        $this->render('pages/shz_privacy_notices.php', [
+            'title' => 'LGPD Global',
+            'user'  => $user,
+            'panel' => 'shz',
+            'theme' => 'dark',
+        ]);
+    }
+
+    public function antiBotPage(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS);
+
+        if ($user === null) {
+            return;
+        }
+
+        $this->render('pages/shz_antibot.php', [
+            'title' => 'Segurança anti-bot',
+            'user'  => $user,
+            'panel' => 'shz',
+            'theme' => 'dark',
+        ]);
+    }
+
+    public function antiBotSettings(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS, true);
+
+        if ($user === null) {
+            return;
+        }
+
+        try {
+            $this->respond(true, $this->antiBotSettingsRepository()->configuration(), 'Configuração anti-bot carregada.');
+        } catch (Throwable $exception) {
+            Logger::write('SHZ anti-bot settings load failed', 'ERROR', [
+                'error' => $exception->getMessage(),
+            ], 'shz');
+            $this->respond(false, [], 'Não foi possível carregar a configuração anti-bot.', 500);
+        }
+    }
+
+    public function saveAntiBotSettings(): void
+    {
+        $actor = $this->requireRole([Roles::SUPER_ADMIN], true);
+
+        if ($actor === null) {
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $action = (string) ($body['action'] ?? 'save_global');
+
+        try {
+            if ($action === 'save_global') {
+                $current = $this->antiBotSettingsRepository()->settings();
+                $provider = trim((string) ($body['provider'] ?? 'simple'));
+                if (!in_array($provider, ['none', 'simple', 'configured'], true)) {
+                    $this->respond(false, [], 'Provedor padrão inválido.', 422);
+                    return;
+                }
+                $defaultProviderId = isset($body['default_provider_id']) ? (int) $body['default_provider_id'] : 0;
+                if ($provider === 'configured') {
+                    $providerRow = $defaultProviderId > 0 ? $this->antiBotSettingsRepository()->findProvider($defaultProviderId) : null;
+                    if ($providerRow === null || (int) ($providerRow['status'] ?? 0) !== 1) {
+                        $this->respond(false, [], 'Provider padrão não encontrado ou inativo.', 422);
+                        return;
+                    }
+                }
+                $this->antiBotSettingsRepository()->saveGlobal([
+                    'provider' => $provider,
+                    'default_provider_id' => $defaultProviderId,
+                ]);
+                $this->auditLog('UPDATE_ANTIBOT_SETTINGS', 'shz_antibot_settings', 1, $current, [
+                    'provider' => $provider,
+                    'default_provider_id' => $provider === 'configured' ? $defaultProviderId : null,
+                ]);
+
+                $this->respond(true, $this->antiBotSettingsRepository()->configuration(), 'Padrão anti-bot atualizado.');
+                return;
+            }
+
+            if ($action === 'save_provider') {
+                $id = isset($body['id']) ? (int) $body['id'] : 0;
+                $provider = trim((string) ($body['provider'] ?? 'turnstile'));
+                if (!in_array($provider, ['recaptcha', 'turnstile'], true)) {
+                    $this->respond(false, [], 'Tipo de provedor inválido.', 422);
+                    return;
+                }
+                if (trim((string) ($body['name'] ?? '')) === '') {
+                    $this->respond(false, [], 'Informe o nome do provider.', 422);
+                    return;
+                }
+                if (trim((string) ($body['site_key'] ?? '')) === '') {
+                    $this->respond(false, [], 'Informe a site key do provider.', 422);
+                    return;
+                }
+                $providerSettings = is_array($body['settings'] ?? null) ? $body['settings'] : [];
+                if ($provider === 'recaptcha' && trim((string) ($providerSettings['project_id'] ?? '')) === '') {
+                    $this->respond(false, [], 'Informe o Project ID do Google Cloud para reCAPTCHA Enterprise.', 422);
+                    return;
+                }
+                $failMode = trim((string) ($body['fail_mode'] ?? 'fail_closed'));
+                if (!in_array($failMode, ['fail_open', 'fail_closed'], true)) {
+                    $this->respond(false, [], 'Modo de falha inválido.', 422);
+                    return;
+                }
+
+                $old = $id > 0 ? $this->antiBotSettingsRepository()->findProvider($id) : null;
+                $savedId = $this->antiBotSettingsRepository()->saveProvider([
+                    'id' => $id,
+                    'name' => $body['name'] ?? '',
+                    'provider' => $provider,
+                    'site_key' => $body['site_key'] ?? '',
+                    'secret_key' => $body['secret_key'] ?? '',
+                    'clear_secret' => !empty($body['clear_secret']),
+                    'allowed_hostnames' => $body['allowed_hostnames'] ?? [],
+                    'fail_mode' => $failMode,
+                    'enabled_surfaces' => $body['enabled_surfaces'] ?? ['public_boleto_portal'],
+                    'settings' => is_array($body['settings'] ?? null) ? $body['settings'] : [],
+                    'status' => !empty($body['status']),
+                ]);
+
+                $this->auditLog($id > 0 ? 'UPDATE_ANTIBOT_PROVIDER' : 'CREATE_ANTIBOT_PROVIDER', 'shz_antibot_providers', $savedId, $old ?? [], [
+                    'name' => $body['name'] ?? '',
+                    'provider' => $provider,
+                    'site_key_configured' => trim((string) ($body['site_key'] ?? '')) !== '',
+                    'secret_changed' => trim((string) ($body['secret_key'] ?? '')) !== '' || !empty($body['clear_secret']),
+                    'allowed_hostnames' => $body['allowed_hostnames'] ?? [],
+                    'fail_mode' => $failMode,
+                    'enabled_surfaces' => $body['enabled_surfaces'] ?? ['public_boleto_portal'],
+                    'settings' => is_array($body['settings'] ?? null) ? [
+                        'project_id' => $body['settings']['project_id'] ?? '',
+                        'credential_mode' => $body['settings']['credential_mode'] ?? '',
+                        'expected_action' => $body['settings']['expected_action'] ?? '',
+                        'min_score' => $body['settings']['min_score'] ?? null,
+                    ] : [],
+                    'status' => !empty($body['status']) ? 1 : 0,
+                ]);
+
+                $this->respond(true, $this->antiBotSettingsRepository()->configuration(), 'Provider anti-bot salvo.');
+                return;
+            }
+
+            if ($action === 'delete_provider') {
+                $id = (int) ($body['id'] ?? 0);
+                if ($id <= 0) {
+                    $this->respond(false, [], 'Provider inválido.', 422);
+                    return;
+                }
+                $old = $this->antiBotSettingsRepository()->findProvider($id);
+                if ($old === null) {
+                    $this->respond(false, [], 'Provider não encontrado.', 404);
+                    return;
+                }
+                $this->antiBotSettingsRepository()->deleteProvider($id);
+                $this->auditLog('DELETE_ANTIBOT_PROVIDER', 'shz_antibot_providers', $id, $old, []);
+
+                $this->respond(true, $this->antiBotSettingsRepository()->configuration(), 'Provider removido.');
+                return;
+            }
+
+            $this->respond(false, [], 'Ação anti-bot inválida.', 422);
+        } catch (Throwable $exception) {
+            Logger::write('SHZ anti-bot settings save failed', 'ERROR', [
+                'error' => $exception->getMessage(),
+            ], 'shz');
+            $this->respond(false, [], 'Não foi possível salvar a configuração anti-bot.', 500);
+        }
+    }
+
+    public function privacyNoticesList(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS, true);
+
+        if ($user === null) {
+            return;
+        }
+
+        try {
+            $service = new PrivacyNoticeService();
+            $migrationReady = $this->privacyNoticeRepository()->tableExists();
+            $tenantId = max(0, (int) ($_GET['tenant_id'] ?? 0));
+
+            $data = [
+                'migration_ready' => $migrationReady,
+                'global' => $service->globalNotice(),
+                'tenant_override' => $tenantId > 0 ? $service->tenantOverride($tenantId) : null,
+                'tenants' => $this->privacyNoticeRepository()->listTenants(),
+                'placeholders' => [
+                    '{tenant_name}',
+                    '{tenant_document}',
+                    '{tenant_city_uf}',
+                    '{tenant_contact_email}',
+                    '{tenant_site}',
+                    '{privacy_url}',
+                    '{updated_at}',
+                ],
+            ];
+
+            $this->respond(true, $data, 'Modelos LGPD carregados.');
+        } catch (Throwable $exception) {
+            Logger::write('Privacy notices list failed', 'ERROR', [
+                'error' => $exception->getMessage(),
+            ], 'shz');
+            $this->respond(false, [], 'Não foi possível carregar os modelos de LGPD.', 500);
+        }
+    }
+
+    public function privacyNoticesSave(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS, true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $scope = trim((string) ($body['scope'] ?? 'global'));
+        $tenantId = (int) ($body['tenant_id'] ?? 0);
+        $title = trim((string) ($body['title'] ?? ''));
+        $bodyHtml = trim((string) ($body['body_html'] ?? ''));
+        $status = isset($body['status']) ? (int) (bool) $body['status'] : 1;
+
+        if (!in_array($scope, ['global', 'tenant'], true)) {
+            $this->respond(false, [], 'Escopo inválido para o modelo LGPD.', 422);
+            return;
+        }
+
+        if ($scope === 'tenant' && $tenantId <= 0) {
+            $this->respond(false, [], 'Selecione um sindicato para salvar uma exceção.', 422);
+            return;
+        }
+
+        if ($title === '' || mb_strlen($title) > 160) {
+            $this->respond(false, [], 'Informe um título com até 160 caracteres.', 422);
+            return;
+        }
+
+        if ($bodyHtml === '') {
+            $this->respond(false, [], 'Informe o conteúdo do aviso LGPD.', 422);
+            return;
+        }
+
+        try {
+            $service = new PrivacyNoticeService();
+            if (!$this->privacyNoticeRepository()->tableExists()) {
+                $this->respond(false, [], 'Migração 079 de modelos LGPD ainda não aplicada.', 422);
+                return;
+            }
+
+            if ($scope === 'tenant' && !$this->privacyNoticeRepository()->tenantExists($tenantId)) {
+                $this->respond(false, [], 'Sindicato não encontrado.', 404);
+                return;
+            }
+
+            $bodyHtml = $service->sanitizeBodyHtml($bodyHtml);
+            $resolvedTenantId = $scope === 'tenant' ? $tenantId : null;
+            $current = $this->privacyNoticeRepository()->current($scope, $resolvedTenantId);
+            $id = $this->privacyNoticeRepository()->upsert(
+                $scope,
+                $resolvedTenantId,
+                $title,
+                $bodyHtml,
+                $status,
+                (int) ($user['id'] ?? 0)
+            );
+
+            $this->auditLog('UPDATE', 'privacy_notice_templates', $id, $current ?? [], [
+                'scope' => $scope,
+                'tenant_id' => $scope === 'tenant' ? $tenantId : null,
+                'title' => $title,
+                'status' => $status,
+            ]);
+
+            $this->respond(true, ['id' => $id], $scope === 'tenant' ? 'Exceção LGPD salva.' : 'Modelo global LGPD salvo.');
+        } catch (Throwable $exception) {
+            Logger::write('Privacy notice save failed', 'ERROR', [
+                'scope' => $scope,
+                'tenant_id' => $tenantId,
+                'error' => $exception->getMessage(),
+            ], 'shz');
+            $this->respond(false, [], 'Não foi possível salvar o modelo LGPD.', 500);
+        }
+    }
+
+    public function privacyNoticesDelete(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS, true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = (int) ($_GET['tenant_id'] ?? 0);
+        if ($tenantId <= 0) {
+            $body = $this->jsonBody();
+            $tenantId = (int) ($body['tenant_id'] ?? 0);
+        }
+
+        if ($tenantId <= 0) {
+            $this->respond(false, [], 'Selecione um sindicato para restaurar o padrão global.', 422);
+            return;
+        }
+
+        try {
+            if (!$this->privacyNoticeRepository()->tableExists()) {
+                $this->respond(false, [], 'Migração 079 de modelos LGPD ainda não aplicada.', 422);
+                return;
+            }
+
+            $current = $this->privacyNoticeRepository()->current('tenant', $tenantId);
+            if ($current === null) {
+                $this->respond(true, [], 'Este sindicato já usa o modelo global.');
+                return;
+            }
+
+            $this->privacyNoticeRepository()->deleteTenantOverride($tenantId);
+
+            $this->auditLog('DELETE', 'privacy_notice_templates', (int) ($current['id'] ?? 0), $current, [
+                'tenant_id' => $tenantId,
+                'restored_to_global' => true,
+            ]);
+
+            $this->respond(true, [], 'Exceção removida. O sindicato volta a usar o modelo global.');
+        } catch (Throwable $exception) {
+            Logger::write('Privacy notice delete failed', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'error' => $exception->getMessage(),
+            ], 'shz');
+            $this->respond(false, [], 'Não foi possível restaurar o modelo global.', 500);
+        }
+    }
+
+    private function privacyNoticeRepository(): ShzPrivacyNoticeRepository
+    {
+        if ($this->privacyNoticeRepository === null) {
+            $this->privacyNoticeRepository = new ShzPrivacyNoticeRepository();
+        }
+
+        return $this->privacyNoticeRepository;
+    }
+
+    private function publicBoletoPortalRepository(): PublicBoletoPortalRepository
+    {
+        if ($this->publicBoletoPortalRepository === null) {
+            $this->publicBoletoPortalRepository = new PublicBoletoPortalRepository();
+        }
+
+        return $this->publicBoletoPortalRepository;
+    }
+
+    private function antiBotSettingsRepository(): ShzAntiBotSettingsRepository
+    {
+        if ($this->antiBotSettingsRepository === null) {
+            $this->antiBotSettingsRepository = new ShzAntiBotSettingsRepository();
+        }
+
+        return $this->antiBotSettingsRepository;
+    }
+
+    private function tenantUiPreferencesRepository(): TenantUiPreferencesRepository
+    {
+        if ($this->tenantUiPreferencesRepository === null) {
+            $this->tenantUiPreferencesRepository = new TenantUiPreferencesRepository();
+        }
+
+        return $this->tenantUiPreferencesRepository;
+    }
+
+    private function dashboardRepository(): ShzDashboardRepository
+    {
+        if ($this->dashboardRepository === null) {
+            $this->dashboardRepository = new ShzDashboardRepository();
+        }
+
+        return $this->dashboardRepository;
+    }
+
     public function providerSettingsPage(): void
     {
         $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS);
@@ -1865,23 +2846,13 @@ final class ShzAdminController extends Controller
         }
 
         try {
-            $statement = Database::getInstance()->getConnection()->prepare(
-                'SELECT provider, enabled, portal_url, portal_label, docs_url, updated_at
-                 FROM provider_settings
-                 ORDER BY provider ASC'
-            );
-            $statement->execute();
-            $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+            $rows = $this->providerSettingsRepository()->list();
         } catch (Throwable $exception) {
             Logger::write('Provider settings list failed', 'ERROR', [
                 'error' => $exception->getMessage(),
             ], 'shz');
             $this->respond(false, [], 'Não foi possível carregar os providers bancários.', 500);
             return;
-        }
-
-        foreach ($rows as &$row) {
-            $row['enabled'] = (bool) $row['enabled'];
         }
 
         $this->respond(true, $rows, 'Providers carregados.');
@@ -1929,6 +2900,8 @@ final class ShzAdminController extends Controller
         $portalUrl   = $this->nullIfEmpty(trim((string) ($body['portal_url']   ?? '')));
         $portalLabel = $this->nullIfEmpty(trim((string) ($body['portal_label'] ?? '')));
         $docsUrl     = $this->nullIfEmpty(trim((string) ($body['docs_url']     ?? '')));
+        $certificateMode = trim((string) ($body['certificate_mode'] ?? 'tenant'));
+        $certificateNotes = $this->nullIfEmpty(trim((string) ($body['partner_certificate_notes'] ?? '')));
 
         $allowed = BankProviderRegistry::apiProviders();
         if (!in_array($provider, $allowed, true)) {
@@ -1936,45 +2909,39 @@ final class ShzAdminController extends Controller
             return;
         }
 
+        if (!in_array($certificateMode, ['tenant', 'partner_with_tenant_fallback'], true)) {
+            $this->respond(false, [], 'Modo de certificado inválido.', 422);
+            return;
+        }
+
         try {
-            $pdo = Database::getInstance()->getConnection();
+            $hasCertificateColumns = $this->providerSettingsRepository()->hasPartnerCertificateColumns();
+            $current = $this->providerSettingsRepository()->find($provider);
 
-            $currentStatement = $pdo->prepare(
-                'SELECT enabled, portal_url, portal_label, docs_url
-                 FROM provider_settings
-                 WHERE provider = :provider
-                 LIMIT 1'
-            );
-            $currentStatement->execute(['provider' => $provider]);
-            $current = $currentStatement->fetch(PDO::FETCH_ASSOC);
-
-            if ($current === false) {
+            if ($current === null) {
                 $this->respond(false, [], 'Provider não encontrado.', 404);
                 return;
             }
 
             $nextEnabled = $enabled ?? (int) ($current['enabled'] ?? 0);
-            $pdo->prepare(
-                'UPDATE provider_settings
-                 SET enabled = :enabled,
-                     portal_url = :portal_url,
-                     portal_label = :portal_label,
-                     docs_url = :docs_url
-                 WHERE provider = :provider'
-            )->execute([
-                'enabled'      => $nextEnabled,
-                'portal_url'   => $portalUrl,
-                'portal_label' => $portalLabel,
-                'docs_url'     => $docsUrl,
-                'provider'     => $provider,
-            ]);
+            $this->providerSettingsRepository()->update(
+                $provider,
+                $nextEnabled,
+                $portalUrl,
+                $portalLabel,
+                $docsUrl,
+                $certificateMode,
+                $certificateNotes
+            );
 
             $this->auditLog('UPDATE', 'provider_settings', 0, $current, [
-                'provider'     => $provider,
-                'enabled'      => $nextEnabled,
-                'portal_url'   => $portalUrl,
-                'portal_label' => $portalLabel,
-                'docs_url'     => $docsUrl,
+                'provider'                  => $provider,
+                'enabled'                   => $nextEnabled,
+                'portal_url'                => $portalUrl,
+                'portal_label'              => $portalLabel,
+                'docs_url'                  => $docsUrl,
+                'certificate_mode'          => $hasCertificateColumns ? $certificateMode : 'tenant',
+                'partner_certificate_notes' => $hasCertificateColumns ? $certificateNotes : null,
             ]);
 
             $this->respond(true, [], $nextEnabled ? 'Provider habilitado.' : 'Provider desabilitado.');
@@ -1985,6 +2952,173 @@ final class ShzAdminController extends Controller
             ], 'shz');
             $this->respond(false, [], 'Não foi possível atualizar o provider bancário.', 500);
         }
+    }
+
+    #[OA\Post(
+        path: '/admin/shz/api/provider-settings/certificate',
+        operationId: 'shzProviderSettingsUploadCertificate',
+        summary: 'Upload de certificado global de parceria para provider bancario',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\MediaType(
+                mediaType: 'multipart/form-data',
+                schema: new OA\Schema(
+                    required: ['provider', 'certificate'],
+                    properties: [
+                        new OA\Property(property: 'provider', type: 'string'),
+                        new OA\Property(property: 'certificate', type: 'string', format: 'binary'),
+                        new OA\Property(property: 'certificate_password', type: 'string', nullable: true),
+                    ]
+                )
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Certificado salvo.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Provider, formato ou migration invalidos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function providerSettingsUploadCertificate(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS, true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $provider = trim((string) ($_POST['provider'] ?? ''));
+        $password = (string) ($_POST['certificate_password'] ?? '');
+
+        if (!in_array($provider, BankProviderRegistry::apiProviders(), true)) {
+            $this->respond(false, [], 'Provider inválido.', 422);
+            return;
+        }
+
+        if (empty($_FILES['certificate']) || (int) ($_FILES['certificate']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            $this->respond(false, [], 'Arquivo de certificado é obrigatório.', 422);
+            return;
+        }
+
+        $upload = $_FILES['certificate'];
+        $originalName = (string) ($upload['name'] ?? '');
+        $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+
+        if (!in_array($extension, ['pem', 'p12'], true)) {
+            $this->respond(false, [], 'Apenas certificados .pem ou .p12 são aceitos.', 422);
+            return;
+        }
+
+        $tmpPath = (string) ($upload['tmp_name'] ?? '');
+        if (!is_uploaded_file($tmpPath)) {
+            $this->respond(false, [], 'Arquivo de certificado inválido.', 422);
+            return;
+        }
+
+        try {
+            if (!$this->providerSettingsRepository()->hasPartnerCertificateColumns()) {
+                $this->respond(false, [], 'Migração de certificado de parceria ainda não aplicada.', 422);
+                return;
+            }
+
+            $certDir = BASE_PATH . "/storage/certs/provider-partners/{$provider}";
+            if (!is_dir($certDir) && !mkdir($certDir, 0700, true)) {
+                throw new RuntimeException('Não foi possível criar o diretório do certificado de parceria.');
+            }
+
+            if ($extension === 'p12') {
+                $content = file_get_contents($tmpPath);
+                if ($content === false) {
+                    throw new RuntimeException('Não foi possível ler o arquivo .p12.');
+                }
+
+                $certs = [];
+                if (!openssl_pkcs12_read($content, $certs, $password)) {
+                    $this->respond(false, [], 'Senha do certificado .p12 incorreta ou arquivo inválido.', 422);
+                    return;
+                }
+
+                $certForParse = (string) ($certs['cert'] ?? '');
+                file_put_contents($certDir . '/cert.pem', $certForParse);
+                file_put_contents($certDir . '/key.pem', (string) ($certs['pkey'] ?? ''));
+            } else {
+                $certForParse = (string) file_get_contents($tmpPath);
+                if ($certForParse === '') {
+                    throw new RuntimeException('Não foi possível ler o arquivo .pem.');
+                }
+
+                file_put_contents($certDir . '/cert.pem', $certForParse);
+                if (!is_file($certDir . '/key.pem')) {
+                    file_put_contents($certDir . '/key.pem', '');
+                }
+            }
+
+            chmod($certDir . '/cert.pem', 0600);
+            chmod($certDir . '/key.pem', 0600);
+
+            $expiresAt = null;
+            $parsed = openssl_x509_parse($certForParse);
+            if (is_array($parsed) && isset($parsed['validTo_time_t'])) {
+                $expiresAt = date('Y-m-d H:i:s', (int) $parsed['validTo_time_t']);
+            }
+
+            $relativePath = "certs/provider-partners/{$provider}/cert.pem";
+            $credential = new CredentialService();
+            $passwordEnc = $password !== '' ? $credential->encrypt($password) : null;
+
+            $this->providerSettingsRepository()->updatePartnerCertificate(
+                $provider,
+                $relativePath,
+                $passwordEnc,
+                $expiresAt,
+                (int) $user->id
+            );
+
+            $this->auditLog('UPLOAD_PARTNER_CERTIFICATE', 'provider_settings', 0, [], [
+                'provider' => $provider,
+                'expires_at' => $expiresAt,
+            ]);
+
+            Logger::write('Certificado de parceria bancária enviado', 'INFO', [
+                'provider' => $provider,
+                'expires_at' => $expiresAt,
+                'uploaded_by' => $user->id,
+            ], 'shz');
+
+            $this->respond(true, [
+                'certificate_expires_at' => $expiresAt,
+            ], 'Certificado de parceria salvo. O certificado do tenant será fallback quando necessário.');
+        } catch (Throwable $exception) {
+            Logger::write('Provider partner certificate upload failed', 'ERROR', [
+                'provider' => $provider,
+                'error' => $exception->getMessage(),
+            ], 'shz');
+            $this->respond(false, [], 'Não foi possível processar o certificado de parceria.', 500);
+        }
+    }
+
+    private function providerSettingsRepository(): ShzProviderSettingsRepository
+    {
+        if ($this->providerSettingsRepository === null) {
+            $this->providerSettingsRepository = new ShzProviderSettingsRepository();
+        }
+
+        return $this->providerSettingsRepository;
+    }
+
+    private function visualCatalogRepository(): ShzVisualCatalogRepository
+    {
+        if ($this->visualCatalogRepository === null) {
+            $this->visualCatalogRepository = new ShzVisualCatalogRepository();
+        }
+
+        return $this->visualCatalogRepository;
     }
 
     #[OA\Get(
@@ -2011,13 +3145,7 @@ final class ShzAdminController extends Controller
         }
 
         try {
-            $statement = Database::getInstance()->getConnection()->prepare(
-                'SELECT febraban_code, bank_name, logo_path, status, updated_at
-                 FROM bank_logo_catalog
-                 ORDER BY febraban_code ASC'
-            );
-            $statement->execute();
-            $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Logos bancárias carregadas.');
+            $this->respond(true, $this->visualCatalogRepository()->listBankLogos(), 'Logos bancárias carregadas.');
         } catch (Throwable $exception) {
             Logger::write('Bank logo catalog list failed', 'ERROR', [
                 'error' => $exception->getMessage(),
@@ -2086,34 +3214,11 @@ final class ShzAdminController extends Controller
             return;
         }
 
-        $pdo = Database::getInstance()->getConnection();
         $old = [];
 
         try {
-            $oldStatement = $pdo->prepare(
-                'SELECT febraban_code, bank_name, logo_path, status
-                 FROM bank_logo_catalog
-                 WHERE febraban_code = :febraban_code
-                 LIMIT 1'
-            );
-            $oldStatement->execute(['febraban_code' => $febraban]);
-            $old = $oldStatement->fetch(PDO::FETCH_ASSOC) ?: [];
-
-            $pdo->prepare(
-                'INSERT INTO bank_logo_catalog
-                    (febraban_code, bank_name, logo_path, status)
-                 VALUES
-                    (:febraban_code, :bank_name, :logo_path, :status)
-                 ON DUPLICATE KEY UPDATE
-                    bank_name = VALUES(bank_name),
-                    logo_path = VALUES(logo_path),
-                    status = VALUES(status)'
-            )->execute([
-                'febraban_code' => $febraban,
-                'bank_name' => $bankName,
-                'logo_path' => $logoPath,
-                'status' => $status,
-            ]);
+            $old = $this->visualCatalogRepository()->findBankLogo($febraban);
+            $this->visualCatalogRepository()->upsertBankLogo($febraban, $bankName, $logoPath, $status);
         } catch (Throwable $exception) {
             Logger::write('Bank logo catalog update failed', 'ERROR', [
                 'febraban_code' => $febraban,
@@ -2157,13 +3262,7 @@ final class ShzAdminController extends Controller
         }
 
         try {
-            $statement = Database::getInstance()->getConnection()->prepare(
-                'SELECT template_key, name, description, view_path, is_default, status, updated_at
-                 FROM boleto_print_templates
-                 ORDER BY is_default DESC, status DESC, name ASC'
-            );
-            $statement->execute();
-            $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Templates de boleto carregados.');
+            $this->respond(true, $this->visualCatalogRepository()->listBoletoTemplates(), 'Templates de boleto carregados.');
         } catch (Throwable $exception) {
             Logger::write('Boleto templates list failed', 'ERROR', [
                 'error' => $exception->getMessage(),
@@ -2216,36 +3315,16 @@ final class ShzAdminController extends Controller
             return;
         }
 
-        $pdo = Database::getInstance()->getConnection();
-        $pdo->beginTransaction();
-
         try {
-            if ($isDefault === 1) {
-                $pdo->prepare('UPDATE boleto_print_templates SET is_default = 0')->execute();
-            }
-
-            $pdo->prepare(
-                'INSERT INTO boleto_print_templates
-                    (template_key, name, description, view_path, is_default, status)
-                 VALUES
-                    (:template_key, :name, :description, :view_path, :is_default, :status)
-                 ON DUPLICATE KEY UPDATE
-                    name = VALUES(name),
-                    description = VALUES(description),
-                    view_path = VALUES(view_path),
-                    is_default = VALUES(is_default),
-                    status = VALUES(status)'
-            )->execute([
-                'template_key' => $templateKey,
-                'name' => $name,
-                'description' => $description,
-                'view_path' => 'views/boletos/templates/' . $templateKey . '.php',
-                'is_default' => $isDefault,
-                'status' => $status,
-            ]);
-            $pdo->commit();
+            $this->visualCatalogRepository()->upsertBoletoTemplate(
+                $templateKey,
+                $name,
+                $description,
+                'views/boletos/templates/' . $templateKey . '.php',
+                $isDefault,
+                $status
+            );
         } catch (Throwable $exception) {
-            $pdo->rollBack();
             Logger::write('Boleto template update failed', 'ERROR', [
                 'template_key' => $templateKey,
                 'error' => $exception->getMessage(),
@@ -2324,5 +3403,172 @@ final class ShzAdminController extends Controller
         }
 
         return is_file(dirname(__DIR__, 2) . '/public' . $logoPath);
+    }
+
+    // -----------------------------------------------------------------------
+    // SMTP global SHZ (Fase 31A)
+    // -----------------------------------------------------------------------
+
+    public function smtpPage(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS);
+
+        if ($user === null) {
+            return;
+        }
+
+        $this->render('pages/shz_email.php', [
+            'title' => 'E-mail (SMTP) — SHZ Master',
+            'user'  => $user,
+            'panel' => 'shz',
+            'theme' => 'dark',
+        ]);
+    }
+
+    public function getSmtp(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS, true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $data = (new \App\Repositories\ShzSmtpRepository())->formData();
+
+        $this->respond(true, $data, '');
+    }
+
+    public function saveSmtp(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS, true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $body = $this->jsonBody();
+
+        $host      = trim((string) ($body['smtp_host'] ?? ''));
+        $port      = (int) ($body['smtp_port'] ?? 587);
+        $enc       = trim((string) ($body['smtp_encryption'] ?? 'tls'));
+        $smtpUser  = trim((string) ($body['smtp_user'] ?? ''));
+        $password  = (string) ($body['smtp_password'] ?? '');
+        $fromEmail = trim((string) ($body['smtp_from_email'] ?? ''));
+        $fromName  = trim((string) ($body['smtp_from_name'] ?? 'SindG'));
+
+        if ($host === '') {
+            $this->respond(false, [], 'Informe o servidor SMTP.', 422);
+            return;
+        }
+
+        if ($port < 1 || $port > 65535) {
+            $this->respond(false, [], 'Porta SMTP inválida (1–65535).', 422);
+            return;
+        }
+
+        if (!in_array($enc, ['tls', 'ssl', 'none'], true)) {
+            $this->respond(false, [], 'Tipo de criptografia inválido.', 422);
+            return;
+        }
+
+        if ($smtpUser === '') {
+            $this->respond(false, [], 'Informe o usuário SMTP.', 422);
+            return;
+        }
+
+        if ($fromEmail === '' || !filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
+            $this->respond(false, [], 'Informe um e-mail remetente válido.', 422);
+            return;
+        }
+
+        $repo    = new \App\Repositories\ShzSmtpRepository();
+        $current = $repo->formData();
+
+        try {
+            $repo->save([
+                'smtp_host'        => $host,
+                'smtp_port'        => $port,
+                'smtp_encryption'  => $enc,
+                'smtp_user'        => $smtpUser,
+                'smtp_password'    => $password,
+                'smtp_from_email'  => $fromEmail,
+                'smtp_from_name'   => $fromName !== '' ? $fromName : 'SindG',
+            ]);
+
+            $this->auditLog('UPDATE', 'shz_smtp_settings', null, $current, [
+                'smtp_host'       => $host,
+                'smtp_port'       => $port,
+                'smtp_encryption' => $enc,
+                'smtp_user'       => $smtpUser,
+                'smtp_from_email' => $fromEmail,
+                'smtp_from_name'  => $fromName,
+            ]);
+
+            $this->respond(true, [], 'Configurações de e-mail salvas.');
+        } catch (\Throwable $e) {
+            Logger::write('SHZ SMTP save failed', 'ERROR', ['error' => $e->getMessage()], 'shz');
+            $this->respond(false, [], 'Não foi possível salvar as configurações de e-mail.', 500);
+        }
+    }
+
+    public function testSmtp(): void
+    {
+        $user = $this->requirePermission(Permissions::PANEL_SHZ_ACCESS, true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $body = $this->jsonBody();
+
+        $host     = trim((string) ($body['smtp_host'] ?? ''));
+        $port     = (int) ($body['smtp_port'] ?? 587);
+        $enc      = trim((string) ($body['smtp_encryption'] ?? 'tls'));
+        $smtpUser = trim((string) ($body['smtp_user'] ?? ''));
+
+        if ($host === '' || $smtpUser === '') {
+            $this->respond(false, [], 'Preencha ao menos host e usuário SMTP antes de testar.', 422);
+            return;
+        }
+
+        $plainPassword = (string) ($body['smtp_password'] ?? '');
+
+        if ($plainPassword === '') {
+            $saved         = (new \App\Repositories\ShzSmtpRepository())->settings();
+            $plainPassword = (string) ($saved['smtp_password'] ?? '');
+        }
+
+        if ($plainPassword === '') {
+            $this->respond(false, [], 'Informe a senha SMTP para testar a conexão.', 422);
+            return;
+        }
+
+        $passwordEnc = (new \App\Security\CredentialService())->encrypt($plainPassword);
+
+        $smtpSettings = [
+            'smtp_host'        => $host,
+            'smtp_port'        => $port,
+            'encryption'       => $enc,
+            'smtp_username'    => $smtpUser,
+            'smtp_password_enc' => $passwordEnc,
+            'from_email'       => trim((string) ($body['smtp_from_email'] ?? $smtpUser)),
+            'from_name'        => 'SindG',
+            'auth_required'    => 1,
+            'enabled'          => 1,
+        ];
+
+        try {
+            $message = (new \App\Services\SmtpMailerService($smtpSettings))->testConnection();
+
+            (new \App\Repositories\ShzSmtpRepository())->updateTestStatus('success', $message);
+
+            $this->respond(true, ['message' => $message], $message);
+        } catch (\Throwable $e) {
+            $friendly = \App\Services\SmtpMailerService::friendlyError($e);
+
+            (new \App\Repositories\ShzSmtpRepository())->updateTestStatus('error', $friendly);
+
+            $this->respond(false, ['message' => $friendly], $friendly, 422);
+        }
     }
 }

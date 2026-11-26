@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Core;
 
 use App\Security\DataMasker;
+use App\Security\RequestOrigin;
 use DateTimeImmutable;
 use DateTimeZone;
 use Throwable;
@@ -121,7 +122,7 @@ final class Logger
 
     private static function timezone(): string
     {
-        $timezone = (string) (getenv('APP_TIMEZONE') ?: getenv('TZ') ?: 'America/Sao_Paulo');
+        $timezone = (string) (getenv('APP_TIMEZONE') ?: 'America/Sao_Paulo');
 
         return in_array($timezone, timezone_identifiers_list(), true) ? $timezone : 'America/Sao_Paulo';
     }
@@ -137,13 +138,7 @@ final class Logger
 
     private static function clientIp(): string
     {
-        $ip = (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
-
-        if (str_contains($ip, ',')) {
-            $ip = trim(explode(',', $ip)[0]);
-        }
-
-        return $ip !== '' ? $ip : '0.0.0.0';
+        return RequestOrigin::clientIp();
     }
 
     private static function encodeContext(array $context): string

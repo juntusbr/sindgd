@@ -58,10 +58,34 @@ $canManage = in_array('tenant.escritorios.manage', $permissionList, true);
     <div class="container-xl">
         <div class="card">
             <div class="card-body border-bottom">
-                <div class="row g-2 align-items-end">
-                    <div class="col-md-6 col-lg-4">
+                <div class="sindg-filter-grid">
+                    <div>
                         <label class="form-label" for="escritoriosListSearch">Buscar</label>
                         <input class="form-control" id="escritoriosListSearch" type="search" placeholder="Escritório, documento, responsável ou contato">
+                    </div>
+                    <div>
+                        <label class="form-label" for="escritoriosStatusFilter">Status</label>
+                        <select class="form-select" id="escritoriosStatusFilter">
+                            <option value="1" selected>Ativos</option>
+                            <option value="0">Inativos</option>
+                            <option value="">Todos</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="escritoriosLegacyImportFilter">Origem</label>
+                        <select class="form-select" id="escritoriosLegacyImportFilter">
+                            <option value="">Todos</option>
+                            <option value="1">Importado de sistema legado</option>
+                            <option value="0">Cadastrado no SindG</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="escritoriosFlagFilter">Flags</label>
+                        <select class="form-select" id="escritoriosFlagFilter">
+                            <option value="">Todos</option>
+                            <option value="inactive_with_active_companies">Inativo com contribuintes ativos</option>
+                            <option value="missing_email">Sem e-mail cadastrado</option>
+                        </select>
                     </div>
                 </div>
             </div>
@@ -70,10 +94,10 @@ $canManage = in_array('tenant.escritorios.manage', $permissionList, true);
                     <thead>
                     <tr>
                         <th>Escritório</th>
-                        <th>Documento</th>
-                        <th>Responsável técnico</th>
-                        <th>Contato</th>
-                        <th>Carteira</th>
+                        <th class="d-none-until-1000">Documento</th>
+                        <th class="d-none-until-1200">Responsável técnico</th>
+                        <th class="d-none-until-1100">Contato</th>
+                        <th class="d-none-until-1300">Carteira</th>
                         <th>Status</th>
                         <th class="w-1">Ações</th>
                     </tr>
@@ -130,6 +154,7 @@ $canManage = in_array('tenant.escritorios.manage', $permissionList, true);
                                 <label class="form-label" for="document">Documento</label>
                                 <input class="form-control" id="document" name="document" maxlength="20">
                                 <div class="form-hint text-warning d-none" id="documentDuplicateHint"></div>
+                                <div class="form-hint">Para CNPJ, a busca usa BrasilAPI e, quando necessário, CNPJJá público (5 consultas/minuto por IP; possível defasagem de até 45 dias).</div>
                             </div>
                         </div>
                     </div>
@@ -270,15 +295,71 @@ $canManage = in_array('tenant.escritorios.manage', $permissionList, true);
     </div>
 </div>
 
+<div class="modal modal-blur fade" id="reviewCompaniesModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Revisar contribuintes vinculados — <span id="reviewCompaniesAccountantName"></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning" id="reviewCompaniesAlert"></div>
+                <div class="table-responsive">
+                    <table class="table table-vcenter card-table" id="reviewCompaniesTable" data-sindg-paginated data-page-size="25">
+                        <thead><tr><th>Contribuinte</th><th>CNPJ</th><th class="w-1"></th></tr></thead>
+                        <tbody id="reviewCompaniesBody"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer justify-content-between flex-wrap gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <label class="form-label mb-0" for="reviewCompaniesDestination">Reatribuir restantes para</label>
+                    <select class="form-select" id="reviewCompaniesDestination" style="width:auto"></select>
+                    <button type="button" class="btn btn-orange" id="reviewCompaniesBulkButton">Reatribuir restantes</button>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="btn" id="reviewCompaniesRefreshButton">Atualizar lista</button>
+                    <button type="button" class="btn" data-bs-dismiss="modal">Fechar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal modal-blur fade" id="reviewCompaniesBulkConfirmModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Confirmar reatribuição</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p id="reviewCompaniesBulkConfirmMessage"></p>
+                <div class="alert alert-info">Só os contribuintes ainda ativos vinculados a este escritório serão movidos. Quem você já editou individualmente não é afetado.</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-orange" id="reviewCompaniesBulkConfirmBtn">Confirmar reatribuição</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
     const canManageEscritorios = <?= $canManage ? 'true' : 'false' ?>;
     const escritoriosTableBody = document.getElementById('escritoriosTableBody');
     const escritoriosListSearch = document.getElementById('escritoriosListSearch');
+    const escritoriosLegacyImportFilter = document.getElementById('escritoriosLegacyImportFilter');
+    const escritoriosStatusFilter = document.getElementById('escritoriosStatusFilter');
+    const escritoriosFlagFilter = document.getElementById('escritoriosFlagFilter');
     const contactsTableBody = document.getElementById('contactsTableBody');
     let escritorios = [];
     let escritoriosTablePager = null;
     let escritorioModal = null;
     let detailModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('detailModal'));
+    let reviewCompaniesModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('reviewCompaniesModal'));
+    let reviewCompaniesBulkConfirmModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('reviewCompaniesBulkConfirmModal'));
+    let reviewCompaniesState = {accountantId: null, accountantName: ''};
 
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -305,9 +386,57 @@ $canManage = in_array('tenant.escritorios.manage', $permissionList, true);
             : `<span class="badge bg-secondary-lt">${noLabel}</span>`;
     }
 
+    function initTooltips() {
+        document.querySelectorAll('#escritoriosTableBody [data-bs-toggle="tooltip"]').forEach((element) => {
+            bootstrap.Tooltip.getOrCreateInstance(element);
+        });
+    }
+
+    function inactiveWithActiveCompaniesBadge(item) {
+        if (Number(item.status) === 1 || Number(item.contribuintes_ativos || 0) === 0) {
+            return '';
+        }
+
+        const title = `Escritório inativo, mas ainda tem ${escapeHtml(String(item.contribuintes_ativos))} contribuinte(s) ativo(s) vinculado(s). Se o envio de boleto estiver configurado para ir ao escritório (não ao contribuinte), esses e-mails continuam sendo enviados pra este contato mesmo inativo — revise o vínculo ou a política de envio.`;
+        return `<span class="badge bg-orange-lt ms-1" title="${title}" data-bs-toggle="tooltip" aria-label="${title}">contribuintes ativos vinculados</span>`;
+    }
+
+    function missingEmailBadge(item) {
+        if (!escritorioHasFlag(item, 'missing_email')) {
+            return '';
+        }
+
+        const title = 'Escritório sem e-mail cadastrado (nem geral, nem de contato). Boletos/mala direta configurados para enviar a este escritório caem no fallback para o contribuinte.';
+        return `<span class="badge bg-yellow-lt ms-1" title="${title}" data-bs-toggle="tooltip" aria-label="${title}">sem e-mail</span>`;
+    }
+
+    function escritorioHasFlag(item, flag) {
+        if (flag === 'inactive_with_active_companies') {
+            return Number(item.status) === 0 && Number(item.contribuintes_ativos || 0) > 0;
+        }
+        if (flag === 'missing_email') {
+            return !String(item.email || '').trim() && !String(item.primary_email || '').trim();
+        }
+        return false;
+    }
+
     function renderEscritorios() {
         const query = normalizeListSearch(escritoriosListSearch?.value || '');
+        const legacyImportFilter = escritoriosLegacyImportFilter?.value || '';
+        const flagFilter = escritoriosFlagFilter?.value || '';
+        const statusFilter = escritoriosStatusFilter?.value ?? '1';
         const rows = escritorios.filter((item) => {
+            if (legacyImportFilter !== '' && String(Number(item.is_legacy_import) === 1 ? 1 : 0) !== legacyImportFilter) {
+                return false;
+            }
+            if (flagFilter !== '') {
+                // A flag já define o status implicitamente (ex.: só existe em inativos) — o filtro
+                // de Status fica desabilitado e ignorado enquanto uma flag estiver selecionada.
+                return escritorioHasFlag(item, flagFilter);
+            }
+            if (statusFilter !== '' && String(Number(item.status) === 1 ? 1 : 0) !== statusFilter) {
+                return false;
+            }
             if (!query) return true;
 
             return normalizeListSearch([
@@ -331,24 +460,29 @@ $canManage = in_array('tenant.escritorios.manage', $permissionList, true);
 
         escritoriosTableBody.innerHTML = rows.map((item) => `
             <tr>
-                <td class="fw-semibold">${escapeHtml(item.name)}<div class="text-muted small">${escapeHtml(item.trade_name || '')}</div></td>
-                <td>${documentInline(item.document_type, item.document)}</td>
-                <td>${escapeHtml(item.responsible_name || '-')}<div class="text-muted small">CRC ${escapeHtml(item.crc_number || 'não informado')}</div><div>${crcBadge(item.crc_status)}</div></td>
-                <td>${escapeHtml(item.primary_email || item.email || '-')}<div class="text-muted small">${escapeHtml(item.primary_phone || item.phone || '')}</div></td>
-                <td>${escapeHtml(item.total_contribuintes || 0)}<div class="text-muted small">${escapeHtml(item.contribuintes_ativos || 0)} ativos · ${escapeHtml(item.repis_ativos || 0)} REPIS</div></td>
-                <td>${statusBadge(item.status)}</td>
+                <td class="fw-semibold">${escapeHtml(item.name)} ${Number(item.is_legacy_import) === 1 ? '<span class="badge bg-secondary-lt" title="Importado de sistema legado">legado</span>' : ''}<div class="text-muted small">${escapeHtml(item.trade_name || '')}</div></td>
+                <td class="d-none-until-1000">${documentInline(item.document_type, item.document)}</td>
+                <td class="d-none-until-1200">${escapeHtml(item.responsible_name || '-')}<div class="text-muted small">CRC ${escapeHtml(item.crc_number || 'não informado')}</div><div>${crcBadge(item.crc_status)}</div></td>
+                <td class="d-none-until-1100">${escapeHtml(item.primary_email || item.email || '-')}<div class="text-muted small">${escapeHtml(item.primary_phone || item.phone || '')}</div></td>
+                <td class="d-none-until-1300">${escapeHtml(item.total_contribuintes || 0)}<div class="text-muted small">${escapeHtml(item.contribuintes_ativos || 0)} ativos · ${escapeHtml(item.repis_ativos || 0)} REPIS</div></td>
+                <td>${statusBadge(item.status)}${inactiveWithActiveCompaniesBadge(item)}${missingEmailBadge(item)}</td>
                 <td>
                     <div class="sindg-actions">
                         ${window.SindGAction ? window.SindGAction.button('detail', item.id, 'i', 'Detalhes') : `<button class="btn btn-sm" type="button" data-action="detail" data-id="${item.id}">Detalhes</button>`}
                         ${canManageEscritorios ? `
                             ${window.SindGAction ? window.SindGAction.button('edit', item.id, '✎', 'Editar') : `<button class="btn btn-sm" type="button" data-action="edit" data-id="${item.id}">Editar</button>`}
                             ${window.SindGAction ? window.SindGAction.button('status', item.id, Number(item.status) === 1 ? '⏸' : '▶', Number(item.status) === 1 ? 'Inativar' : 'Ativar', '', `data-status="${Number(item.status) === 1 ? 0 : 1}"`) : `<button class="btn btn-sm" type="button" data-action="status" data-id="${item.id}" data-status="${Number(item.status) === 1 ? 0 : 1}">${Number(item.status) === 1 ? 'Inativar' : 'Ativar'}</button>`}
-                            ${window.SindGAction ? window.SindGAction.button('delete', item.id, '×', 'Excluir', 'btn-outline-danger') : `<button class="btn btn-sm btn-outline-danger" type="button" data-action="delete" data-id="${item.id}">Excluir</button>`}
+                            ${window.SindGAction ? window.SindGAction.button('delete', item.id, '×', 'Arquivar', 'btn-outline-danger') : `<button class="btn btn-sm btn-outline-danger" type="button" data-action="delete" data-id="${item.id}">Arquivar</button>`}
+                            ${escritorioHasFlag(item, 'inactive_with_active_companies') ? (window.SindGAction
+                                ? window.SindGAction.button('review-companies', item.id, '⚠', `Revisar ${item.contribuintes_ativos} contribuinte(s) ativo(s) vinculado(s)`, 'btn-orange')
+                                : `<button class="btn btn-sm btn-orange" type="button" data-action="review-companies" data-id="${item.id}">Revisar vínculos</button>`) : ''}
                         ` : ''}
                     </div>
                 </td>
             </tr>
         `).join('');
+
+        initTooltips();
 
         window.SindGCopy?.refresh(escritoriosTableBody);
         window.SindGAction?.refresh(escritoriosTableBody);
@@ -623,6 +757,121 @@ $canManage = in_array('tenant.escritorios.manage', $permissionList, true);
             .catch(() => showToast('Não foi possível carregar o escritório.'));
     }
 
+    function renderReviewCompanies(data) {
+        document.getElementById('reviewCompaniesAccountantName').textContent = data.accountant.name || '';
+        document.getElementById('reviewCompaniesAlert').textContent = data.count > 0
+            ? `${data.count} contribuinte(s) ativo(s) ainda vinculado(s) a este escritório inativo. Edite individualmente quem já tem novo contador, ou reatribua o restante em massa.`
+            : 'Nenhum contribuinte ativo restante vinculado a este escritório.';
+
+        document.getElementById('reviewCompaniesBody').innerHTML = (data.companies || []).length
+            ? data.companies.map((company) => `
+                <tr>
+                    <td>${escapeHtml(company.razao_social)}<div class="text-muted small">${escapeHtml(company.nome_fantasia || '')}</div></td>
+                    <td>${window.SindGCopy ? window.SindGCopy.inlineDocument(company.cnpj, 'CNPJ') : escapeHtml(company.cnpj)}</td>
+                    <td><a class="btn btn-sm" href="/app/contribuintes?edit_company_id=${company.id}" target="_blank" rel="noopener">Editar</a></td>
+                </tr>`).join('')
+            : '<tr><td colspan="3" class="text-muted">Nenhum contribuinte ativo restante.</td></tr>';
+
+        const bulkButton = document.getElementById('reviewCompaniesBulkButton');
+        if (bulkButton) {
+            bulkButton.disabled = data.count === 0;
+        }
+
+        window.SindGCopy?.refresh(document.getElementById('reviewCompaniesModal'));
+    }
+
+    function fetchReviewCompanies(accountantId) {
+        return fetch(`/api/escritorios/active-companies/?id=${accountantId}`)
+            .then((response) => response.json());
+    }
+
+    function refreshReviewCompaniesModal() {
+        if (!reviewCompaniesState.accountantId) {
+            return;
+        }
+
+        fetchReviewCompanies(reviewCompaniesState.accountantId)
+            .then((payload) => {
+                if (payload.success) {
+                    renderReviewCompanies(payload.data);
+                }
+            })
+            .catch(() => showToast('Não foi possível atualizar a lista.'));
+    }
+
+    function openReviewCompaniesModal(accountantId) {
+        fetchReviewCompanies(accountantId)
+            .then((payload) => {
+                if (!payload.success) {
+                    showToast(payload.message);
+                    return;
+                }
+
+                reviewCompaniesState.accountantId = accountantId;
+                reviewCompaniesState.accountantName = payload.data.accountant.name || '';
+                renderReviewCompanies(payload.data);
+
+                const destinationSelect = document.getElementById('reviewCompaniesDestination');
+                const destinations = escritorios.filter((item) => Number(item.status) === 1 && Number(item.id) !== Number(accountantId));
+                destinationSelect.innerHTML = '<option value="">Selecione...</option>' + destinations
+                    .map((item) => `<option value="${item.id}">${escapeHtml(item.name)}</option>`)
+                    .join('');
+                window.SindGSearchableSelect?.enhance(destinationSelect, {
+                    placeholder: 'Buscar escritório',
+                    emptyText: 'Escritório não encontrado.',
+                    allowClear: false,
+                });
+
+                reviewCompaniesModal.show();
+            })
+            .catch(() => showToast('Não foi possível carregar os contribuintes vinculados.'));
+    }
+
+    document.getElementById('reviewCompaniesRefreshButton')?.addEventListener('click', () => {
+        refreshReviewCompaniesModal();
+    });
+
+    document.getElementById('reviewCompaniesBulkButton')?.addEventListener('click', () => {
+        const destinationId = Number(document.getElementById('reviewCompaniesDestination')?.value || 0);
+        if (destinationId <= 0) {
+            showToast('Selecione o escritório de destino.');
+            return;
+        }
+
+        const destinationName = escritorios.find((item) => Number(item.id) === destinationId)?.name || '';
+        document.getElementById('reviewCompaniesBulkConfirmMessage').textContent =
+            `Tem certeza que deseja reatribuir os contribuintes ativos restantes de "${reviewCompaniesState.accountantName}" para "${destinationName}"?`;
+        document.getElementById('reviewCompaniesBulkConfirmBtn').dataset.destinationId = String(destinationId);
+        reviewCompaniesBulkConfirmModal.show();
+    });
+
+    document.getElementById('reviewCompaniesBulkConfirmBtn')?.addEventListener('click', (event) => {
+        const button = event.currentTarget;
+        const destinationId = Number(button.dataset.destinationId || 0);
+        button.classList.add('btn-loading');
+        button.disabled = true;
+
+        fetch(`/api/escritorios/reassign-companies/?id=${reviewCompaniesState.accountantId}`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({destination_accountant_id: destinationId}),
+        })
+            .then((response) => response.json())
+            .then((payload) => {
+                showToast(payload.message);
+                if (payload.success) {
+                    reviewCompaniesBulkConfirmModal.hide();
+                    refreshReviewCompaniesModal();
+                    loadEscritorios();
+                }
+            })
+            .catch(() => showToast('Não foi possível reatribuir os contribuintes.'))
+            .finally(() => {
+                button.classList.remove('btn-loading');
+                button.disabled = false;
+            });
+    });
+
     if (canManageEscritorios) {
         escritorioModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('escritorioModal'));
 
@@ -654,6 +903,22 @@ $canManage = in_array('tenant.escritorios.manage', $permissionList, true);
                     number: '#number',
                     district: '#district',
                     complement: '#complement',
+                    phone: '#contactsTableBody tr:first-child [data-contact="phone"]',
+                    email: '#contactsTableBody tr:first-child [data-contact="email"]',
+                },
+                onFetched: (data, metadata) => {
+                    const firstRow = contactsTableBody.querySelector('tr:first-child');
+                    const hasContact = firstRow && (
+                        firstRow.querySelector('[data-contact="email"]')?.value.trim()
+                        || firstRow.querySelector('[data-contact="phone"]')?.value.trim()
+                    );
+                    if (hasContact && !contactsTableBody.querySelector('input[name="primary_contact"]:checked')) {
+                        const primary = firstRow.querySelector('input[name="primary_contact"]');
+                        if (primary) primary.checked = true;
+                    }
+                    if (metadata && metadata.warnings && metadata.warnings.length) {
+                        showToast(metadata.warnings[0]);
+                    }
                 },
             });
         }
@@ -794,11 +1059,36 @@ $canManage = in_array('tenant.escritorios.manage', $permissionList, true);
                         loadEscritorios();
                     }
                 })
-                .catch(() => showToast('Não foi possível excluir o escritório.'));
+                .catch(() => showToast('Não foi possível arquivar o escritório.'));
+            return;
+        }
+
+        if (button.dataset.action === 'review-companies') {
+            openReviewCompaniesModal(id);
         }
     });
 
     escritoriosListSearch?.addEventListener('input', () => {
+        renderEscritorios();
+        escritoriosTablePager?.setPage(1);
+    });
+
+    escritoriosLegacyImportFilter?.addEventListener('change', () => {
+        renderEscritorios();
+        escritoriosTablePager?.setPage(1);
+    });
+
+    escritoriosStatusFilter?.addEventListener('change', () => {
+        renderEscritorios();
+        escritoriosTablePager?.setPage(1);
+    });
+
+    escritoriosFlagFilter?.addEventListener('change', () => {
+        const flagActive = escritoriosFlagFilter.value !== '';
+        if (escritoriosStatusFilter) {
+            escritoriosStatusFilter.disabled = flagActive;
+            escritoriosStatusFilter.title = flagActive ? 'Ignorado enquanto uma flag estiver selecionada — a flag já define o status.' : '';
+        }
         renderEscritorios();
         escritoriosTablePager?.setPage(1);
     });

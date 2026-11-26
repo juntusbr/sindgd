@@ -45,7 +45,8 @@ final class BBApiProvider implements BankingProvider
     /** @param array<string, mixed> $credentials Row from bank_api_credentials */
     public function __construct(array $credentials)
     {
-        $this->credentials = $credentials;
+        $this->credentials = (new ProviderCertificateResolver())
+            ->applyPartnerFallback($credentials, BankProviderRegistry::PROVIDER_BB_API);
         $this->credService = new CredentialService();
         $this->apiLogger   = new ApiLogger();
     }
@@ -348,7 +349,7 @@ final class BBApiProvider implements BankingProvider
 
         // BB usa Basic Auth no header, não form params
         $basicAuth = base64_encode("{$clientId}:{$clientSecret}");
-        $client    = new Client(['timeout' => 10]);
+        $client    = new Client($this->withCertificateOptions(['timeout' => 10]));
 
         try {
             $response = $client->post($this->authUrl(), [
@@ -429,11 +430,15 @@ final class BBApiProvider implements BankingProvider
 
     private function buildHttpClient(): Client
     {
-        $options = [
+        return new Client($this->withCertificateOptions([
             'base_uri' => $this->apiBase(),
             'timeout'  => 30,
-        ];
+        ]));
+    }
 
+    /** @param array<string, mixed> $options @return array<string, mixed> */
+    private function withCertificateOptions(array $options): array
+    {
         $certPath = (string) ($this->credentials['certificate_path'] ?? '');
         if ($certPath !== '') {
             $basePath = dirname(__DIR__, 2) . '/storage/';
@@ -448,7 +453,7 @@ final class BBApiProvider implements BankingProvider
             }
         }
 
-        return new Client($options);
+        return $options;
     }
 
     /** @param array<string, mixed> $account @param array<string, mixed> $boleto @return array<string, mixed> */

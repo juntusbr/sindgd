@@ -217,6 +217,7 @@ final class BankReconciliationService
                  FROM boletos
                  WHERE tenant_id = :tenant_id AND bank_account_id = :bank_account_id
                    AND {$field} IS NOT NULL AND {$field} <> ''
+                   AND deleted_at IS NULL
                    AND status IN ('open', 'partial')
                  LIMIT 500"
             );
@@ -243,6 +244,7 @@ final class BankReconciliationService
              FROM boletos
              WHERE tenant_id = :tenant_id
                AND bank_account_id = :bank_account_id
+               AND deleted_at IS NULL
                AND status IN ("open", "partial")
                AND ABS(GREATEST(COALESCE(total_due_amount, amount_original), amount_original) - COALESCE(amount_paid, 0) - :amount) <= 1.00
                AND due_date BETWEEN DATE_SUB(:posted_at_from, INTERVAL 90 DAY) AND DATE_ADD(:posted_at_to, INTERVAL 15 DAY)
@@ -270,7 +272,7 @@ final class BankReconciliationService
     private function applyPayment(int $tenantId, int $boletoId, float $amount, string $paidAt): void
     {
         $stmt = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, amount_original, amount_paid, total_due_amount, status
+            'SELECT id, amount_original, amount_paid, total_due_amount, status, deleted_at
              FROM boletos
              WHERE id = :id AND tenant_id = :tenant_id
              LIMIT 1 FOR UPDATE'
@@ -278,7 +280,10 @@ final class BankReconciliationService
         $stmt->execute(['id' => $boletoId, 'tenant_id' => $tenantId]);
         $boleto = $stmt->fetch(PDO::FETCH_ASSOC);
 
-        if ($boleto === false || !in_array((string) $boleto['status'], ['open', 'partial'], true)) {
+        $removedFromPlatform = $boleto !== false
+            && ($boleto['deleted_at'] ?? null) !== null
+            && (string) $boleto['deleted_at'] !== '';
+        if ($boleto === false || $removedFromPlatform || !in_array((string) $boleto['status'], ['open', 'partial'], true)) {
             throw new \InvalidArgumentException('Boleto não permite baixa por conciliação.');
         }
 
@@ -289,9 +294,10 @@ final class BankReconciliationService
         Database::getInstance()->getConnection()->prepare(
             'UPDATE boletos
              SET amount_paid = :amount_paid, paid_at = :paid_at, status = :status,
+                 bank_fee = COALESCE(NULLIF(boletos.bank_fee, 0), (SELECT boleto_fee FROM bank_accounts ba WHERE ba.id = boletos.bank_account_id AND ba.tenant_id = boletos.tenant_id LIMIT 1)),
                  payment_source = "bank_reconciliation",
                  payment_notes = "Baixa aplicada por conciliação automática de extrato"
-             WHERE id = :id AND tenant_id = :tenant_id'
+             WHERE id = :id AND tenant_id = :tenant_id AND deleted_at IS NULL'
         )->execute([
             'amount_paid' => $paid,
             'paid_at' => $paidAt,
@@ -367,6 +373,7 @@ final class BankReconciliationService
         $stmt = Database::getInstance()->getConnection()->prepare(
             'SELECT COUNT(*) FROM boletos
              WHERE id = :id AND tenant_id = :tenant_id AND bank_account_id = :bank_account_id
+               AND deleted_at IS NULL
                AND status IN ("open", "partial")'
         );
         $stmt->execute(['id' => $boletoId, 'tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId]);

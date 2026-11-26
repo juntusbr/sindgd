@@ -372,6 +372,7 @@ final class DatabaseSeeder
             Permissions::TENANT_MAILING_EXPORT => ['name' => 'Exportar mala direta e imprimir etiquetas', 'scope' => 'tenant', 'is_assignable' => 1],
             Permissions::TENANT_MAILING_EMAIL => ['name' => 'Gerenciar campanhas de e-mail da mala direta', 'scope' => 'tenant', 'is_assignable' => 1],
             Permissions::TENANT_CONFIGURACOES_API_BANKING => ['name' => 'Configurar integrações bancárias via API', 'scope' => 'tenant', 'is_assignable' => 1],
+            Permissions::TENANT_CONFIGURACOES_API_SINDG_CERTIFICATES => ['name' => 'Configurar integração com o sistema de certificados', 'scope' => 'tenant', 'is_assignable' => 1],
             Permissions::TENANT_CSV_IMPORT => ['name' => 'Importar e exportar CSV operacional', 'scope' => 'tenant', 'is_assignable' => 1],
             Permissions::TENANT_AUDIT_VIEW => ['name' => 'Visualizar auditoria do sindicato', 'scope' => 'tenant', 'is_assignable' => 1],
             Permissions::TENANT_AUDIT_EXPORT => ['name' => 'Exportar auditoria do sindicato', 'scope' => 'tenant', 'is_assignable' => 1],
@@ -460,6 +461,7 @@ final class DatabaseSeeder
                 Permissions::TENANT_MAILING_EXPORT,
                 Permissions::TENANT_MAILING_EMAIL,
                 Permissions::TENANT_CONFIGURACOES_API_BANKING,
+                Permissions::TENANT_CONFIGURACOES_API_SINDG_CERTIFICATES,
                 Permissions::TENANT_CSV_IMPORT,
             ],
             Roles::OPERADOR_SINDICATO => [

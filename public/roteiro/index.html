@@ -220,7 +220,7 @@
         <main>
             <div class="doc-meta">
                 <span><strong>Fonte:</strong> docs/test/2026-05-25_roteiro-homologacao-funcionalidades.md</span>
-                <span><strong>Gerado em:</strong> 10/06/2026 22:56</span>
+                <span><strong>Gerado em:</strong> 07/07/2026 21:10</span>
                 <span><strong>Uso:</strong> QA manual, homologacao e impressao/PDF</span>
             </div>
             <h1 id="roteiro-de-testes-e-homologacao-de-funcionalidades-sindg">Roteiro de Testes e Homologação de Funcionalidades — SindG</h1>
@@ -331,7 +331,7 @@
 <li>O provider é travado por FEBRABAN:</li>
 <li><code>001</code> usa <code>bb_api</code>;</li>
 <li><code>756</code> usa <code>sicoob_api</code>;</li>
-<li><code>104</code> seguirá <code>caixa_sigcb</code> quando implementado/homologado.</li>
+<li><code>104</code> usa <code>caixa_sigcb</code> apenas para boleto Caixa comum; Guias de Contribuição Sindical Urbana usam a configuração SITCS da conta Caixa.</li>
 <li>Erros bancários devem aparecer como mensagens operacionais amigáveis, com payload técnico apenas em logs mascarados.</li>
 <li>A homologação fina em produção depende de credenciais reais, convênio liberado, escopos/produtos autorizados pelo banco e, quando exigido, certificado válido.</li>
 </ul>
@@ -430,7 +430,8 @@
 </ol>
 <ul>
 <li><strong>sandbox Sicoob:</strong> a página de sandbox fornece <code>client_id</code> e <code>access_token</code> Bearer; no SindG, o Bearer entra como token estático (<code>token_type = static</code>);</li>
-<li><strong>produção/homologação formal:</strong> credenciais/certificado conforme liberação da cooperativa e manual vigente.</li>
+<li><strong>produção/homologação formal por cooperado:</strong> credenciais com Client ID e certificado digital A1 ICP-Brasil vinculado ao cooperado;</li>
+<li><strong>parceria homologada SHZ/SindG com Sicoob:</strong> caminho futuro em roadmap; pode dispensar certificado digital do cliente, mas depende de parceria/homologação formal.</li>
 </ul>
 <ol>
 <li>Confirmar com a cooperativa/gerente:</li>
@@ -452,7 +453,7 @@
 <li><code>client_id</code> exibido pelo sandbox Sicoob;</li>
 <li>tipo de token <code>static</code>;</li>
 <li><code>access_token</code> Bearer no campo próprio de token estático;</li>
-<li>certificado, quando exigido pelo ambiente/produto;</li>
+<li>certificado A1 do cooperado, quando a homologação formal seguir o modelo padrão por certificado da entidade;</li>
 <li>webhook secret, quando validar webhooks.</li>
 </ul>
 <ol>
@@ -461,13 +462,15 @@
 <p><strong>Checklist de preenchimento no SindG:</strong></p>
 <div class="table-wrap"><table>
 <thead><tr><th>Campo no SindG</th><th>Origem</th><th>Observação de QA</th></tr></thead>
-<tbody><tr><td>Provider</td><td>SindG</td><td>Deve ser <code>sicoob_api</code> para banco FEBRABAN <code>756</code>.</td></tr><tr><td>Ambiente</td><td>SindG</td><td>Usar <code>sandbox</code> para testes com token estático e <code>production</code> apenas com cooperativa/conta reais liberadas.</td></tr><tr><td>Client ID</td><td>Portal sandbox Sicoob</td><td>Usar o <code>client_id</code> exibido em <code>https://developers.sicoob.com.br/portal/sandbox</code>.</td></tr><tr><td>Tipo de token</td><td>SindG</td><td>No sandbox Sicoob deve ser <code>static</code>, não OAuth2.</td></tr><tr><td>Token estático</td><td>Portal sandbox Sicoob</td><td>Colar o <code>access_token</code> Bearer de sandbox. Deve ficar criptografado no SindG; não expor em prints.</td></tr><tr><td>Client Secret</td><td>Produção/homologação formal, quando aplicável</td><td>Não é o padrão do sandbox Sicoob usado no QA; usar somente se o banco liberar esse fluxo para o ambiente.</td></tr><tr><td>Certificado</td><td>Cooperativa/Sicoob</td><td>Usado apenas quando o produto/ambiente exigir.</td></tr><tr><td>Webhook Secret</td><td>SindG/Sicoob</td><td>Usado para validar eventos de baixa/webhook quando o teste envolver notificação bancária.</td></tr><tr><td>Produtos liberados</td><td>Portal Sicoob/cooperativa</td><td>Cobrança, Conta Corrente/Extrato e Pix/Bolepix podem ter liberações separadas.</td></tr></tbody>
+<tbody><tr><td>Provider</td><td>SindG</td><td>Deve ser <code>sicoob_api</code> para banco FEBRABAN <code>756</code>.</td></tr><tr><td>Ambiente</td><td>SindG</td><td>Usar <code>sandbox</code> para testes com token estático e <code>production</code> apenas com cooperativa/conta reais liberadas.</td></tr><tr><td>Client ID</td><td>Portal sandbox Sicoob</td><td>Usar o <code>client_id</code> exibido em <code>https://developers.sicoob.com.br/portal/sandbox</code>.</td></tr><tr><td>Tipo de token</td><td>SindG</td><td>No sandbox Sicoob deve ser <code>static</code>, não OAuth2.</td></tr><tr><td>Token estático</td><td>Portal sandbox Sicoob</td><td>Colar o <code>access_token</code> Bearer de sandbox. Deve ficar criptografado no SindG; não expor em prints.</td></tr><tr><td>Client Secret</td><td>Produção/homologação formal, quando aplicável</td><td>Não é o padrão do sandbox Sicoob usado no QA; usar somente se o banco liberar esse fluxo para o ambiente.</td></tr><tr><td>Certificado</td><td>Cooperativa/Sicoob</td><td>No modelo padrão por cooperado, usar certificado A1 ICP-Brasil e-CNPJ/e-CPF vinculado ao cliente. No modelo futuro de parceiro homologado, pode não ser necessário para o tenant.</td></tr><tr><td>Webhook Secret</td><td>SindG/Sicoob</td><td>Usado para validar eventos de baixa/webhook quando o teste envolver notificação bancária.</td></tr><tr><td>Produtos liberados</td><td>Portal Sicoob/cooperativa</td><td>Cobrança, Conta Corrente/Extrato e Pix/Bolepix podem ter liberações separadas.</td></tr></tbody>
 </table></div>
 
 <p><strong>Cuidados específicos do Sicoob:</strong></p>
 <ul>
 <li>Para o sandbox Sicoob usado no SindG, acessar a rota <code>/portal/sandbox</code>, copiar o <code>client_id</code> e colar o <code>access_token</code> Bearer como token estático. Não configurar OAuth2 para esse fluxo.</li>
 <li>Para criar aplicação no portal, o Sicoob informa que é necessário possuir conta no Sicoob, selecionar APIs e gerar credencial quando o ambiente/produto exigir.</li>
+<li>A documentação de padrões de segurança Sicoob informa que APIs com fluxo <code>client_credentials</code> usam Client ID e certificado digital para proteção/autenticação no modelo do cooperado.</li>
+<li>Orientação operacional do TI Sicoob 4493: a parceria homologada SHZ/SindG não é obrigatória, mas pode dispensar certificado digital do cliente. Esse modelo não faz parte do QA atual.</li>
 <li>Aplicativos PJ podem exigir autorização posterior pelos responsáveis da conta.</li>
 <li>O sandbox pode retornar dados placeholder ou limitações próprias; o QA deve validar contrato, persistência e mensagem amigável, não saldo real.</li>
 <li>Bolepix/QR Code Pix pode depender de habilitação do produto Pix na cooperativa.</li>
@@ -1669,7 +1672,7 @@
 </ol>
 <ul>
 <li>Gestão de Boletos;</li>
-<li>Contingência CNAB, quando houver permissão.</li>
+<li>Guias Caixa, quando houver conta Caixa SITCS/permissão.</li>
 </ul>
 <ol>
 <li>Abrir o modal <strong>Ajuda</strong>.</li>
@@ -1677,8 +1680,8 @@
 <p><strong>Resultado Esperado:</strong></p>
 <ul>
 <li>A aba <strong>Gestão de Boletos</strong> deve ser a rotina principal diária.</li>
-<li><strong>Contingência CNAB</strong> deve ficar separada como fallback operacional, não misturada com API.</li>
-<li>A ajuda deve explicar geração, baixa, 2ª via, envio por e-mail, sincronização API e CNAB.</li>
+<li><strong>Guias Caixa</strong> deve ficar separada do fluxo Sicoob/API e usar linguagem de guias SITCS.</li>
+<li>A ajuda deve explicar geração, baixa, 2ª via, envio por e-mail, sincronização API e Guias Caixa/SITCS.</li>
 <li>O modal deve usar padrão visual global, com blur/sombra e sem <code>window.alert()</code>.</li>
 </ul>
 <h4 id="11-3-filtros-e-tabela-principal">11.3. Filtros e Tabela Principal</h4>
@@ -1795,7 +1798,7 @@
 <h4 id="11-6-acoes-da-tabela">11.6. Ações da Tabela</h4>
 <div class="table-wrap"><table>
 <thead><tr><th>Ação</th><th>Elegibilidade</th><th>Resultado Esperado</th></tr></thead>
-<tbody><tr><td>Imprimir / 2ª via</td><td>Boletos <code>open</code> ou <code>partial</code></td><td>Abre modal de preview e página HTML imprimível.</td></tr><tr><td>Baixa manual</td><td>Boletos não pagos/cancelados e usuário com permissão</td><td>Abre modal de baixa, calcula encargos e audita.</td></tr><tr><td>Cancelar</td><td>Boleto <code>open</code> e usuário com permissão</td><td>Abre modal de status/justificativa.</td></tr><tr><td>Reabrir</td><td>Boleto <code>cancelled</code> e usuário com permissão</td><td>Reabre conforme regra, com auditoria.</td></tr><tr><td>Alterar vencimento</td><td>Boleto <code>open</code> registrado via API</td><td>Abre modal, envia alteração ao banco e atualiza local em caso de sucesso.</td></tr><tr><td>Sincronizar status</td><td>Boleto <code>open</code> ou <code>partial</code> registrado via API</td><td>Consulta banco e atualiza status quando aplicável.</td></tr><tr><td>Enviar por e-mail</td><td>Boletos <code>open</code> ou <code>partial</code>, permissão <code>tenant.boletos.email</code> e SMTP habilitado</td><td>Abre modal com destinatário, assunto e mensagem pré-preenchidos.</td></tr></tbody>
+<tbody><tr><td>Imprimir / 2ª via</td><td>Boletos <code>open</code> ou <code>partial</code></td><td>Abre modal de preview e página HTML imprimível.</td></tr><tr><td>Baixa manual</td><td>Boletos não pagos/cancelados e usuário com permissão</td><td>Abre modal de baixa, calcula encargos e audita.</td></tr><tr><td>Cancelar</td><td>Boleto <code>open</code> e usuário com permissão</td><td>Em boleto API, envia cancelamento ao banco primeiro e só atualiza local após sucesso.</td></tr><tr><td>Reabrir</td><td>Boleto <code>cancelled</code> local e usuário com permissão</td><td>Permitido apenas quando não for boleto registrado via API; boleto API deve permanecer bloqueado para não divergir do banco.</td></tr><tr><td>Alterar vencimento</td><td>Boleto <code>open</code> registrado via API</td><td>Abre modal, envia alteração ao banco e atualiza local em caso de sucesso.</td></tr><tr><td>Sincronizar status</td><td>Boleto <code>open</code> ou <code>partial</code> registrado via API</td><td>Consulta banco e atualiza status quando aplicável.</td></tr><tr><td>Enviar por e-mail</td><td>Boletos <code>open</code> ou <code>partial</code>, permissão <code>tenant.boletos.email</code> e SMTP habilitado</td><td>Abre modal com destinatário, assunto e mensagem pré-preenchidos.</td></tr></tbody>
 </table></div>
 
 <h4 id="11-7-segunda-via-impressao-e-download-operacional">11.7. Segunda Via, Impressão e Download Operacional</h4>
@@ -1814,7 +1817,7 @@
 <li>Preview não deve persistir encargos no boleto; persistência ocorre em baixa, retorno ou webhook.</li>
 <li>Impressão deve abrir em página própria.</li>
 <li>Código de barras e linha digitável devem aparecer quando existirem dados bancários.</li>
-<li>Bolepix deve exibir QR Code/copia-e-cola quando disponível.</li>
+<li>Bolepix deve exibir QR Code/copia-e-cola quando disponível, inclusive quando o banco devolver apenas payload EMV texto.</li>
 <li>Boleto <code>paid</code> ou <code>cancelled</code> deve bloquear segunda via atualizada com toast amigável.</li>
 <li>A página impressa não deve exibir cabeçalho/rodapé visual do sistema.</li>
 </ul>
@@ -2000,6 +2003,7 @@
 <li>Falhas devem ficar visíveis para saneamento/reenvio operacional.</li>
 </ul>
 <h4 id="11-15-contingencia-cnab-remessas">11.15. Contingência CNAB: Remessas</h4>
+<blockquote><p>Fluxo legado. No operacional atual, Sicoob é API-only e Caixa usa a aba <strong>Guias Caixa</strong> para SITCS.</p></blockquote>
 <p><strong>Ações:</strong></p>
 <ol>
 <li>Abrir aba <strong>Contingência CNAB</strong>.</li>
@@ -2019,6 +2023,7 @@
 <li>Remessa não deve baixar boleto automaticamente.</li>
 </ul>
 <h4 id="11-16-contingencia-cnab-instrucoes-bancarias">11.16. Contingência CNAB: Instruções Bancárias</h4>
+<blockquote><p>Fluxo legado. Cancelamento e alteração de vencimento de boleto API devem ser enviados ao banco por API; não por instrução CNAB.</p></blockquote>
 <p><strong>Ações:</strong></p>
 <ol>
 <li>Selecionar conta com boletos remetidos.</li>
@@ -2035,6 +2040,7 @@
 <li>Histórico deve mostrar lote, status, quantidade e arquivo.</li>
 </ul>
 <h4 id="11-17-contingencia-cnab-retornos-e-conciliacao">11.17. Contingência CNAB: Retornos e Conciliação</h4>
+<blockquote><p>Fluxo legado para CNAB genérico. Para Caixa SITCS, usar LOG de pré-crítica/processamento e D+1/Banco de Guias na aba <strong>Guias Caixa</strong>.</p></blockquote>
 <p><strong>Ações:</strong></p>
 <ol>
 <li>Fazer upload de arquivo de retorno válido.</li>
@@ -2053,7 +2059,26 @@
 <li>Boleto pago/cancelado deve ser rejeitado para aplicação de baixa.</li>
 <li>Resolução deve atualizar lista e audit logs sem reload.</li>
 </ul>
-<h4 id="11-18-bolepix">11.18. Bolepix</h4>
+<h4 id="11-18-caixa-sitcs-guias-de-contribuicao-sindical-urbana">11.18. Caixa SITCS: Guias de Contribuição Sindical Urbana</h4>
+<p><strong>Ações:</strong></p>
+<ol>
+<li>Em <strong>Cadastros Base &gt; Contas</strong>, selecionar banco Caixa <code>104</code>.</li>
+<li>Habilitar a seção <strong>Guias SITCS</strong> e preencher tipo de entidade, código sindical de 5 dígitos e regra de pagamento divergente.</li>
+<li>Em <strong>Boletos &gt; Guias Caixa</strong>, gerar lote para a conta Caixa SITCS.</li>
+<li>Confirmar que o arquivo gerado é transmitido manualmente pelo operador no Conexão Caixa/SM-EDI, por exemplo pela pasta operacional de remessa do ambiente Caixa.</li>
+<li>Importar o <strong>LOG/retorno real de pré-crítica SITCS</strong> quando disponível; não usar arquivo <code>.RET</code> que seja apenas espelho da remessa.</li>
+<li>Importar o retorno D+1/banco de guias quando disponível.</li>
+</ol>
+<p><strong>Resultado Esperado:</strong></p>
+<ul>
+<li>Caixa 104 sem <strong>Guias SITCS</strong> habilitado não deve aparecer/operar como SITCS.</li>
+<li>Remessa SITCS deve usar linguagem de guia, não “boleto Caixa comum”.</li>
+<li>LOG de pré-crítica deve registrar aceites e rejeições sem aplicar baixa financeira.</li>
+<li>Se a Caixa não disponibilizar pré-crítica/processamento, o SindG não deve marcar a guia como aceita por inferência.</li>
+<li>Retorno D+1/banco de guias deve aplicar liquidação via retorno bancário.</li>
+<li>A ajuda da página deve deixar claro que o SindG não automatiza o Conexão SITCS nesta fase.</li>
+</ul>
+<h4 id="11-19-bolepix">11.19. Bolepix</h4>
 <p><strong>Ações:</strong></p>
 <ol>
 <li>Gerar boleto em conta com Bolepix habilitado.</li>
@@ -2406,7 +2431,7 @@
 <h4 id="14-1-permissoes-por-perfil">14.1. Permissões Por Perfil</h4>
 <p><strong>Ações:</strong></p>
 <ol>
-<li>Acessar <strong>Financeiro &gt; Relatórios</strong> como Admin Sindicato.</li>
+<li>Acessar <strong>Relatórios</strong> como Admin Sindicato.</li>
 <li>Repetir como Operador Sindicato.</li>
 <li>Tentar acesso direto em <code>/app/relatorios/</code> e <code>/api/relatorios/*</code> com usuário sem permissão.</li>
 </ol>
@@ -2430,6 +2455,7 @@
 <li>Ajuda deve explicar que <strong>Relatórios</strong> é área gerencial/formal.</li>
 <li>Deve diferenciar Relatórios de <strong>Arrecadação</strong>, que é painel operacional.</li>
 <li>Deve orientar uso de filtros principais, filtros avançados, chips, impressão e CSV.</li>
+<li>Deve explicar que os filtros avançados mudam conforme o relatório selecionado, evitando opções que não se aplicam ao modelo atual.</li>
 <li>Deve citar os modelos equivalentes ao legado:</li>
 <li>Listagens;</li>
 <li>Resumos;</li>
@@ -2448,7 +2474,7 @@
 </ol>
 <p><strong>Resultado Esperado:</strong></p>
 <ul>
-<li>Filtros principais devem ficar sempre visíveis.</li>
+<li>Filtros principais devem ficar visíveis apenas quando fizerem sentido para o relatório escolhido.</li>
 <li>Exercício deve seguir o padrão de busca quando houver lista longa.</li>
 <li>O resultado deve atualizar cards e tabela sem reload.</li>
 <li>O relatório selecionado deve direcionar a aba correta:</li>
@@ -2481,6 +2507,7 @@
 <p><strong>Resultado Esperado:</strong></p>
 <ul>
 <li>Filtros avançados devem ficar recolhidos por padrão.</li>
+<li>A lista de filtros avançados deve ser contextual: por exemplo, relatório <strong>Escritórios</strong> não deve exibir modelo financeiro, tipo de contribuição, vencimento ou contribuinte.</li>
 <li>Filtros devem ser cumulativos.</li>
 <li>Chips devem mostrar claramente o que está aplicado antes de imprimir/exportar.</li>
 <li>Limpar deve remover filtros e recalcular.</li>
@@ -2588,6 +2615,22 @@
 <h4 id="14-10-relatorios-cadastrais">14.10. Relatórios Cadastrais</h4>
 <p><strong>Ações:</strong></p>
 <ol>
+<li>Selecionar <strong>Resumo cadastral</strong>.</li>
+<li>Testar modelos de resumo:</li>
+</ol>
+<ul>
+<li>Geral;</li>
+<li>Cidade;</li>
+<li>CNAE;</li>
+<li>Escritório;</li>
+<li>Porte;</li>
+<li>Regime;</li>
+<li>Município / Atividade;</li>
+<li>Município / Escritório;</li>
+<li>Mês de cadastro;</li>
+<li>Status cadastral.</li>
+</ul>
+<ol>
 <li>Selecionar <strong>Contribuintes</strong>.</li>
 <li>Testar <strong>Modelo da listagem</strong>:</li>
 </ol>
@@ -2604,13 +2647,25 @@
 </ul>
 <ol>
 <li>Selecionar <strong>Escritórios</strong>.</li>
+<li>No relatório <strong>Escritórios</strong>, aplicar separadamente:</li>
+</ol>
+<ul>
+<li><strong>Cidade do contribuinte</strong> para listar escritórios que possuem carteira naquela cidade/base;</li>
+<li><strong>Cidade do escritório</strong> para listar escritórios cujo endereço cadastrado está naquela cidade/UF.</li>
+</ul>
+<ol>
+<li>Ainda em <strong>Escritórios</strong>, combinar Cidade do contribuinte + Cidade do escritório e repetir com CNAE, regime, porte, REPIS e mala direta.</li>
 <li>Selecionar <strong>Cadastros Base</strong>.</li>
 </ol>
 <p><strong>Resultado Esperado:</strong></p>
 <ul>
+<li>Resumo cadastral deve mostrar quantidades de contribuintes por agrupamento, sem depender de boleto emitido.</li>
 <li>Listagens devem corresponder aos modelos do legado.</li>
 <li>Contribuintes cancelados/inativos só devem aparecer quando modelo/filtro pedir.</li>
 <li>Escritórios devem listar dados cadastrais sem expor senha/credenciais.</li>
+<li>Em <strong>Escritórios</strong>, o filtro <strong>Cidade do contribuinte</strong> deve considerar <code>companies.city_id</code> dos contribuintes vinculados e afetar a contagem da carteira.</li>
+<li>Em <strong>Escritórios</strong>, o filtro <strong>Cidade do escritório</strong> deve considerar <code>accountants.city/uf</code>, sem ser confundido com a cidade/base dos contribuintes.</li>
+<li>Exportação CSV e impressão do relatório de escritórios devem respeitar os mesmos filtros aplicados na tela.</li>
 <li>Cadastros Base deve resumir cidades, CNAEs, regimes, portes, bancos, agências, contas, feriados e tipos quando aplicável.</li>
 </ul>
 <h4 id="14-11-protocolos-repis">14.11. Protocolos REPIS</h4>
@@ -2660,7 +2715,7 @@
 <h4 id="14-14-matriz-de-relatorios">14.14. Matriz de Relatórios</h4>
 <div class="table-wrap"><table>
 <thead><tr><th>Relatório</th><th>Aba Esperada</th><th>Uso Principal</th></tr></thead>
-<tbody><tr><td>Extrato financeiro</td><td>Financeiro</td><td>Listagem analítica de boletos e totais.</td></tr><tr><td>Contribuições pagas</td><td>Financeiro</td><td>Pagamentos recebidos e agrupamentos de pagas.</td></tr><tr><td>Contribuições em aberto</td><td>Financeiro</td><td>Saldos abertos/vencidos por modelo.</td></tr><tr><td>Inadimplência</td><td>Financeiro</td><td>Cobrança e acompanhamento de vencidos.</td></tr><tr><td>Resumos / Consolidação</td><td>Financeiro</td><td>Resumos por tipo, cidade, CNAE, escritório, porte e regime.</td></tr><tr><td>Contribuintes</td><td>Cadastral</td><td>Listagens cadastrais equivalentes ao legado.</td></tr><tr><td>Escritórios</td><td>Cadastral</td><td>Lista de escritórios contábeis.</td></tr><tr><td>Cadastros Base</td><td>Cadastral</td><td>Resumo de bases operacionais.</td></tr><tr><td>Protocolos REPIS</td><td>Cadastral/Conformidade</td><td>Acompanhamento de protocolos REPIS.</td></tr></tbody>
+<tbody><tr><td>Extrato financeiro</td><td>Financeiro</td><td>Listagem analítica de boletos e totais.</td></tr><tr><td>Contribuições pagas</td><td>Financeiro</td><td>Pagamentos recebidos e agrupamentos de pagas.</td></tr><tr><td>Contribuições em aberto</td><td>Financeiro</td><td>Saldos abertos/vencidos por modelo.</td></tr><tr><td>Inadimplência</td><td>Financeiro</td><td>Cobrança e acompanhamento de vencidos.</td></tr><tr><td>Resumos / Consolidação</td><td>Financeiro</td><td>Resumos por tipo, cidade, CNAE, escritório, porte e regime.</td></tr><tr><td>Resumo cadastral</td><td>Cadastral</td><td>Quantidades de contribuintes por cidade, CNAE, escritório, porte, regime, cadastro e status.</td></tr><tr><td>Contribuintes</td><td>Cadastral</td><td>Listagens cadastrais equivalentes ao legado.</td></tr><tr><td>Escritórios</td><td>Cadastral</td><td>Lista de escritórios contábeis.</td></tr><tr><td>Cadastros Base</td><td>Cadastral</td><td>Resumo de bases operacionais.</td></tr><tr><td>Protocolos REPIS</td><td>Cadastral/Conformidade</td><td>Acompanhamento de protocolos REPIS.</td></tr></tbody>
 </table></div>
 
 <p>---</p>
@@ -3555,7 +3610,7 @@
 <p><strong>Resultado Esperado:</strong></p>
 <ul>
 <li>O sistema deve impedir combinação incoerente, como conta FEBRABAN <code>756</code> usando provider BB.</li>
-<li>Sicoob deve usar provider Sicoob; BB deve usar provider BB; Caixa SIGCB deve seguir trilho Caixa quando implementado.</li>
+<li>Sicoob deve usar provider Sicoob; BB deve usar provider BB; Caixa SIGCB deve ficar separado de Caixa SITCS.</li>
 <li>Credenciais bancárias ficam fora de Cadastros Base; conta guarda parâmetros do contrato bancário.</li>
 <li>Erros bancários devem usar mensagens amigáveis e logs mascarados.</li>
 <li>Logo bancária continua global da SHZ e deriva do FEBRABAN; o tenant não deve editar logo de banco nesta aba.</li>
@@ -3602,9 +3657,10 @@
 <li>Alterar a conta vinculada a um Tipo de Contribuição só deve afetar novas emissões; boletos já emitidos preservam a conta histórica usada na geração.</li>
 </ul>
 <h5 id="18-8-8-cnab-e-contingencia">18.8.8. CNAB e Contingência</h5>
+<blockquote><p>Fluxo legado. Para o estado atual do produto, validar Sicoob por API e Caixa SITCS pela aba <strong>Guias Caixa</strong>.</p></blockquote>
 <p><strong>Ações:</strong></p>
 <ol>
-<li>Abrir <strong>Boletos &gt; Contingência CNAB</strong>.</li>
+<li>Para fluxo atual, abrir <strong>Boletos &gt; Guias Caixa</strong>; validar a aba antiga de CNAB apenas em ambiente legado/controlado.</li>
 <li>Selecionar conta configurada.</li>
 <li>Tentar gerar remessa.</li>
 <li>Tentar gerar instrução bancária.</li>
@@ -3708,6 +3764,8 @@
 <p><strong>Ações:</strong></p>
 <ol>
 <li>Acessar <strong>Cadastros &gt; Importação CSV</strong>.</li>
+<li>Baixar modelos simples, completos, <strong>Contribuintes - legado</strong> e <strong>Escritórios - legado/certificados</strong>.</li>
+<li>Clicar em <strong>Ver colunas esperadas</strong> e conferir se o helper mostra os cabeçalhos aceitos.</li>
 <li>Validar upload de arquivo de teste.</li>
 <li>Confirmar preview/saneamento antes de aplicar.</li>
 <li>Verificar mensagens de erro para colunas ausentes ou dados inválidos.</li>
@@ -3718,6 +3776,11 @@
 <li>Erros devem apontar linha/coluna quando possível.</li>
 <li>CPF/CNPJ/e-mail/telefone devem ser tratados conforme política LGPD.</li>
 <li>Dados de outro tenant não devem ser acessíveis.</li>
+<li>O preview deve separar criados, atualizados, rejeitados e pendências/avisos de saneamento.</li>
+<li>O formato legado de contribuintes deve aceitar colunas <code>ATIVO</code>, <code>CODIGO</code>, <code>NOME</code>, <code>CGC</code>, <code>EMAIL1</code>, <code>EMAIL2</code>, <code>EMAIL3</code>, <code>ESCRITORIO</code>, <code>ESCRIT_NOME</code> e <code>TPEMPRESA_DESCRICAO</code>.</li>
+<li><code>CODIGO</code> do contribuinte deve ser preservado em coluna própria, não em observações.</li>
+<li><code>ESCRITORIO</code> deve vincular pelo código legado do escritório quando existir.</li>
+<li>O formato legado/certificados de escritórios deve aceitar <code>codigo</code>, <code>nome</code>, <code>fantasia</code>, <code>email</code>, <code>email2</code>, <code>email3</code>, <code>endereco</code>, <code>bairro</code>, <code>cep</code>, <code>cidade</code>, <code>cidade_nome</code>, <code>uf</code>, <code>fone</code>, <code>fax</code>, <code>responsavel</code>.</li>
 </ul>
 <h4 id="19-2-migracao-legado-cnpj-zerado-invalido-ou-duplicado">19.2. Migração Legado — CNPJ Zerado, Inválido ou Duplicado</h4>
 <p><strong>Contexto:</strong></p>
@@ -3739,22 +3802,38 @@
 </ol>
 <p><strong>Resultado Esperado:</strong></p>
 <ul>
-<li>CNPJ zerado deve ser rejeitado como inválido.</li>
-<li>CNPJ com dígito verificador incorreto deve ser rejeitado.</li>
+<li>CNPJ zerado ou com dígito verificador incorreto, quando único, deve entrar em modo saneamento com aviso e <code>quality_flags</code>.</li>
 <li>CNPJ duplicado dentro do mesmo tenant não deve criar dois contribuintes ativos.</li>
 <li>CNPJ já existente deve ser tratado como atualização do contribuinte existente, quando o fluxo de importação estiver nesse modo.</li>
-<li>Linhas rejeitadas devem permanecer fora da tabela oficial <code>companies</code>.</li>
+<li>Linhas com erro crítico, como CNPJ ausente ou duplicado no arquivo, devem permanecer fora da tabela oficial <code>companies</code>.</li>
 <li>O sistema deve orientar saneamento manual, por exemplo:</li>
 <li>confirmar se o registro era empresa sem CNPJ;</li>
 <li>corrigir o CNPJ real;</li>
 <li>transformar o registro em pessoa física/escritório quando for o caso;</li>
 <li>mesclar duplicidades quando forem a mesma empresa.</li>
-<li>Nenhum registro deve ser importado com CNPJ falso apenas para “vencer” validação.</li>
+<li>Nenhum registro deve ser importado com CNPJ falso gerado apenas para “vencer” validação.</li>
 <li>O relatório de preview deve permitir que o auditor entregue a lista de pendências ao sindicato antes da virada de base.</li>
 </ul>
 <p><strong>Observação de Homologação:</strong></p>
-<p>O SindG usa CNPJ como identificador forte do contribuinte. Ocorrências legadas como <code>00.000.000/0000-00</code> normalmente indicam dado ausente, cadastro provisório ou erro operacional do usuário no sistema antigo. A migração deve preservar a rastreabilidade em relatório de pendências, mas não deve promover esse valor para cadastro oficial válido.</p>
-<h4 id="19-3-repis-gatekeeper">19.3. REPIS Gatekeeper</h4>
+<p>O SindG usa CNPJ como identificador forte do contribuinte. Ocorrências legadas como <code>00.000.000/0000-00</code> normalmente indicam dado ausente, cadastro provisório ou erro operacional do usuário no sistema antigo. A migração deve preservar a rastreabilidade por <code>quality_flags</code> e observações, sem tratar esse valor como documento saneado.</p>
+<h4 id="19-3-exportacao-csv-personalizada">19.3. Exportação CSV Personalizada</h4>
+<p><strong>Ações:</strong></p>
+<ol>
+<li>Acessar <strong>Cadastros &gt; Importação CSV</strong>.</li>
+<li>Na área <strong>Exportar Dados</strong>, selecionar <strong>Contribuintes - completo</strong>.</li>
+<li>Marcar apenas algumas colunas, como <code>Contribuinte</code>, <code>CNPJ</code>, <code>Email Principal</code> e <code>Escritório</code>.</li>
+<li>Baixar CSV.</li>
+<li>Salvar um preset chamado <code>Sistema externo QA</code>.</li>
+<li>Selecionar o preset e baixar novamente.</li>
+</ol>
+<p><strong>Resultado Esperado:</strong></p>
+<ul>
+<li>O CSV deve conter somente as colunas marcadas.</li>
+<li>O preset deve aparecer no select de presets do mesmo tipo.</li>
+<li>O preset deve ser tenant-scoped; outro tenant não deve visualizá-lo.</li>
+<li>A exportação padrão continua funcionando quando nenhum preset/coluna é escolhido.</li>
+</ul>
+<h4 id="19-4-repis-gatekeeper">19.4. REPIS Gatekeeper</h4>
 <p><strong>Ator:</strong> Admin Sindicato e Operador com permissões específicas  </p>
 <p><strong>Tipo:</strong> Conformidade, validação e bloqueio por permissão</p>
 <p><strong>Permissões Envolvidas:</strong></p>
@@ -3885,7 +3964,8 @@
 <ul>
 <li>Sicoob API;</li>
 <li>Banco do Brasil API;</li>
-<li>Caixa WebService SIGCB.</li>
+<li>Caixa WebService SIGCB;</li>
+<li>Caixa Guias SITCS CNAB240 quando exibido no contexto de conta/remessa, não como REST/OAuth.</li>
 </ul>
 <ol>
 <li>Tentar acessar <code>/admin/shz/provider-settings/</code> com usuário <code>admin_sindicato</code> ou <code>operador_sindicato</code>.</li>
@@ -3894,7 +3974,7 @@
 <ul>
 <li>A sidebar SHZ deve estar no mesmo padrão visual da sidebar tenant.</li>
 <li>A tela <strong>Integrações Bancárias — Providers</strong> deve carregar providers, logos globais por FEBRABAN e templates globais.</li>
-<li>Providers globais devem refletir tecnologia real: Caixa não deve ser descrita como REST/OAuth quando o trilho é SIGCB SOAP/XML.</li>
+<li>Providers globais devem refletir tecnologia real: Caixa não deve ser descrita como REST/OAuth quando o trilho é SIGCB SOAP/XML; Guias SITCS devem aparecer como fluxo CNAB/manual da conta Caixa.</li>
 <li>Desabilitar provider deve ocultar a opção para tenants, sem apagar contas ou credenciais já existentes.</li>
 <li>Links externos devem abrir em nova aba com <code>rel=&quot;noopener&quot;</code>.</li>
 <li>URLs vazias devem ser aceitas como ausência de link, não como erro.</li>

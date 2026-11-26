@@ -16,4 +16,4 @@ Adicionar autocomplete de dados cadastrais no wizard de Contribuintes, usando Br
 - QSA, sócios e dados externos não necessários ao cadastro não são armazenados.
 
 ## Atualizações posteriores
-- **2026-05-11** — Validação completa dos dígitos verificadores (base-36, mod-11) implementada via `App\Support\Cnpj`. Aplicada em todos os controllers de entrada de dados e também no `cnpj_lookup.js` (client-side, sem requisição à BrasilAPI para CNPJs com DV inválido). Ver `2026-05-11_cnpj-validacao-unificada.md`.
+- **2026-05-11** — Validação completa dos dígitos verificadores (ASCII menos 48, mod-11) implementada via `App\Support\Cnpj`. Aplicada em todos os controllers de entrada de dados e também no `cnpj_lookup.js` (client-side, sem requisição à BrasilAPI para CNPJs com DV inválido). Ver `2026-05-11_cnpj-validacao-unificada.md`.

@@ -1,0 +1,3 @@
+ALTER TABLE user_2fa_codes
+    ADD COLUMN IF NOT EXISTS attempt_count TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER used_at,
+    ADD COLUMN IF NOT EXISTS attempt_blocked_until TIMESTAMP NULL DEFAULT NULL AFTER attempt_count;

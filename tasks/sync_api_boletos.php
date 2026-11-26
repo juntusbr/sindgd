@@ -17,6 +17,24 @@ declare(strict_types=1);
 define('BASE_PATH', dirname(__DIR__));
 define('APP_PATH',  BASE_PATH . '/app');
 
+// Bootstrap de ambiente — mesmo bug do sindg_certificates_sync.php: sem
+// isso, Database::getInstance() (chamado no construtor de SyncApiBoletos)
+// lança RuntimeException não capturada, porque config/database.php lê
+// getenv() e nada aqui carregava o .env (mesmo padrão já usado em
+// tasks/test_banking_eligibility_safe_generation.php e em public/index.php).
+$_envFile = BASE_PATH . '/.env';
+if (is_file($_envFile)) {
+    $parsed = parse_ini_file($_envFile, false, INI_SCANNER_RAW);
+    if (is_array($parsed)) {
+        foreach ($parsed as $key => $value) {
+            if (getenv((string) $key) === false) {
+                putenv("{$key}={$value}");
+            }
+        }
+    }
+}
+unset($_envFile, $parsed, $key, $value);
+
 $autoload = BASE_PATH . '/vendor/autoload.php';
 if (!is_file($autoload)) {
     fwrite(STDERR, "vendor/autoload.php não encontrado. Execute: composer install\n");

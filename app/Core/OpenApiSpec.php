@@ -23,6 +23,13 @@ use OpenApi\Attributes as OA;
     name: 'PHPSESSID',
     description: 'Sessão PHP autenticada. Faça login em /auth/login/ antes de usar os endpoints.'
 )]
+#[OA\SecurityScheme(
+    securityScheme: 'certificateBearerToken',
+    type: 'http',
+    scheme: 'bearer',
+    description: 'Token técnico do sistema externo de certificados. Gerado, rotacionado e revogado pela SHZ Master '
+        . 'por sindicato (tabela tenant_integration_tokens). Envie Authorization: Bearer {token}. Sujeito a rate limit por token.'
+)]
 #[OA\Tag(name: 'Autenticação', description: 'Login e logout')]
 #[OA\Tag(name: 'Usuários', description: 'Gestão de usuários do tenant e da plataforma')]
 #[OA\Tag(name: 'Contribuintes', description: 'Cadastro de empresas/contribuintes do sindicato')]
@@ -32,6 +39,8 @@ use OpenApi\Attributes as OA;
 #[OA\Tag(name: 'Infraestrutura Bancária', description: 'Bancos, agências e contas bancárias')]
 #[OA\Tag(name: 'Tipos de Contribuição', description: 'Tipos e faixas de contribuição sindical (CCT)')]
 #[OA\Tag(name: 'Configurações Bancárias', description: 'Credenciais de integração bancária (API/CNAB)')]
+#[OA\Tag(name: 'Configurações do Tenant', description: 'Perfil institucional, SMTP, e-mail e template de boleto do sindicato')]
+#[OA\Tag(name: 'Auditoria', description: 'Eventos auditaveis do tenant')]
 #[OA\Tag(name: 'Escritórios', description: 'Escritórios de contabilidade e vínculo com contribuintes')]
 #[OA\Tag(name: 'Relatórios', description: 'Relatórios financeiros e cadastrais exportáveis')]
 #[OA\Tag(name: 'REPIS', description: 'Validação de REPIS — Programa de Regularização de Contribuições Sociais')]
@@ -41,4 +50,5 @@ use OpenApi\Attributes as OA;
 #[OA\Tag(name: 'Importação CSV', description: 'Importação em lote de contribuintes e dados cadastrais')]
 #[OA\Tag(name: 'Webhooks', description: 'Receptores de eventos bancários (BB, Sicoob)')]
 #[OA\Tag(name: 'Admin SHZ', description: 'Administração da plataforma — requer papel super_admin')]
+#[OA\Tag(name: 'Integração Certificados', description: 'API técnica Bearer para o sistema externo de certificados — elegibilidade REPIS e sincronização incremental de contribuintes e escritórios')]
 class OpenApiSpec {}

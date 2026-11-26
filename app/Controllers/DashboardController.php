@@ -15,13 +15,18 @@ use PDO;
 final class DashboardController extends Controller
 {
     #[OA\Get(
-        path: '/api/dashboard',
+        path: '/api/dashboard/stats',
         operationId: 'dashboardStats',
         summary: 'Cards de resumo do dashboard do tenant (boletos, arrecadacao, contribuintes)',
         tags: ['Dashboard'],
         security: [['session' => []]],
         parameters: [
+            new OA\Parameter(name: 'period', in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['year', 'month', 'week'])),
+            new OA\Parameter(name: 'year', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'month', in: 'query', required: false, schema: new OA\Schema(type: 'integer', minimum: 1, maximum: 12)),
+            new OA\Parameter(name: 'date', in: 'query', required: false, schema: new OA\Schema(type: 'string', format: 'date')),
             new OA\Parameter(name: 'exercise_year', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'contribution_type_id', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Dados do dashboard retornados.',
@@ -34,7 +39,7 @@ final class DashboardController extends Controller
     )]
     public function stats(): void
     {
-        $user = $this->requireUser(true);
+        $user = $this->requireTenantPanelContext(true);
 
         if ($user === null) {
             return;
@@ -51,28 +56,40 @@ final class DashboardController extends Controller
 
         $pdo = Database::getInstance()->getConnection();
         $tenantId = (int) ($user['tenant_id'] ?? 0);
-        $isSuperAdmin = $this->hasPermission(Permissions::PANEL_SHZ_ACCESS, $user);
-        $scopeId = $isSuperAdmin ? null : $tenantId;
+
+        if ($tenantId <= 0) {
+            Router::json([
+                'success' => false,
+                'data' => [],
+                'message' => 'Tenant não identificado para carregar o painel.',
+            ], 403);
+            return;
+        }
+
         $period = $this->dashboardPeriod();
+        $contributionTypeId = $this->dashboardContributionTypeId();
 
         $data = [
             'period' => $period['meta'],
             'cards' => [
-                'total_arrecadado'  => $this->totalArrecadado($pdo, $scopeId, $period),
-                'empresas_ativas'   => $this->countActiveCompanies($pdo, $scopeId),
-                'contribuintes_pagantes' => $this->countPayingContributors($pdo, $scopeId, $period),
-                'boletos_emitidos'  => $this->countBoletosEmitidos($pdo, $scopeId, $period),
+                'total_arrecadado'       => $this->totalArrecadado($pdo, $tenantId, $period, $contributionTypeId),
+                'empresas_ativas'        => $this->countActiveCompanies($pdo, $tenantId, $period, $contributionTypeId),
+                'contribuintes_pagantes' => $this->countPayingContributors($pdo, $tenantId, $period, $contributionTypeId),
+                'boletos_emitidos'       => $this->countBoletosEmitidos($pdo, $tenantId, $period, $contributionTypeId),
             ],
-            'arrecadacao' => $this->revenueSeriesReal($pdo, $scopeId, $period),
+            'arrecadacao' => $this->revenueSeriesReal($pdo, $tenantId, $period, $contributionTypeId),
             'drilldowns' => [
-                'contribuintes_ativos' => $this->activeContributorsDrilldown($pdo, $scopeId, $period),
-                'contribuintes_pagantes' => $this->payingContributorsDrilldown($pdo, $scopeId, $period),
+                'contribuintes_ativos'   => $this->activeContributorsDrilldown($pdo, $tenantId, $period, $contributionTypeId),
+                'contribuintes_pagantes' => $this->payingContributorsDrilldown($pdo, $tenantId, $period, $contributionTypeId),
+                'total_arrecadado'       => $this->revenueByExerciseDrilldown($pdo, $tenantId, $period, $contributionTypeId),
             ],
+            'contribution_types' => $this->dashboardContributionTypes($pdo, $tenantId),
         ];
 
-        if ($isSuperAdmin) {
-            $data['tenant_growth'] = $this->tenantGrowthSeries($pdo);
-        }
+        // Visão por exercício financeiro: independente do filtro de ano calendário acima
+        // (um boleto do exercício 2026 pode ser pago em 2025, 2026 ou depois).
+        $exerciseYear = $this->dashboardExerciseYear();
+        $data['exercise'] = $this->exerciseStats($pdo, $tenantId, $exerciseYear, $contributionTypeId);
 
         Router::json([
             'success' => true,
@@ -81,42 +98,55 @@ final class DashboardController extends Controller
         ]);
     }
 
-    private function countActiveCompanies(PDO $pdo, ?int $tenantId = null): int
+    private function countActiveCompanies(PDO $pdo, ?int $tenantId, array $period, ?int $contributionTypeId): int
     {
-        if ($tenantId === null) {
-            $statement = $pdo->prepare('SELECT COUNT(*) FROM companies WHERE status = 1');
-            $statement->execute();
-        } else {
-            $statement = $pdo->prepare('SELECT COUNT(*) FROM companies WHERE tenant_id = :tenant_id AND status = 1');
-            $statement->execute(['tenant_id' => $tenantId]);
+        // Ponto-no-tempo no fim do período selecionado — mesma regra de activeContributorsDrilldown(),
+        // para o card bater com o último ponto do gráfico de crescimento de base.
+        $periodEnd = $period['end']->format('Y-m-d');
+        $where = 'COALESCE(registered_at, DATE(created_at)) <= :period_end
+                  AND (cancelled_at IS NULL OR cancelled_at > :period_end_2)
+                  AND deleted_at IS NULL';
+        $params = ['period_end' => $periodEnd, 'period_end_2' => $periodEnd];
+
+        if ($tenantId !== null) {
+            $where .= ' AND tenant_id = :tenant_id';
+            $params['tenant_id'] = $tenantId;
         }
+
+        if ($contributionTypeId !== null) {
+            $where .= ' AND id IN (SELECT company_id FROM company_contribution_types WHERE contribution_type_id = :contribution_type_id AND status = 1)';
+            $params['contribution_type_id'] = $contributionTypeId;
+        }
+
+        $statement = $pdo->prepare("SELECT COUNT(*) FROM companies WHERE {$where}");
+        $statement->execute($params);
 
         return (int) $statement->fetchColumn();
     }
 
-    private function totalArrecadado(PDO $pdo, ?int $tenantId, array $period): float
+    private function totalArrecadado(PDO $pdo, ?int $tenantId, array $period, ?int $contributionTypeId): float
     {
-        [$where, $params] = $this->paidBoletoWhere($tenantId, $period);
+        [$where, $params] = $this->paidBoletoWhere($tenantId, $period, $contributionTypeId);
         $statement = $pdo->prepare("SELECT COALESCE(SUM(amount_paid), 0) FROM boletos WHERE {$where}");
         $statement->execute($params);
 
         return round((float) $statement->fetchColumn(), 2);
     }
 
-    private function countPayingContributors(PDO $pdo, ?int $tenantId, array $period): int
+    private function countPayingContributors(PDO $pdo, ?int $tenantId, array $period, ?int $contributionTypeId): int
     {
-        [$where, $params] = $this->paidBoletoWhere($tenantId, $period);
+        [$where, $params] = $this->paidBoletoWhere($tenantId, $period, $contributionTypeId);
         $statement = $pdo->prepare("SELECT COUNT(DISTINCT company_id) FROM boletos WHERE {$where}");
         $statement->execute($params);
 
         return (int) $statement->fetchColumn();
     }
 
-    private function countBoletosEmitidos(PDO $pdo, ?int $tenantId, array $period): int
+    private function countBoletosEmitidos(PDO $pdo, ?int $tenantId, array $period, ?int $contributionTypeId): int
     {
-        $where = 'status <> "cancelled" AND created_at >= :start_date AND created_at < :end_exclusive';
+        $where = 'deleted_at IS NULL AND status NOT IN ("cancelled", "voided") AND created_at >= :start_date AND created_at < :end_exclusive';
         $params = [
-            'start_date' => $period['start']->format('Y-m-d 00:00:00'),
+            'start_date'    => $period['start']->format('Y-m-d 00:00:00'),
             'end_exclusive' => $period['end']->modify('+1 day')->format('Y-m-d 00:00:00'),
         ];
 
@@ -125,16 +155,21 @@ final class DashboardController extends Controller
             $params['tenant_id'] = $tenantId;
         }
 
+        if ($contributionTypeId !== null) {
+            $where .= ' AND contribution_type_id = :contribution_type_id';
+            $params['contribution_type_id'] = $contributionTypeId;
+        }
+
         $statement = $pdo->prepare("SELECT COUNT(*) FROM boletos WHERE {$where}");
         $statement->execute($params);
 
         return (int) $statement->fetchColumn();
     }
 
-    private function revenueSeriesReal(PDO $pdo, ?int $tenantId, array $period): array
+    private function revenueSeriesReal(PDO $pdo, ?int $tenantId, array $period, ?int $contributionTypeId): array
     {
         $buckets = $this->periodBuckets($period);
-        [$where, $params] = $this->paidBoletoWhere($tenantId, $period);
+        [$where, $params] = $this->paidBoletoWhere($tenantId, $period, $contributionTypeId);
         $bucketSql = $period['type'] === 'year' ? "DATE_FORMAT(paid_at, '%Y-%m')" : 'DATE(paid_at)';
         $statement = $pdo->prepare(
             "SELECT {$bucketSql} AS bucket_key, COALESCE(SUM(amount_paid), 0) AS total
@@ -176,46 +211,53 @@ final class DashboardController extends Controller
         return ['labels' => $labels, 'values' => $values];
     }
 
-    private function activeContributorsDrilldown(PDO $pdo, ?int $tenantId, array $period): array
+    private function activeContributorsDrilldown(PDO $pdo, ?int $tenantId, array $period, ?int $contributionTypeId): array
     {
         $buckets = $this->periodBuckets($period);
-        $bucketSql = $period['type'] === 'year'
-            ? "DATE_FORMAT(COALESCE(registered_at, DATE(created_at)), '%Y-%m')"
-            : 'COALESCE(registered_at, DATE(created_at))';
-        $where = 'status = 1 AND COALESCE(registered_at, DATE(created_at)) >= :start_date AND COALESCE(registered_at, DATE(created_at)) <= :end_date';
-        $params = [
-            'start_date' => $period['start']->format('Y-m-d'),
-            'end_date' => $period['end']->format('Y-m-d'),
-        ];
 
+        // Contagem ponto-no-tempo: quantos contribuintes estavam de fato ativos ao FINAL
+        // de cada bucket (cadastrados até a data e ainda não cancelados nessa data) — não
+        // "quantos foram cadastrados nesse bucket e continuam ativos hoje". Isso evita excluir
+        // retroativamente quem já foi cancelado desde então, e evita contar no passado quem
+        // só veio a se cadastrar depois.
+        $where = 'COALESCE(registered_at, DATE(created_at)) <= :bucket_end
+                  AND (cancelled_at IS NULL OR cancelled_at > :bucket_end_2)
+                  AND deleted_at IS NULL';
+        $params = [];
         if ($tenantId !== null) {
             $where .= ' AND tenant_id = :tenant_id';
             $params['tenant_id'] = $tenantId;
         }
+        if ($contributionTypeId !== null) {
+            $where .= ' AND id IN (SELECT company_id FROM company_contribution_types WHERE contribution_type_id = :contribution_type_id AND status = 1)';
+            $params['contribution_type_id'] = $contributionTypeId;
+        }
+        $statement = $pdo->prepare("SELECT COUNT(*) FROM companies WHERE {$where}");
 
-        $statement = $pdo->prepare(
-            "SELECT {$bucketSql} AS bucket_key, COUNT(*) AS total
-             FROM companies
-             WHERE {$where}
-             GROUP BY bucket_key"
-        );
-        $statement->execute($params);
+        foreach (array_keys($buckets) as $bucketKey) {
+            $bucketEnd = $period['type'] === 'year'
+                ? (new DateTimeImmutable($bucketKey . '-01'))->modify('last day of this month')->format('Y-m-d')
+                : $bucketKey;
 
-        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            if (isset($buckets[$row['bucket_key']])) {
-                $buckets[$row['bucket_key']]['value'] = (int) $row['total'];
-            }
+            $statement->execute($params + ['bucket_end' => $bucketEnd, 'bucket_end_2' => $bucketEnd]);
+            $buckets[$bucketKey]['value'] = (int) $statement->fetchColumn();
         }
 
         $territorySql = 'SELECT COALESCE(cities.name, "Sem cidade") AS city_name, COALESCE(cities.uf, "") AS uf, COUNT(*) AS total
                          FROM companies
                          LEFT JOIN cities ON cities.id = companies.city_id
-                         WHERE companies.status = 1';
+                         WHERE companies.status = 1
+                            AND companies.deleted_at IS NULL';
         $territoryParams = [];
 
         if ($tenantId !== null) {
             $territorySql .= ' AND companies.tenant_id = :tenant_id';
             $territoryParams['tenant_id'] = $tenantId;
+        }
+
+        if ($contributionTypeId !== null) {
+            $territorySql .= ' AND companies.id IN (SELECT company_id FROM company_contribution_types WHERE contribution_type_id = :contribution_type_id AND status = 1)';
+            $territoryParams['contribution_type_id'] = $contributionTypeId;
         }
 
         $territorySql .= ' GROUP BY city_name, uf ORDER BY total DESC, city_name ASC LIMIT 10';
@@ -242,11 +284,44 @@ final class DashboardController extends Controller
         ];
     }
 
-    private function payingContributorsDrilldown(PDO $pdo, ?int $tenantId, array $period): array
+    // Quanto do total arrecadado no período (ano calendário, por paid_at) vem de boletos de
+    // cada exercício financeiro — um boleto do exercício 2025 pode ser pago em 2026, por exemplo.
+    private function revenueByExerciseDrilldown(PDO $pdo, ?int $tenantId, array $period, ?int $contributionTypeId): array
     {
-        $current = $this->payingContributorIds($pdo, $tenantId, $period);
+        [$where, $params] = $this->paidBoletoWhere($tenantId, $period, $contributionTypeId);
+        $statement = $pdo->prepare(
+            "SELECT exercise_year, SUM(amount_paid) AS total
+             FROM boletos
+             WHERE {$where}
+             GROUP BY exercise_year
+             ORDER BY total DESC"
+        );
+        $statement->execute($params);
+        $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+
+        $maxSlices = 6;
+        $top = array_slice($rows, 0, $maxSlices);
+        $rest = array_slice($rows, $maxSlices);
+
+        $labels = array_map(static fn (array $row): string => 'Exercício ' . $row['exercise_year'], $top);
+        $values = array_map(static fn (array $row): float => round((float) $row['total'], 2), $top);
+
+        if ($rest !== []) {
+            $labels[] = 'Outros exercícios';
+            $values[] = round(array_sum(array_map(static fn (array $row): float => (float) $row['total'], $rest)), 2);
+        }
+
+        return [
+            'labels' => $labels,
+            'values' => $values,
+        ];
+    }
+
+    private function payingContributorsDrilldown(PDO $pdo, ?int $tenantId, array $period, ?int $contributionTypeId): array
+    {
+        $current = $this->payingContributorIds($pdo, $tenantId, $period, $contributionTypeId);
         $previousPeriod = $this->previousPeriod($period);
-        $previous = $this->payingContributorIds($pdo, $tenantId, $previousPeriod);
+        $previous = $this->payingContributorIds($pdo, $tenantId, $previousPeriod, $contributionTypeId);
 
         $continued = array_intersect_key($current, $previous);
         $startedOrReturned = array_diff_key($current, $previous);
@@ -259,9 +334,9 @@ final class DashboardController extends Controller
         ];
     }
 
-    private function payingContributorIds(PDO $pdo, ?int $tenantId, array $period): array
+    private function payingContributorIds(PDO $pdo, ?int $tenantId, array $period, ?int $contributionTypeId): array
     {
-        [$where, $params] = $this->paidBoletoWhere($tenantId, $period);
+        [$where, $params] = $this->paidBoletoWhere($tenantId, $period, $contributionTypeId);
         $statement = $pdo->prepare("SELECT DISTINCT company_id FROM boletos WHERE {$where}");
         $statement->execute($params);
 
@@ -273,13 +348,13 @@ final class DashboardController extends Controller
         return $ids;
     }
 
-    private function paidBoletoWhere(?int $tenantId, array $period): array
+    private function paidBoletoWhere(?int $tenantId, array $period, ?int $contributionTypeId = null): array
     {
-        $where = "status IN ('paid', 'partial') AND COALESCE(amount_paid, 0) > 0
+        $where = "deleted_at IS NULL AND status IN ('paid', 'partial') AND COALESCE(amount_paid, 0) > 0
                   AND paid_at >= :start_date AND paid_at <= :end_date";
         $params = [
             'start_date' => $period['start']->format('Y-m-d'),
-            'end_date' => $period['end']->format('Y-m-d'),
+            'end_date'   => $period['end']->format('Y-m-d'),
         ];
 
         if ($tenantId !== null) {
@@ -287,7 +362,104 @@ final class DashboardController extends Controller
             $params['tenant_id'] = $tenantId;
         }
 
+        if ($contributionTypeId !== null) {
+            $where .= ' AND contribution_type_id = :contribution_type_id';
+            $params['contribution_type_id'] = $contributionTypeId;
+        }
+
         return [$where, $params];
+    }
+
+    private function dashboardExerciseYear(): int
+    {
+        $year = (int) ($_GET['exercise_year'] ?? date('Y'));
+        if ($year < 2000 || $year > 2100) {
+            $year = (int) date('Y');
+        }
+
+        return $year;
+    }
+
+    private function dashboardContributionTypeId(): ?int
+    {
+        $id = (int) ($_GET['contribution_type_id'] ?? 0);
+        return $id > 0 ? $id : null;
+    }
+
+    private function dashboardContributionTypes(PDO $pdo, int $tenantId): array
+    {
+        $statement = $pdo->prepare(
+            'SELECT id, description FROM contribution_types
+             WHERE tenant_id = :tenant_id AND status = 1
+             ORDER BY description ASC'
+        );
+        $statement->execute(['tenant_id' => $tenantId]);
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    // Mesma regra de pago/pendente/vencido já usada em ArrecadacaoController::stats() —
+    // aqui escopada por exercise_year, não por período de pagamento/criação.
+    private function exerciseStats(PDO $pdo, int $tenantId, int $exerciseYear, ?int $contributionTypeId = null): array
+    {
+        $extraWhere = $contributionTypeId !== null ? ' AND contribution_type_id = :contribution_type_id' : '';
+        $params = ['tenant_id' => $tenantId, 'exercise_year' => $exerciseYear];
+        if ($contributionTypeId !== null) {
+            $params['contribution_type_id'] = $contributionTypeId;
+        }
+
+        $statement = $pdo->prepare(
+            "SELECT
+                SUM(CASE WHEN status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
+                SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
+                SUM(CASE WHEN status = 'partial' THEN 1 ELSE 0 END) AS boletos_parciais,
+                SUM(CASE WHEN status = 'open' AND due_date >= CURDATE() THEN 1 ELSE 0 END) AS boletos_pendentes,
+                SUM(CASE WHEN status IN ('open', 'partial') AND due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
+                SUM(CASE WHEN status NOT IN ('cancelled', 'voided') THEN amount_original ELSE 0 END) AS valor_previsto,
+                SUM(CASE WHEN status IN ('paid', 'partial') THEN COALESCE(amount_paid, 0) ELSE 0 END) AS valor_arrecadado,
+                SUM(CASE WHEN status = 'open' AND due_date >= CURDATE()
+                    THEN GREATEST(amount_original - COALESCE(amount_paid, 0), 0) ELSE 0 END) AS valor_pendente,
+                SUM(CASE WHEN status IN ('open', 'partial') AND due_date < CURDATE()
+                    THEN GREATEST(amount_original - COALESCE(amount_paid, 0), 0) ELSE 0 END) AS valor_vencido
+             FROM boletos
+             WHERE tenant_id = :tenant_id AND exercise_year = :exercise_year AND deleted_at IS NULL{$extraWhere}"
+        );
+        $statement->execute($params);
+        $row = $statement->fetch(PDO::FETCH_ASSOC) ?: [];
+
+        $forecast = (float) ($row['valor_previsto'] ?? 0);
+        $collected = (float) ($row['valor_arrecadado'] ?? 0);
+
+        return [
+            'exercise_year'       => $exerciseYear,
+            'boletos_emitidos'    => (int) ($row['boletos_emitidos'] ?? 0),
+            'boletos_pagos'       => (int) ($row['boletos_pagos'] ?? 0),
+            'boletos_parciais'    => (int) ($row['boletos_parciais'] ?? 0),
+            'boletos_pendentes'   => (int) ($row['boletos_pendentes'] ?? 0),
+            'boletos_vencidos'    => (int) ($row['boletos_vencidos'] ?? 0),
+            'valor_previsto'      => round($forecast, 2),
+            'valor_arrecadado'    => round($collected, 2),
+            'valor_pendente'      => round((float) ($row['valor_pendente'] ?? 0), 2),
+            'valor_vencido'       => round((float) ($row['valor_vencido'] ?? 0), 2),
+            'percentual_arrecadado' => $forecast > 0.0 ? round(($collected / $forecast) * 100, 2) : 0.0,
+            'available_years'     => $this->availableExerciseYears($pdo, $tenantId, $contributionTypeId),
+        ];
+    }
+
+    private function availableExerciseYears(PDO $pdo, int $tenantId, ?int $contributionTypeId = null): array
+    {
+        $extraWhere = $contributionTypeId !== null ? ' AND contribution_type_id = :contribution_type_id' : '';
+        $params = ['tenant_id' => $tenantId];
+        if ($contributionTypeId !== null) {
+            $params['contribution_type_id'] = $contributionTypeId;
+        }
+
+        $statement = $pdo->prepare(
+            "SELECT DISTINCT exercise_year FROM boletos WHERE tenant_id = :tenant_id AND deleted_at IS NULL{$extraWhere} ORDER BY exercise_year DESC"
+        );
+        $statement->execute($params);
+        $years = array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN));
+
+        return $years !== [] ? $years : [(int) date('Y')];
     }
 
     private function dashboardPeriod(): array

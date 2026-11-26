@@ -71,9 +71,10 @@ As bases legais prováveis incluem execução de contrato, obrigação legal/reg
 - `bank_api_logs` com payloads mascarados para diagnóstico bancário.
 - Extratos bancários e itens de conciliação retornam documentos com mascaramento conservador.
 - `audit_logs` mascara segredos, documentos e contatos em `old_values`/`new_values`.
-- Tokens e segredos bancários criptografados quando persistidos.
+- Tokens e segredos bancários criptografados quando persistidos (`CredentialService`, AES-256-GCM autenticado; fallback automático lê credenciais legadas em AES-256-CBC até serem regravadas).
 - Permissões específicas para exportação, extrato bancário, conciliação e remessas.
-- Modo suporte rastreado por `audit_logs.impersonated_by`.
+- Modo suporte rastreado por `audit_logs.impersonated_by`; `Session::regenerate()` roda no início/fim do impersonate e no login, prevenindo sequestro de sessão.
+- Proteção CSRF por token de sessão em toda requisição não-GET autenticada (`Controller::requireUser()`).
 - Acesso direto a `storage/` bloqueado pelo Apache quando configurado corretamente.
 
 ## Áreas de Maior Atenção
@@ -135,6 +136,30 @@ O SindG deve evoluir para permitir:
 - bloquear comunicações não obrigatórias;
 - exportar relatório de dados do titular quando juridicamente cabível;
 - registrar atendimento da solicitação.
+
+## Aviso Público por Tenant
+
+O SindG possui aviso público de Privacidade/LGPD por sindicato em `/privacidade/{subdominio}/`, sem necessidade de login. A página usa um modelo global mantido pela SHZ e preenche automaticamente dados institucionais do tenant, como nome, CNPJ formatado, contato, site, cidade/UF e logo quando cadastrados.
+
+O Master SHZ pode manter:
+
+- um **modelo global**, aplicado automaticamente a todos os sindicatos;
+- uma **exceção por sindicato**, usada somente quando aquele tenant tiver texto próprio validado juridicamente.
+
+Se não houver exceção específica, o tenant herda o modelo global. Se a migration `079_privacy_notice_templates.sql` ainda não estiver aplicada, a página pública usa o modelo fixo padrão do SindG como fallback operacional.
+
+Esse aviso:
+
+- identifica o sindicato como controlador operacional e a SHZ/SindG como operadora da plataforma;
+- descreve dados tratados, finalidades, compartilhamentos, segurança, direitos dos titulares e opt-out de comunicações digitais;
+- usa o canal de atendimento `contribution_email` com fallback para `email`;
+- é referenciado em templates padrão da Mala Direta pela variável `{privacy_url}`;
+- usa placeholders seguros como `{tenant_name}`, `{tenant_document}`, `{tenant_city_uf}`, `{tenant_contact_email}`, `{tenant_site}`, `{privacy_url}` e `{updated_at}`;
+- não substitui validação jurídica, política formal do sindicato, contrato de operador ou definição de encarregado/DPO.
+
+Também existe fallback `/privacidade/?tenant={subdominio}` para ambientes em que o Apache não encaminha rotas dinâmicas ao front controller. Enquanto o rewrite do servidor não estiver ativo, este fallback é a URL estável para QA e comunicação pública.
+
+Até o rewrite estar ativo em produção, links automáticos em login, e-mails de Mala Direta e opt-out devem apontar para o fallback `/privacidade/?tenant={subdominio}`.
 
 ## Incidentes de Segurança
 

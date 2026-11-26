@@ -8,6 +8,8 @@ use App\Core\Database;
 use App\Core\Logger;
 use App\Security\DataMasker;
 use App\Security\Permissions;
+use App\Services\BankingEligibilityService;
+use App\Services\CompanyBankingReadinessService;
 use App\Support\Cnpj;
 use OpenApi\Attributes as OA;
 use PDO;
@@ -50,28 +52,17 @@ final class CompanyController extends Controller
         }
 
         $tenantId = $this->tenantId($user);
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT companies.id, companies.cnpj, companies.ie, companies.nire,
-                    companies.razao_social, companies.nome_fantasia, companies.address_data,
-                    companies.phone, companies.email_1, companies.email_2, companies.email_3,
-                    companies.zip_code, companies.address, companies.number,
-                    companies.district, companies.complement, companies.registered_at,
-                    companies.cancelled_at, companies.cancellation_reason, companies.notes,
-                    companies.direct_mail_enabled,
-                    companies.id_contador AS escritorio_id, companies.status_repis, companies.city_id,
-                    companies.regime_id, companies.company_size_id, companies.main_activity_id,
-                    companies.capital_social, companies.quality_flags,
-                    companies.certificate_blocked, companies.status,
-                    accountants.name AS escritorio_nome,
-                    cities.name AS city_name, cities.uf AS city_uf,
-                    regimes.name AS regime_name,
-                    company_sizes.acronym AS company_size_acronym,
-                    company_sizes.name AS company_size_name,
-                    activities.cnae_code AS main_activity_code,
-                    activities.description AS main_activity_description
-             FROM companies
+        $pdo = Database::getInstance()->getConnection();
+        $page = max(1, (int) ($_GET['page'] ?? 1));
+        $perPage = max(10, min(100, (int) ($_GET['per_page'] ?? 50)));
+        $offset = ($page - 1) * $perPage;
+        $query = trim((string) ($_GET['q'] ?? ''));
+        $id = (int) ($_GET['id'] ?? 0);
+
+        $fromSql = ' FROM companies
              LEFT JOIN accountants ON accountants.id = companies.id_contador
                 AND accountants.tenant_id = companies.tenant_id
+                AND accountants.deleted_at IS NULL
              LEFT JOIN cities ON cities.id = companies.city_id
                 AND cities.tenant_id = companies.tenant_id
              LEFT JOIN regimes ON regimes.id = companies.regime_id
@@ -80,15 +71,227 @@ final class CompanyController extends Controller
                 AND company_sizes.tenant_id = companies.tenant_id
              LEFT JOIN activities ON activities.id = companies.main_activity_id
                 AND activities.tenant_id = companies.tenant_id
-             WHERE companies.tenant_id = :tenant_id
-             ORDER BY companies.id DESC'
+             WHERE companies.tenant_id = :tenant_id AND companies.deleted_at IS NULL';
+        $params = ['tenant_id' => $tenantId];
+
+        if ($id > 0) {
+            $fromSql .= ' AND companies.id = :id';
+            $params['id'] = $id;
+        }
+
+        if (($_GET['legacy_import'] ?? '') !== '') {
+            $fromSql .= ' AND companies.is_legacy_import = :legacy_import';
+            $params['legacy_import'] = ((string) $_GET['legacy_import'] === '1') ? 1 : 0;
+        }
+
+        $qualityFlagAllowlist = [
+            'cnpj_duplicate',
+            'cnpj_duplicate_all_active',
+            'cnpj_invalid_digit',
+            'cnpj_missing',
+            'duplicate_paid_collision_no_merge',
+            CompanyBankingReadinessService::FLAG_BANK_BOLETO_INVALID,
+            CompanyBankingReadinessService::FLAG_BANK_BOLETO_CNPJ_INVALID,
+            CompanyBankingReadinessService::FLAG_BANK_BOLETO_ZIP_INVALID,
+            CompanyBankingReadinessService::FLAG_BANK_BOLETO_ADDRESS_INCOMPLETE,
+            ...BankingEligibilityService::sitcsFlagCodes(),
+        ];
+        $qualityFlag = (string) ($_GET['quality_flag'] ?? '');
+        $groupedByDuplicate = in_array($qualityFlag, ['cnpj_duplicate', 'cnpj_duplicate_all_active'], true);
+        $duplicateAllActive = $qualityFlag === 'cnpj_duplicate_all_active';
+
+        $statusParam = (string) ($_GET['status'] ?? '');
+        if ($statusParam !== '') {
+            if ($duplicateAllActive) {
+                // Grupos onde NENHUM membro é inativo — logo todos os membros são ativos.
+                $fromSql .= ' AND companies.cnpj_duplicate_group NOT IN (
+                    SELECT c2.cnpj_duplicate_group
+                    FROM companies c2
+                    WHERE c2.tenant_id = :tenant_id_dup
+                      AND c2.deleted_at IS NULL
+                      AND c2.cnpj_duplicate_group IS NOT NULL
+                      AND c2.status = 0
+                )';
+                $params['tenant_id_dup'] = $tenantId;
+            } elseif ($groupedByDuplicate) {
+                // No modo agrupado filtra ao nível do grupo: inclui grupos com pelo menos 1 membro
+                // no status pedido. Os demais membros (status oposto) ainda aparecem para comparação.
+                $fromSql .= ' AND companies.cnpj_duplicate_group IN (
+                    SELECT c2.cnpj_duplicate_group
+                    FROM companies c2
+                    WHERE c2.tenant_id = :tenant_id_dup
+                      AND c2.deleted_at IS NULL
+                      AND c2.cnpj_duplicate_group IS NOT NULL
+                      AND c2.status = :status_dup
+                )';
+                $params['tenant_id_dup'] = $tenantId;
+                $params['status_dup'] = $statusParam === '1' ? 1 : 0;
+            } else {
+                $fromSql .= ' AND companies.status = :status';
+                $params['status'] = $statusParam === '1' ? 1 : 0;
+            }
+        }
+
+        if ($groupedByDuplicate) {
+            // Agrupado: traz também quem manteve o CNPJ real (sem flag), para comparação lado a lado.
+            $fromSql .= ' AND companies.cnpj_duplicate_group IS NOT NULL';
+        } elseif ($qualityFlag !== '' && in_array($qualityFlag, $qualityFlagAllowlist, true)) {
+            $fromSql .= ' AND JSON_CONTAINS(companies.quality_flags, JSON_QUOTE(:quality_flag))';
+            $params['quality_flag'] = $qualityFlag;
+        }
+
+        // E-mail do escritório vinculado: só conta se o escritório estiver ativo e tiver e-mail
+        // resolvido (contato primário > geral) — mesma regra já usada no envio de boletos/mala
+        // direta (escritório inativo nunca conta como "tem e-mail").
+        $accountantEmailExpr = "(CASE WHEN accountants.status = 1 THEN COALESCE(
+            (SELECT ac.email FROM accountant_contacts ac
+             WHERE ac.accountant_id = companies.id_contador AND ac.tenant_id = companies.tenant_id AND ac.status = 1
+             ORDER BY ac.is_primary DESC, ac.id ASC LIMIT 1),
+            accountants.email
+        ) ELSE NULL END)";
+        $companyHasEmailExpr = "COALESCE(companies.email_1, '') <> ''";
+        $accountantHasEmailExpr = "COALESCE({$accountantEmailExpr}, '') <> ''";
+        // Contribuinte cujo e-mail bate com o de outro escritório (não o vinculado a ele) —
+        // sinal de e-mail trocado/copiado errado, ou contribuinte que usa o e-mail de um
+        // escritório diferente do que está formalmente registrado no cadastro.
+        $unlinkedMatchExpr = "EXISTS (
+            SELECT 1 FROM accountants other_acc
+            LEFT JOIN accountant_contacts other_contact ON other_contact.accountant_id = other_acc.id
+                AND other_contact.tenant_id = other_acc.tenant_id AND other_contact.status = 1
+            WHERE other_acc.tenant_id = companies.tenant_id
+                AND other_acc.deleted_at IS NULL
+                AND other_acc.id <> COALESCE(companies.id_contador, 0)
+                AND {$companyHasEmailExpr}
+                AND (
+                    LOWER(other_acc.email) = LOWER(companies.email_1)
+                    OR LOWER(other_contact.email) = LOWER(companies.email_1)
+                )
+        )";
+
+        $emailStatusAllowlist = ['incomunicavel', 'company_only', 'accountant_only', 'shared_with_unlinked_accountant'];
+        $emailStatus = (string) ($_GET['email_status'] ?? '');
+
+        if (in_array($emailStatus, $emailStatusAllowlist, true)) {
+            if ($emailStatus === 'incomunicavel') {
+                $fromSql .= " AND NOT ({$companyHasEmailExpr}) AND NOT ({$accountantHasEmailExpr})";
+            } elseif ($emailStatus === 'company_only') {
+                $fromSql .= " AND ({$companyHasEmailExpr}) AND NOT ({$accountantHasEmailExpr})";
+            } elseif ($emailStatus === 'accountant_only') {
+                $fromSql .= " AND NOT ({$companyHasEmailExpr}) AND ({$accountantHasEmailExpr})";
+            } else {
+                $fromSql .= " AND ({$unlinkedMatchExpr})";
+            }
+        }
+
+        if ($query !== '') {
+            $searchColumns = [
+                'companies.razao_social',
+                'companies.nome_fantasia',
+                'companies.cnpj',
+                'companies.external_code',
+                'companies.phone',
+                'companies.email_1',
+                'companies.email_2',
+                'companies.email_3',
+                'accountants.name',
+                'cities.name',
+                'cities.uf',
+                'regimes.name',
+                'company_sizes.acronym',
+                'company_sizes.name',
+                'activities.cnae_code',
+                'activities.description',
+            ];
+            $searchParts = [];
+            foreach ($searchColumns as $index => $column) {
+                $param = 'q' . $index;
+                $searchParts[] = "{$column} LIKE :{$param}";
+                $params[$param] = '%' . $query . '%';
+            }
+
+            $normalizedDocumentQuery = preg_replace('/[^A-Za-z0-9]/', '', $query) ?? '';
+            if (mb_strlen($normalizedDocumentQuery) >= 3) {
+                $searchParts[] = 'REPLACE(REPLACE(REPLACE(REPLACE(UPPER(companies.cnpj), ".", ""), "/", ""), "-", ""), " ", "") LIKE :q_document_digits';
+                $params['q_document_digits'] = '%' . mb_strtoupper($normalizedDocumentQuery) . '%';
+            }
+
+            $fromSql .= ' AND (
+                ' . implode(' OR ', $searchParts) . '
+            )';
+        }
+
+        $sortableColumns = [
+            'razao_social' => 'companies.razao_social',
+            'cnpj' => 'companies.cnpj',
+            'city_name' => 'cities.name',
+            'main_activity_code' => 'activities.cnae_code',
+            'status' => 'companies.status',
+        ];
+        $orderBy = $sortableColumns[(string) ($_GET['order_by'] ?? '')] ?? 'companies.id';
+        $orderDir = mb_strtoupper((string) ($_GET['order_dir'] ?? '')) === 'ASC' ? 'ASC' : 'DESC';
+
+        if ($groupedByDuplicate) {
+            // Ordenação por grupo é obrigatória para a tela conseguir bandar (cabeçalho por grupo);
+            // ignora qualquer order_by pedido e traz tudo numa página só (poucas centenas de linhas).
+            $orderBy = 'companies.cnpj_duplicate_group';
+            $orderDir = 'ASC';
+            $page = 1;
+            $perPage = 5000;
+            $offset = 0;
+        }
+
+        $countStatement = $pdo->prepare('SELECT COUNT(*)' . $fromSql);
+        $countStatement->execute($params);
+        $total = (int) $countStatement->fetchColumn();
+
+        $statement = $pdo->prepare(
+            'SELECT companies.id, companies.cnpj, companies.ie, companies.nire,
+                    companies.razao_social, companies.nome_fantasia, companies.address_data,
+                    companies.phone, companies.email_1, companies.email_2, companies.email_3,
+                    companies.zip_code, companies.address, companies.number,
+                    companies.district, companies.complement, companies.registered_at,
+                    companies.cancelled_at, companies.cancellation_reason, companies.notes,
+                    companies.direct_mail_enabled, companies.cnpj_duplicate_group,
+                    companies.id_contador AS escritorio_id, companies.status_repis, companies.city_id,
+                    companies.regime_id, companies.company_size_id, companies.main_activity_id,
+                    companies.capital_social, companies.quality_flags, companies.is_legacy_import,
+                    companies.certificate_blocked, companies.status,
+                    accountants.name AS escritorio_nome,
+                    cities.name AS city_name, cities.uf AS city_uf,
+                    regimes.name AS regime_name,
+                    company_sizes.acronym AS company_size_acronym,
+                    company_sizes.name AS company_size_name,
+                    activities.cnae_code AS main_activity_code,
+                    activities.description AS main_activity_description,
+                    ' . $unlinkedMatchExpr . ' AS email_matches_unlinked_accountant
+             ' . $fromSql . "
+             ORDER BY {$orderBy} {$orderDir}"
+             . ($groupedByDuplicate ? ', (REPLACE(REPLACE(REPLACE(companies.cnpj,\'.\',\'\'),\'/\',\'\'),\'-\',\'\') = REPLACE(REPLACE(REPLACE(companies.cnpj_duplicate_group,\'.\',\'\'),\'/\',\'\'),\'-\',\'\')) DESC, companies.id ASC' : ', companies.id DESC') . '
+             LIMIT :limit OFFSET :offset'
         );
-        $statement->execute(['tenant_id' => $tenantId]);
+        foreach ($params as $key => $value) {
+            $statement->bindValue(':' . $key, $value);
+        }
+        $statement->bindValue(':limit', $perPage, PDO::PARAM_INT);
+        $statement->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $statement->execute();
         $companies = $statement->fetchAll(PDO::FETCH_ASSOC);
 
         $this->appendRelationsAndFallbacks($companies, $tenantId);
 
-        $this->respond(true, $companies, 'Contribuintes carregados.');
+        \App\Core\Router::json([
+            'success' => true,
+            'data' => $companies,
+            'meta' => [
+                'pagination' => [
+                    'page' => $page,
+                    'per_page' => $perPage,
+                    'total' => $total,
+                    'total_pages' => max(1, (int) ceil($total / $perPage)),
+                ],
+            ],
+            'message' => 'Contribuintes carregados.',
+        ]);
     }
 
     #[OA\Get(
@@ -135,13 +338,17 @@ final class CompanyController extends Controller
         }
 
         $tenantId = $this->tenantId($user);
+        $uiPrefs  = (new \App\Repositories\TenantUiPreferencesRepository())->settings($tenantId);
         $this->respond(true, [
-            'escritorios' => $this->activeRows('accountants', $tenantId, 'name', 'id, name'),
-            'cities' => $this->activeRows('cities', $tenantId, 'name ASC, uf ASC', 'id, name, uf'),
-            'activities' => $this->activeRows('activities', $tenantId, 'cnae_code ASC', 'id, cnae_code, description'),
-            'regimes' => $this->activeRows('regimes', $tenantId, 'name ASC', 'id, name'),
-            'company_sizes' => $this->activeRows('company_sizes', $tenantId, 'acronym ASC, name ASC', 'id, acronym, name'),
+            'escritorios'        => $this->activeRows('accountants', $tenantId, 'name', 'id, name'),
+            'cities'             => $this->activeRows('cities', $tenantId, 'name ASC, uf ASC', 'id, name, uf'),
+            'activities'         => $this->activeRows('activities', $tenantId, 'cnae_code ASC', 'id, cnae_code, description'),
+            'regimes'            => $this->activeRows('regimes', $tenantId, 'name ASC', 'id, name'),
+            'company_sizes'      => $this->activeRows('company_sizes', $tenantId, 'display_order ASC, acronym ASC, name ASC', 'id, acronym, name, display_order'),
             'contribution_types' => $this->activeRows('contribution_types', $tenantId, 'description ASC', 'id, description'),
+            'tenant_config'      => [
+                'regime_normal_auto_select' => (bool) $uiPrefs['regime_normal_auto_select'],
+            ],
         ], 'Dados do formulário carregados.');
     }
 
@@ -256,6 +463,8 @@ final class CompanyController extends Controller
             );
             $statement->execute(['tenant_id' => $tenantId] + $this->databaseCompanyData($data));
             $id = (int) $pdo->lastInsertId();
+            $pdo->prepare('UPDATE companies SET external_code = :external_code WHERE id = :id AND tenant_id = :tenant_id AND (external_code IS NULL OR external_code = "")')
+                ->execute(['external_code' => $this->nextExternalCode($pdo, 'companies', $tenantId), 'id' => $id, 'tenant_id' => $tenantId]);
             $this->syncRelations($pdo, $id, $tenantId, $data['secondary_activity_ids'], $data['contribution_type_ids']);
             $pdo->commit();
         } catch (Throwable) {
@@ -475,10 +684,12 @@ final class CompanyController extends Controller
 
         Database::getInstance()->getConnection()->prepare(
             'UPDATE companies
-             SET status = :status, cancelled_at = :cancelled_at, cancellation_reason = :cancellation_reason
+             SET status = :status, cancelled_at = :cancelled_at, cancellation_reason = :cancellation_reason,
+                 status_repis = CASE WHEN :status2 = 0 THEN 0 ELSE status_repis END
              WHERE id = :id AND tenant_id = :tenant_id'
         )->execute([
             'status' => $status,
+            'status2' => $status,
             'cancelled_at' => $status === 0 ? $cancelledAt : null,
             'cancellation_reason' => $status === 0 ? $reason : null,
             'id' => $id,
@@ -489,11 +700,13 @@ final class CompanyController extends Controller
             'status' => (int) $company['status'],
             'cancelled_at' => $company['cancelled_at'] ?? null,
             'cancellation_reason' => $company['cancellation_reason'] ?? null,
+            'status_repis' => (int) ($company['status_repis'] ?? 0),
         ];
         $new = [
             'status' => $status,
             'cancelled_at' => $status === 0 ? $cancelledAt : null,
             'cancellation_reason' => $status === 0 ? $reason : null,
+            'status_repis' => $status === 0 ? 0 : (int) ($company['status_repis'] ?? 0),
         ];
         $this->auditLog('STATUS_CHANGE', 'companies', $id, $old, $new, $tenantId);
         Logger::write('Status de contribuinte alterado', 'INFO', ['id' => $id, 'tenant_id' => $tenantId] + $new);
@@ -541,23 +754,22 @@ final class CompanyController extends Controller
             return;
         }
 
+        $pdo = Database::getInstance()->getConnection();
+
         try {
-            Database::getInstance()->getConnection()->prepare(
-                'DELETE FROM companies WHERE id = :id AND tenant_id = :tenant_id'
+            $pdo->prepare(
+                'UPDATE companies SET deleted_at = NOW() WHERE id = :id AND tenant_id = :tenant_id AND deleted_at IS NULL'
             )->execute(['id' => $id, 'tenant_id' => $tenantId]);
         } catch (PDOException $e) {
-            if (str_starts_with($e->getCode(), '23')) {
-                $this->respond(false, [], 'Não é possível excluir: contribuinte está vinculado a outros registros.', 409);
-                return;
-            }
-
             Logger::write('Erro ao excluir contribuinte', 'ERROR', ['id' => $id, 'tenant_id' => $tenantId, 'error' => $e->getMessage()]);
             $this->respond(false, [], 'Erro ao excluir o contribuinte.', 500);
             return;
         }
 
-        $this->auditLog('DELETE', 'companies', $id, $company, [], $tenantId);
-        Logger::write('Contribuinte excluído', 'INFO', ['id' => $id, 'tenant_id' => $tenantId]);
+        $this->cleanupDuplicateGroupAfterRemoval($tenantId, $company['cnpj_duplicate_group'] ?? null);
+
+        $this->auditLog('SOFT_DELETE', 'companies', $id, $company, ['deleted_at' => date('Y-m-d H:i:s')], $tenantId);
+        Logger::write('Contribuinte excluído (soft delete)', 'INFO', ['id' => $id, 'tenant_id' => $tenantId]);
 
         $this->respond(true, [], 'Contribuinte excluído com sucesso.');
     }
@@ -739,7 +951,21 @@ final class CompanyController extends Controller
 
     private function databaseCompanyData(array $data, bool $includeStatus = true): array
     {
-        $qualityFlags = [];
+        $readiness = new CompanyBankingReadinessService();
+        $qualityFlags = $readiness->flagsForIssues($readiness->validateSicoobBoletoPayer([
+            'cnpj' => $data['cnpj'],
+            'razao_social' => $data['razao_social'],
+            'address' => $data['address'],
+            'number' => $data['number'],
+            'district' => $data['district'],
+            'zip_code' => $data['zip_code'],
+            'city_id' => $data['city_id'],
+            'uf' => (string) ($data['address_data']['uf'] ?? ''),
+        ]));
+        if (!Cnpj::validate((string) $data['cnpj'])) {
+            $qualityFlags[] = 'cnpj_invalid_digit';
+        }
+        $qualityFlags = array_values(array_unique($qualityFlags));
         $databaseData = [
             'cnpj' => $data['cnpj'],
             'ie' => $data['ie'] !== '' ? $data['ie'] : null,
@@ -879,6 +1105,37 @@ final class CompanyController extends Controller
         return $company;
     }
 
+    // Quando um membro de um grupo de CNPJ duplicado é removido, recalcula quem ainda resta
+    // (não deletado) no grupo. Se sobra só 1 (ou 0), não há mais duplicidade para comparar —
+    // limpa o agrupamento e as flags de duplicidade do remanescente, para não sobrar flag órfã.
+    private function cleanupDuplicateGroupAfterRemoval(int $tenantId, ?string $group): void
+    {
+        if ($group === null || $group === '') {
+            return;
+        }
+
+        $pdo = Database::getInstance()->getConnection();
+        $remaining = $pdo->prepare(
+            'SELECT id, quality_flags FROM companies
+             WHERE tenant_id = :tenant_id AND cnpj_duplicate_group = :grp AND deleted_at IS NULL'
+        );
+        $remaining->execute(['tenant_id' => $tenantId, 'grp' => $group]);
+        $rows = $remaining->fetchAll(PDO::FETCH_ASSOC);
+
+        if (count($rows) > 1) {
+            return;
+        }
+
+        foreach ($rows as $row) {
+            $flags = array_values(array_diff(
+                $this->toArrayValue($row['quality_flags'] ?? []),
+                ['cnpj_duplicate', 'legacy_inactive_duplicate']
+            ));
+            $pdo->prepare('UPDATE companies SET cnpj_duplicate_group = NULL, quality_flags = :flags WHERE id = :id')
+                ->execute(['flags' => json_encode($flags, JSON_UNESCAPED_UNICODE), 'id' => $row['id']]);
+        }
+    }
+
     private function fetchOne(int $id, int $tenantId): ?array
     {
         if ($id <= 0) {
@@ -886,7 +1143,7 @@ final class CompanyController extends Controller
         }
 
         $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT * FROM companies WHERE id = :id AND tenant_id = :tenant_id LIMIT 1'
+            'SELECT * FROM companies WHERE id = :id AND tenant_id = :tenant_id AND deleted_at IS NULL LIMIT 1'
         );
         $statement->execute(['id' => $id, 'tenant_id' => $tenantId]);
         $row = $statement->fetch(PDO::FETCH_ASSOC);
@@ -953,6 +1210,24 @@ final class CompanyController extends Controller
         return (int) $statement->fetchColumn() === count($ids);
     }
 
+    private function nextExternalCode(PDO $pdo, string $table, int $tenantId): string
+    {
+        if (!in_array($table, ['companies', 'accountants'], true)) {
+            throw new \InvalidArgumentException('Tabela inválida para código externo.');
+        }
+
+        // Propositalmente NÃO filtra deleted_at: o próximo código não deve colidir com o de
+        // um contribuinte já excluído (soft delete), que ainda é referenciado em histórico/auditoria.
+        $statement = $pdo->prepare(
+            "SELECT MAX(CAST(external_code AS UNSIGNED))
+             FROM {$table}
+             WHERE tenant_id = :tenant_id
+               AND external_code REGEXP '^[0-9]+$'"
+        );
+        $statement->execute(['tenant_id' => $tenantId]);
+        return (string) (((int) $statement->fetchColumn()) + 1);
+    }
+
     private function withinCompanyLimit(int $tenantId): bool
     {
         $statement = Database::getInstance()->getConnection()->prepare(
@@ -966,7 +1241,7 @@ final class CompanyController extends Controller
         }
 
         $countStatement = Database::getInstance()->getConnection()->prepare(
-            'SELECT COUNT(*) FROM companies WHERE tenant_id = :tenant_id AND status = 1'
+            'SELECT COUNT(*) FROM companies WHERE tenant_id = :tenant_id AND status = 1 AND deleted_at IS NULL'
         );
         $countStatement->execute(['tenant_id' => $tenantId]);
 
@@ -1037,33 +1312,7 @@ final class CompanyController extends Controller
 
     private function formatCnpj(string $value): string
     {
-        $clean = substr($this->normalizeCnpj($value), 0, 14);
-
-        if (strlen($clean) <= 2) {
-            return $clean;
-        }
-
-        if (strlen($clean) <= 5) {
-            return substr($clean, 0, 2) . '.' . substr($clean, 2);
-        }
-
-        if (strlen($clean) <= 8) {
-            return substr($clean, 0, 2) . '.' . substr($clean, 2, 3) . '.' . substr($clean, 5);
-        }
-
-        if (strlen($clean) <= 12) {
-            return substr($clean, 0, 2) . '.' . substr($clean, 2, 3) . '.' . substr($clean, 5, 3) . '/' . substr($clean, 8);
-        }
-
-        return substr($clean, 0, 2)
-            . '.'
-            . substr($clean, 2, 3)
-            . '.'
-            . substr($clean, 5, 3)
-            . '/'
-            . substr($clean, 8, 4)
-            . '-'
-            . substr($clean, 12, 2);
+        return Cnpj::format($value);
     }
 
     private function isValidCnpjFormat(string $value): bool

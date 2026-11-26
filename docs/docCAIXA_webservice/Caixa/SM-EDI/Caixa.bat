@@ -1,0 +1,4 @@
+C:
+CD C:\Caixa\SM-EDI
+SMEDI /SITCS /E1E63G
+CLS

@@ -1,0 +1,2046 @@
+{
+	"info": {
+		"_postman_id": "ac5800cb-a522-402c-b0b3-76542eb118a6",
+		"name": "API Convênios Pagamentos",
+		"description": "A API disponibiliza serviços referentes a arrecadação de convênios.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+		"_exporter_id": "20565799"
+	},
+	"item": [
+		{
+			"name": "Certificado Digital",
+			"item": [],
+			"description": "Na criação de credenciais para as APIs Sicoob será solicitado o certificado do cooperado. O certificado deve atender alguns requisitos para que a criação das credenciais seja bem sucedida, serão aceitos **somente os certificados emitidos pela ICP Brasil** e que tenham sido **emitidos para o próprio cooperado**. Serão extraídas as seguintes informações do certificado: CN (common name/nome comum) e CA (autoridade certificadora).\n\n> É possível conferir as entidades certificadoras que tem como entidade raiz a **ICP Brasil** [aqui](https://estrutura.iti.gov.br/). \n  \n> Para conferir os detalhes do seu certificado com o OpenSSL você pode executar o comando a baixo usando a chave pública do seu certificado (geralmente no formato .pem). \n  \n> Para extrair os arquivos **.crt**, **.pem** e o arquivo **.key** você pode seguir os passos descritos [neste tutorial](https://www.ibm.com/docs/en/arl/9.7?topic=certification-extracting-certificate-keys-from-pfx-file). \n  \n\n#### Como configurar o certificado nas requisições do Postman\n\nÉ necessário abrir as **configurações** do Postman\n\n<img src=\"https://content.pstmn.io/eb63462f-8a8b-45f1-973f-9099482e81d4/MS5wbmc=\">\n\nSelecionar **settings**\n\n<img src=\"https://content.pstmn.io/d5075ed9-6f0e-4461-8607-8cfc770cdfbb/Mi5wbmc=\">\n\nSelecionar **Certificates e** **Add certificate**\n\n<img src=\"https://content.pstmn.io/104a18da-c1b3-4051-a309-3225a115f9a6/My5wbmc=\">\n\nFornecer os seguintes hosts:  \n[https://auth.sicoob.com.br](https://) e [https://api.sicoob.com.br](https://)\n\nInserir a chave pública do certificado (em formato .PEM ou .CER) e chave privada (formato .KEY) para o certificado (ou, alternativamente, você pode usar um PFX Arquivo e a senha correspondente).  \nLembre-se também de fornecer uma senha de sua chave privada, caso você use uma.\n\n---"
+		},
+		{
+			"name": "Requisição de Token",
+			"item": [
+				{
+					"name": "Requisição de Token",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Retorno é Status 200\", function () {\r",
+									"    pm.response.to.have.status(200);\r",
+									"});\r",
+									"pm.test(\"Possui access_token\", function () {\r",
+									"     pm.expect(pm.response.text()).to.include(\"access_token\");  \r",
+									"     let jsonData = pm.response.json();  \r",
+									"     pm.environment.set(\"token\",jsonData.access_token);\r",
+									"});\r",
+									"\r",
+									"\r",
+									"\r",
+									""
+								],
+								"type": "text/javascript",
+								"packages": {}
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/x-www-form-urlencoded"
+							}
+						],
+						"body": {
+							"mode": "urlencoded",
+							"urlencoded": [
+								{
+									"key": "grant_type",
+									"value": "client_credentials",
+									"description": "Tipo de Autenticação (com Certificado Digital - SSL)",
+									"type": "text"
+								},
+								{
+									"key": "client_id",
+									"value": "{{clienteID}}",
+									"description": "Uma String, o client_id gerado na criação das credenciais pelo portal developers.sicoob.com.br",
+									"type": "text"
+								},
+								{
+									"key": "scope",
+									"value": "convenios_escrita\nconvenios_consulta",
+									"description": "Escopos da API Débito Automático que serão utilizados nas requisições, os escopos devem ser separados apenas por espaço, sem escape",
+									"type": "text"
+								}
+							]
+						},
+						"url": {
+							"raw": "https://auth.sicoob.com.br/auth/realms/cooperado/protocol/openid-connect/token",
+							"protocol": "https",
+							"host": [
+								"auth",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"auth",
+								"realms",
+								"cooperado",
+								"protocol",
+								"openid-connect",
+								"token"
+							]
+						},
+						"description": "Endpoint de geração de Token, o token gerado tem a duração de 300 segundos ou 5 minutos devendo ser solicitado novamente ao termino do tempo de expiração."
+					},
+					"response": [
+						{
+							"name": "Requisição de Token",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/x-www-form-urlencoded"
+									}
+								],
+								"body": {
+									"mode": "urlencoded",
+									"urlencoded": [
+										{
+											"key": "grant_type",
+											"value": "client_credentials",
+											"description": "Tipo de Autenticação (com Certificado Digital - SSL)",
+											"type": "text"
+										},
+										{
+											"key": "client_id",
+											"value": "{{clienteID}}",
+											"description": "Uma String, o client_id gerado na criação das credenciais pelo portal developers.sicoob.com.br",
+											"type": "text"
+										},
+										{
+											"key": "scope",
+											"value": "convenios_escrita\nconvenios_consulta",
+											"description": "Escopos da API Débito Automático que serão utilizados nas requisições, os escopos devem ser separados apenas por espaço, sem escape",
+											"type": "text"
+										}
+									]
+								},
+								"url": {
+									"raw": "https://auth.sicoob.com.br/auth/realms/cooperado/protocol/openid-connect/token",
+									"protocol": "https",
+									"host": [
+										"auth",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"auth",
+										"realms",
+										"cooperado",
+										"protocol",
+										"openid-connect",
+										"token"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Cache-Control",
+									"value": "no-store"
+								},
+								{
+									"key": "X-XSS-Protection",
+									"value": "1; mode=block"
+								},
+								{
+									"key": "Pragma",
+									"value": "no-cache"
+								},
+								{
+									"key": "X-Frame-Options",
+									"value": "SAMEORIGIN"
+								},
+								{
+									"key": "Referrer-Policy",
+									"value": "no-referrer"
+								},
+								{
+									"key": "Date",
+									"value": "Mon, 27 Feb 2023 18:38:25 GMT"
+								},
+								{
+									"key": "Strict-Transport-Security",
+									"value": "max-age=31536000; includeSubDomains"
+								},
+								{
+									"key": "X-Content-Type-Options",
+									"value": "nosniff"
+								},
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								},
+								{
+									"key": "Content-Length",
+									"value": "75"
+								},
+								{
+									"key": "Set-Cookie",
+									"value": "447fb61b35fb4f9d67cbcbbebfb597fc=78c87887d8db6e7e958bebf93c4efe20; path=/; HttpOnly; Secure"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"access_token\": \"token\",\n  \"expires_in\": 300,\n  \"refresh_expires_in\": 0,\n  \"token_type\": \"Bearer\",\n  \"not-before-policy\": 0,\n  \"scope\": \"convenios_escrita convenios_consulta\"\n}"
+						}
+					]
+				}
+			],
+			"description": "O Token deve ser gerado para ser anexado as demais requisições da API, sem isso não é possível realizar os próximos passos\n\nPara gerar o Token da API será necessário o **client_id** gerado no momento da criação das suas credenciais pelo portal [<b>Developers Sicoob</b>](https://), você também precisará dos **escopos** de utilização da API e do **certificado** corretamente configurado na requisição SSL.\n\n## **Lista de escopos da API Convênios**\n\n---\n\n> convenios_escrita  \nconvenios_consulta"
+		},
+		{
+			"name": "Código de Barras",
+			"item": [
+				{
+					"name": "Arrecadação de código de barras",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer{{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\r\n    \"identificacao\": {\r\n        \"instituicao\": 1234,\r\n        \"unidade\": 0\r\n    },\r\n    \"pagamento\": {\r\n        \"valorPago\": 1171.23,\r\n        \"nsu\": 183390172928,\r\n        \"dataPagamento\": \"2024-03-13\",\r\n        \"valorDocumento\": 1171.23,\r\n        \"valorDesconto\": 11.23,\r\n        \"valorJuros\": 1.71,\r\n        \"valorMulta\": 17.23\r\n    },\r\n    \"transacao\": 123456789\r\n}"
+						},
+						"url": {
+							"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras/pagamentos",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"convenios-pagamentos",
+								"v2",
+								"arrecadacao",
+								"codigo-barras",
+								":codigoBarras",
+								"pagamentos"
+							],
+							"variable": [
+								{
+									"key": "codigoBarras",
+									"value": "string",
+									"description": "Número do código de barras (sem dígito verificador)."
+								}
+							]
+						},
+						"description": "Realiza a arrecadação de convênios por código de barras."
+					},
+					"response": [
+						{
+							"name": "200",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\r\n    \"identificacao\": {\r\n        \"instituicao\": 1234,\r\n        \"unidade\": 0\r\n    },\r\n    \"pagamento\": {\r\n        \"valorPago\": 1171.23,\r\n        \"nsu\": 183390172928,\r\n        \"dataPagamento\": \"2024-03-13\",\r\n        \"valorDocumento\": 1171.23,\r\n        \"valorDesconto\": 11.23,\r\n        \"valorJuros\": 1.71,\r\n        \"valorMulta\": 17.23\r\n    },\r\n    \"transacao\": 123456789\r\n}"
+								},
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras/pagamentos",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras",
+										"pagamentos"
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\n    \"resultado\": {\n        \"comprovante\": \"PCFbQ0RBVEFbICBEYWRvcyBkbyBjb21wcm92YW50ZSAJCiAgXV0+\",\n        \"arrecadacao\": {\n            \"valorPago\": 1171.23,\n            \"nsu\": 183390172928,\n            \"dataPagamento\": \"2024-03-13\",\n            \"valorDocumento\": 1171.23,\n            \"valorDesconto\": 11.23,\n            \"valorJuros\": 1.71,\n            \"valorMulta\": 17.23,\n            \"autenticacao\": \"71205202-2DBB-46C7-BA31-0DFB8DC64EBE\"\n        }\n    }\n}"
+						},
+						{
+							"name": "400",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\r\n    \"identificacao\": {\r\n        \"instituicao\": 1234,\r\n        \"unidade\": 0\r\n    },\r\n    \"pagamento\": {\r\n        \"valorPago\": 1171.23,\r\n        \"nsu\": 183390172928,\r\n        \"dataPagamento\": \"2024-03-13\",\r\n        \"valorDocumento\": 1171.23,\r\n        \"valorDesconto\": 11.23,\r\n        \"valorJuros\": 1.71,\r\n        \"valorMulta\": 17.23\r\n    },\r\n    \"transacao\": 123456789\r\n}"
+								},
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras/pagamentos",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras",
+										"pagamentos"
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "Text",
+							"header": [],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"400\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						},
+						{
+							"name": "500",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\r\n    \"identificacao\": {\r\n        \"instituicao\": 1234,\r\n        \"unidade\": 0\r\n    },\r\n    \"pagamento\": {\r\n        \"valorPago\": 1171.23,\r\n        \"nsu\": 183390172928,\r\n        \"dataPagamento\": \"2024-03-13\",\r\n        \"valorDocumento\": 1171.23,\r\n        \"valorDesconto\": 11.23,\r\n        \"valorJuros\": 1.71,\r\n        \"valorMulta\": 17.23\r\n    },\r\n    \"transacao\": 123456789\r\n}"
+								},
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras/pagamentos",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras",
+										"pagamentos"
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"500\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						}
+					]
+				},
+				{
+					"name": "Consulta informações de pagamento do código de barras por data de movimento",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer{{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras/pagamentos?instituicao=number&transacao=number&dataMovimento=$date",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"convenios-pagamentos",
+								"v2",
+								"arrecadacao",
+								"codigo-barras",
+								":codigoBarras",
+								"pagamentos"
+							],
+							"query": [
+								{
+									"key": "instituicao",
+									"value": "number",
+									"description": "Número da instituição no Sicoob."
+								},
+								{
+									"key": "transacao",
+									"value": "number",
+									"description": "Código identificador da transação do cliente."
+								},
+								{
+									"key": "dataMovimento",
+									"value": "$date",
+									"description": "Data de movimento. Formato RFC 3339, seção 5.6."
+								}
+							],
+							"variable": [
+								{
+									"key": "codigoBarras",
+									"value": "string",
+									"description": "Número do código de barras (sem dígito verificador)."
+								}
+							]
+						},
+						"description": "Retorna as informações do pagamento, de acordo com o código de barras e data de movimento."
+					},
+					"response": [
+						{
+							"name": "200",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n  \"resultado\": [\r\n    {\r\n      \"valorPago\": 1171.23,\r\n      \"nsu\": 183390172928,\r\n      \"dataPagamento\": \"2024-05-10\",\r\n      \"valorDocumento\": 1171.23,\r\n      \"valorDesconto\": 11.23,\r\n      \"valorJuros\": 1.71,\r\n      \"valorMulta\": 17.23,\r\n      \"identificadorFgts\": \"ACHGY123100JJ1\",\r\n      \"anoExercicio\": 2019,\r\n      \"canal\": {\r\n        \"codigo\": 2,\r\n        \"descricao\": \"Caixa\"\r\n      },\r\n      \"autenticacao\": \"71205202-2DBB-46C7-BA31-0DFB8DC64EBE\",\r\n      \"situacao\": {\r\n        \"codigo\": 0,\r\n        \"descricao\": \"Recebido\"\r\n      },\r\n      \"convenio\": \"string\",\r\n      \"siglaConvenio\": \"string\",\r\n      \"transacao\": 1234569789\r\n    }\r\n  ]\r\n}"
+						},
+						{
+							"name": "400",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"400\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						},
+						{
+							"name": "500",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"500\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						}
+					]
+				},
+				{
+					"name": "Consulta informações do código de barras",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer{{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"convenios-pagamentos",
+								"v2",
+								"arrecadacao",
+								"codigo-barras",
+								":codigoBarras"
+							],
+							"query": [
+								{
+									"key": "dataPagamento",
+									"value": "string",
+									"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+								}
+							],
+							"variable": [
+								{
+									"key": "codigoBarras",
+									"value": "string",
+									"description": "Número do código de barras (sem dígito verificador)."
+								}
+							]
+						},
+						"description": "Realiza a obtenção das informações do código de barras."
+					},
+					"response": [
+						{
+							"name": "200",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n  \"resultado\": {\r\n    \"convenio\": \"1\",\r\n    \"siglaConvenio\": \"SiG\",\r\n    \"valorDocumento\": 1171.23,\r\n    \"valorDesconto\": 100.00,\r\n    \"valorMulta\": 50.00,\r\n    \"valorJuros\": 25.00,\r\n    \"valorOutrosEncargos\": 10.00,\r\n    \"valorTotal\": 1206.23,\r\n    \"codigoConvenioFebraban\": false\r\n  }\r\n}\r\n"
+						},
+						{
+							"name": "400",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"400\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						},
+						{
+							"name": "500",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"500\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						}
+					]
+				},
+				{
+					"name": "Consulta de segunda via de pagamento",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer{{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/pagamentos/:nsu/comprovante?transacao=number&instituicao=number",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"convenios-pagamentos",
+								"v2",
+								"arrecadacao",
+								"pagamentos",
+								":nsu",
+								"comprovante"
+							],
+							"query": [
+								{
+									"key": "transacao",
+									"value": "number",
+									"description": "Código identificador da transação do cliente."
+								},
+								{
+									"key": "instituicao",
+									"value": "number",
+									"description": "Número da instituição no Sicoob."
+								}
+							],
+							"variable": [
+								{
+									"key": "nsu",
+									"value": "",
+									"description": "Código que identifica a transação de pagamento realizado."
+								}
+							]
+						},
+						"description": "Retorna as informações do pagamento, juntamente com a segunda via do comprovante."
+					},
+					"response": [
+						{
+							"name": "200",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n  \"resultado\": {\r\n    \"comprovante\": \"PCFbQ0RBVEFbICBEYWRvcyBkbyBjb21wcm92YW50ZSAJCiAgXV0+\",\r\n    \"pagamento\": {\r\n      \"valorPago\": 1171.23,\r\n      \"nsu\": 183390172928,\r\n      \"dataPagamento\": \"2024-05-10\",\r\n      \"valorDocumento\": 1171.23,\r\n      \"valorDesconto\": 11.23,\r\n      \"valorJuros\": 1.71,\r\n      \"valorMulta\": 17.23,\r\n      \"autenticacao\": \"71205202-2DBB-46C7-BA31-0DFB8DC64EBE\"\r\n    }\r\n  }\r\n}"
+						},
+						{
+							"name": "400",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"400\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						},
+						{
+							"name": "500",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"500\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						}
+					]
+				},
+				{
+					"name": "Consulta de conciliação das arrecadações",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer{{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/conciliacoes?instituicao=number&transacao=number&dataMovimento=$date",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"convenios-pagamentos",
+								"v2",
+								"arrecadacao",
+								"conciliacoes"
+							],
+							"query": [
+								{
+									"key": "instituicao",
+									"value": "number",
+									"description": "Número da instituição no Sicoob."
+								},
+								{
+									"key": "transacao",
+									"value": "number",
+									"description": "Código identificador da transação do cliente."
+								},
+								{
+									"key": "dataMovimento",
+									"value": "$date",
+									"description": "Data de movimento. Formato RFC 3339, seção 5.6."
+								}
+							]
+						},
+						"description": "Retorna as informações de conciliação das arrecadações por data de movimento."
+					},
+					"response": [
+						{
+							"name": "200",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n  \"resultado\": [\r\n    {\r\n      \"situacao\": \"Aceito\",\r\n      \"convenio\": \"1\",\r\n      \"siglaConvenio\": \"SiG\",\r\n      \"valorTotal\": 1171.23,\r\n      \"quantidade\": 0\r\n    }\r\n  ]\r\n}"
+						},
+						{
+							"name": "400",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"400\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						},
+						{
+							"name": "500",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"500\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						}
+					]
+				},
+				{
+					"name": "Listagem de convênios habilitados",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer{{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/conciliacoes?instituicao=number&transacao=number",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"convenios-pagamentos",
+								"v2",
+								"arrecadacao",
+								"conciliacoes"
+							],
+							"query": [
+								{
+									"key": "instituicao",
+									"value": "number",
+									"description": "Número da instituição no Sicoob."
+								},
+								{
+									"key": "transacao",
+									"value": "number",
+									"description": "Código identificador da transação do cliente."
+								}
+							]
+						},
+						"description": "Retorna as informações de convênios habilitados para arrecadação."
+					},
+					"response": [
+						{
+							"name": "200",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n  \"resultado\": [\r\n    {\r\n      \"identificador\": \"0183390172928\",\r\n      \"sigla\": \"Sigla - 001\",\r\n      \"codigoFebraban\": \"0006\",\r\n      \"segmento\": 4\r\n    }\r\n  ]\r\n}"
+						},
+						{
+							"name": "400",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"400\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						},
+						{
+							"name": "500",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer{{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/convenios-pagamentos/v2/arrecadacao/codigo-barras/:codigoBarras?dataPagamento=string&transacao=number&canal=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"convenios-pagamentos",
+										"v2",
+										"arrecadacao",
+										"codigo-barras",
+										":codigoBarras"
+									],
+									"query": [
+										{
+											"key": "dataPagamento",
+											"value": "string",
+											"description": "Data de pagamento. Formato RFC 3339, seção 5.6 (yyyy-mm-dd)."
+										},
+										{
+											"key": "transacao",
+											"value": "number",
+											"description": "Código identificador da transação do cliente."
+										},
+										{
+											"key": "canal",
+											"value": "integer",
+											"description": "Canais: \n* `2` - Caixa\n* `3` - Terminal de auto atendimento\n* `4` - Internet Banking\n* `5` - Office Banking\n* `6` - Mobile Banking"
+										}
+									],
+									"variable": [
+										{
+											"key": "codigoBarras",
+											"value": "string",
+											"description": "Número do código de barras (sem dígito verificador)."
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"name": "Content-Type",
+									"description": "",
+									"type": "text"
+								}
+							],
+							"cookie": [],
+							"body": "{\r\n    \"mensagens\": [\r\n        {\r\n            \"codigo\": \"500\",\r\n            \"mensagem\": \"\"\r\n        }\r\n    ]\r\n}"
+						}
+					]
+				}
+			]
+		}
+	]
+}

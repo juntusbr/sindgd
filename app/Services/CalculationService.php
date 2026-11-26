@@ -38,7 +38,7 @@ final class CalculationService
         }
 
         if ((int) $type['include_bank_fee'] === 1) {
-            $fee = $this->fetchBoletoFee((int) $type['bank_account_id'], $pdo);
+            $fee = $this->fetchBoletoFee((int) $type['bank_account_id'], $tenantId, $pdo);
             $result['amount'] = round($result['amount'] + $fee, 2);
             $result['bank_fee'] = $fee;
         } else {
@@ -163,12 +163,12 @@ final class CalculationService
         return ['rate' => $rate, 'amount' => round((float) $rate['add_amount'], 2)];
     }
 
-    private function fetchBoletoFee(int $bankAccountId, PDO $pdo): float
+    private function fetchBoletoFee(int $bankAccountId, int $tenantId, PDO $pdo): float
     {
         $statement = $pdo->prepare(
-            'SELECT boleto_fee FROM bank_accounts WHERE id = :id LIMIT 1'
+            'SELECT boleto_fee FROM bank_accounts WHERE id = :id AND tenant_id = :tenant_id LIMIT 1'
         );
-        $statement->execute(['id' => $bankAccountId]);
+        $statement->execute(['id' => $bankAccountId, 'tenant_id' => $tenantId]);
         $row = $statement->fetch(PDO::FETCH_ASSOC);
 
         return $row !== false ? (float) $row['boleto_fee'] : 0.0;

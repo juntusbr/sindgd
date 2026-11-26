@@ -4,16 +4,20 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
-use App\Core\Database;
 use App\Core\Logger;
+use App\Repositories\MasterDataRepository;
 use App\Security\Permissions;
 use OpenApi\Attributes as OA;
-use PDO;
 use PDOException;
 use Throwable;
 
 final class MasterDataController extends Controller
 {
+    public function __construct(
+        private ?MasterDataRepository $masterDataRepository = null
+    ) {
+    }
+
     // -------------------------------------------------------------------------
     // Página unificada
     // -------------------------------------------------------------------------
@@ -64,15 +68,7 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, code_ibge, reference_zip_code, name, uf, status
-             FROM cities
-             WHERE tenant_id = :tenant_id
-             ORDER BY id DESC'
-        );
-        $statement->execute(['tenant_id' => $this->tenantId($user)]);
-
-        $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Cidades carregadas.');
+        $this->respond(true, $this->masterDataRepository()->listCities($this->tenantId($user)), 'Cidades carregadas.');
     }
 
     #[OA\Post(
@@ -130,23 +126,12 @@ final class MasterDataController extends Controller
         }
 
         try {
-            $statement = Database::getInstance()->getConnection()->prepare(
-                'INSERT INTO cities (tenant_id, code_ibge, reference_zip_code, name, uf)
-                 VALUES (:tenant_id, :code_ibge, :reference_zip_code, :name, :uf)'
-            );
-            $statement->execute([
-                'tenant_id' => $tenantId,
-                'code_ibge' => $codeIbge,
-                'reference_zip_code' => $referenceZipCode,
-                'name' => $name,
-                'uf' => $uf,
-            ]);
+            $id = $this->masterDataRepository()->createCity($tenantId, $name, $uf, $codeIbge, $referenceZipCode);
         } catch (Throwable) {
             $this->respond(false, [], 'Não foi possível salvar a cidade.', 422);
             return;
         }
 
-        $id = (int) Database::getInstance()->getConnection()->lastInsertId();
         $this->auditLog('CREATE', 'cities', $id, [], [
             'name' => $name,
             'uf' => $uf,
@@ -221,25 +206,14 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $old = $this->fetchOne('cities', $id, $tenantId);
+        $old = $this->masterDataRepository()->find('cities', $tenantId, $id);
 
         if ($old === null) {
             $this->respond(false, [], 'Cidade não encontrada.', 404);
             return;
         }
 
-        Database::getInstance()->getConnection()->prepare(
-            'UPDATE cities
-             SET code_ibge = :code_ibge, reference_zip_code = :reference_zip_code, name = :name, uf = :uf
-             WHERE id = :id AND tenant_id = :tenant_id'
-        )->execute([
-            'code_ibge' => $codeIbge,
-            'reference_zip_code' => $referenceZipCode,
-            'name' => $name,
-            'uf' => $uf,
-            'id' => $id,
-            'tenant_id' => $tenantId,
-        ]);
+        $this->masterDataRepository()->updateCity($tenantId, $id, $name, $uf, $codeIbge, $referenceZipCode);
 
         $this->auditLog('UPDATE', 'cities', $id, $old, [
             'name' => $name,
@@ -362,23 +336,9 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, code_ibge, reference_zip_code, name, uf
-             FROM cities
-             WHERE tenant_id = :tenant_id
-               AND status = 1
-               AND uf = :uf
-               AND name = :name
-             LIMIT 1'
-        );
-        $statement->execute([
-            'tenant_id' => $tenantId,
-            'uf' => $uf,
-            'name' => $name,
-        ]);
-        $city = $statement->fetch(PDO::FETCH_ASSOC);
+        $city = $this->masterDataRepository()->resolveCity($tenantId, $name, $uf);
 
-        if ($city === false) {
+        if ($city === null) {
             Logger::write('Cidade fora da base territorial via CEP', 'WARN', [
                 'tenant_id' => $tenantId,
                 'name' => $name,
@@ -418,15 +378,7 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, cnae_code, description, status
-             FROM activities
-             WHERE tenant_id = :tenant_id
-             ORDER BY id DESC'
-        );
-        $statement->execute(['tenant_id' => $this->tenantId($user)]);
-
-        $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Atividades carregadas.');
+        $this->respond(true, $this->masterDataRepository()->listActivities($this->tenantId($user)), 'Atividades carregadas.');
     }
 
     #[OA\Post(
@@ -475,16 +427,12 @@ final class MasterDataController extends Controller
         }
 
         try {
-            $statement = Database::getInstance()->getConnection()->prepare(
-                'INSERT INTO activities (tenant_id, cnae_code, description) VALUES (:tenant_id, :cnae_code, :description)'
-            );
-            $statement->execute(['tenant_id' => $tenantId, 'cnae_code' => $cnaeCode, 'description' => $description]);
+            $id = $this->masterDataRepository()->createActivity($tenantId, $cnaeCode, $description);
         } catch (Throwable) {
             $this->respond(false, [], 'Não foi possível salvar a atividade.', 422);
             return;
         }
 
-        $id = (int) Database::getInstance()->getConnection()->lastInsertId();
         $this->auditLog('CREATE', 'activities', $id, [], ['cnae_code' => $cnaeCode, 'description' => $description], $tenantId);
         Logger::write('Atividade CNAE criada', 'INFO', ['id' => $id, 'cnae_code' => $cnaeCode, 'tenant_id' => $tenantId]);
 
@@ -540,16 +488,14 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $old = $this->fetchOne('activities', $id, $tenantId);
+        $old = $this->masterDataRepository()->find('activities', $tenantId, $id);
 
         if ($old === null) {
             $this->respond(false, [], 'Atividade não encontrada.', 404);
             return;
         }
 
-        Database::getInstance()->getConnection()->prepare(
-            'UPDATE activities SET cnae_code = :cnae_code, description = :description WHERE id = :id AND tenant_id = :tenant_id'
-        )->execute(['cnae_code' => $cnaeCode, 'description' => $description, 'id' => $id, 'tenant_id' => $tenantId]);
+        $this->masterDataRepository()->updateActivity($tenantId, $id, $cnaeCode, $description);
 
         $this->auditLog('UPDATE', 'activities', $id, $old, ['cnae_code' => $cnaeCode, 'description' => $description], $tenantId);
         Logger::write('Atividade CNAE atualizada', 'INFO', ['id' => $id, 'tenant_id' => $tenantId]);
@@ -661,21 +607,9 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, cnae_code, description
-             FROM activities
-             WHERE tenant_id = :tenant_id
-               AND status = 1
-               AND cnae_code = :cnae_code
-             LIMIT 1'
-        );
-        $statement->execute([
-            'tenant_id' => $tenantId,
-            'cnae_code' => $cnaeCode,
-        ]);
-        $activity = $statement->fetch(PDO::FETCH_ASSOC);
+        $activity = $this->masterDataRepository()->resolveActivity($tenantId, $cnaeCode);
 
-        if ($activity === false) {
+        if ($activity === null) {
             Logger::write('CNAE fora da base econômica via CNPJ', 'WARN', [
                 'tenant_id' => $tenantId,
                 'cnae_code' => $cnaeCode,
@@ -714,15 +648,7 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, name, status
-             FROM regimes
-             WHERE tenant_id = :tenant_id
-             ORDER BY id DESC'
-        );
-        $statement->execute(['tenant_id' => $this->tenantId($user)]);
-
-        $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Regimes carregados.');
+        $this->respond(true, $this->masterDataRepository()->listRegimes($this->tenantId($user)), 'Regimes carregados.');
     }
 
     #[OA\Post(
@@ -769,16 +695,12 @@ final class MasterDataController extends Controller
         }
 
         try {
-            $statement = Database::getInstance()->getConnection()->prepare(
-                'INSERT INTO regimes (tenant_id, name) VALUES (:tenant_id, :name)'
-            );
-            $statement->execute(['tenant_id' => $tenantId, 'name' => $name]);
+            $id = $this->masterDataRepository()->createRegime($tenantId, $name);
         } catch (Throwable) {
             $this->respond(false, [], 'Não foi possível salvar o regime.', 422);
             return;
         }
 
-        $id = (int) Database::getInstance()->getConnection()->lastInsertId();
         $this->auditLog('CREATE', 'regimes', $id, [], ['name' => $name], $tenantId);
         Logger::write('Regime criado', 'INFO', ['id' => $id, 'name' => $name, 'tenant_id' => $tenantId]);
 
@@ -832,16 +754,14 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $old = $this->fetchOne('regimes', $id, $tenantId);
+        $old = $this->masterDataRepository()->find('regimes', $tenantId, $id);
 
         if ($old === null) {
             $this->respond(false, [], 'Regime não encontrado.', 404);
             return;
         }
 
-        Database::getInstance()->getConnection()->prepare(
-            'UPDATE regimes SET name = :name WHERE id = :id AND tenant_id = :tenant_id'
-        )->execute(['name' => $name, 'id' => $id, 'tenant_id' => $tenantId]);
+        $this->masterDataRepository()->updateRegime($tenantId, $id, $name);
 
         $this->auditLog('UPDATE', 'regimes', $id, $old, ['name' => $name], $tenantId);
         Logger::write('Regime atualizado', 'INFO', ['id' => $id, 'tenant_id' => $tenantId]);
@@ -936,15 +856,7 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, acronym, name, status
-             FROM company_sizes
-             WHERE tenant_id = :tenant_id
-             ORDER BY id DESC'
-        );
-        $statement->execute(['tenant_id' => $this->tenantId($user)]);
-
-        $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Portes carregados.');
+        $this->respond(true, $this->masterDataRepository()->listCompanySizes($this->tenantId($user)), 'Portes carregados.');
     }
 
     #[OA\Post(
@@ -960,6 +872,7 @@ final class MasterDataController extends Controller
                 properties: [
                     new OA\Property(property: 'acronym', type: 'string', example: 'ME'),
                     new OA\Property(property: 'name',    type: 'string', example: 'Microempresa'),
+                    new OA\Property(property: 'display_order', type: 'integer', example: 20),
                 ]
             )
         ),
@@ -986,6 +899,7 @@ final class MasterDataController extends Controller
         $tenantId = $this->tenantId($user);
         $acronym  = strtoupper(trim((string) ($payload['acronym'] ?? '')));
         $name     = trim((string) ($payload['name'] ?? ''));
+        $displayOrder = $this->normalizeDisplayOrder($payload['display_order'] ?? 500);
 
         if ($acronym === '' || $name === '') {
             $this->respond(false, [], 'Sigla e nome são obrigatórios.', 422);
@@ -993,18 +907,15 @@ final class MasterDataController extends Controller
         }
 
         try {
-            $statement = Database::getInstance()->getConnection()->prepare(
-                'INSERT INTO company_sizes (tenant_id, acronym, name) VALUES (:tenant_id, :acronym, :name)'
-            );
-            $statement->execute(['tenant_id' => $tenantId, 'acronym' => $acronym, 'name' => $name]);
+            $id = $this->masterDataRepository()->createCompanySize($tenantId, $acronym, $name, $displayOrder);
         } catch (Throwable) {
             $this->respond(false, [], 'Não foi possível salvar o porte.', 422);
             return;
         }
 
-        $id = (int) Database::getInstance()->getConnection()->lastInsertId();
-        $this->auditLog('CREATE', 'company_sizes', $id, [], ['acronym' => $acronym, 'name' => $name], $tenantId);
-        Logger::write('Porte criado', 'INFO', ['id' => $id, 'acronym' => $acronym, 'tenant_id' => $tenantId]);
+        $newData = ['acronym' => $acronym, 'name' => $name, 'display_order' => $displayOrder];
+        $this->auditLog('CREATE', 'company_sizes', $id, [], $newData, $tenantId);
+        Logger::write('Porte criado', 'INFO', ['id' => $id, 'acronym' => $acronym, 'display_order' => $displayOrder, 'tenant_id' => $tenantId]);
 
         $this->respond(true, ['id' => $id], 'Porte cadastrado com sucesso.', 201);
     }
@@ -1025,6 +936,7 @@ final class MasterDataController extends Controller
                 properties: [
                     new OA\Property(property: 'acronym', type: 'string'),
                     new OA\Property(property: 'name',    type: 'string'),
+                    new OA\Property(property: 'display_order', type: 'integer'),
                 ]
             )
         ),
@@ -1052,24 +964,23 @@ final class MasterDataController extends Controller
         $tenantId = $this->tenantId($user);
         $acronym  = strtoupper(trim((string) ($payload['acronym'] ?? '')));
         $name     = trim((string) ($payload['name'] ?? ''));
+        $displayOrder = $this->normalizeDisplayOrder($payload['display_order'] ?? 500);
 
         if ($id === 0 || $acronym === '' || $name === '') {
             $this->respond(false, [], 'ID, sigla e nome são obrigatórios.', 422);
             return;
         }
 
-        $old = $this->fetchOne('company_sizes', $id, $tenantId);
+        $old = $this->masterDataRepository()->find('company_sizes', $tenantId, $id);
 
         if ($old === null) {
             $this->respond(false, [], 'Porte não encontrado.', 404);
             return;
         }
 
-        Database::getInstance()->getConnection()->prepare(
-            'UPDATE company_sizes SET acronym = :acronym, name = :name WHERE id = :id AND tenant_id = :tenant_id'
-        )->execute(['acronym' => $acronym, 'name' => $name, 'id' => $id, 'tenant_id' => $tenantId]);
+        $this->masterDataRepository()->updateCompanySize($tenantId, $id, $acronym, $name, $displayOrder);
 
-        $this->auditLog('UPDATE', 'company_sizes', $id, $old, ['acronym' => $acronym, 'name' => $name], $tenantId);
+        $this->auditLog('UPDATE', 'company_sizes', $id, $old, ['acronym' => $acronym, 'name' => $name, 'display_order' => $displayOrder], $tenantId);
         Logger::write('Porte atualizado', 'INFO', ['id' => $id, 'tenant_id' => $tenantId]);
 
         $this->respond(true, [], 'Porte atualizado com sucesso.');
@@ -1177,22 +1088,9 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, acronym, name
-             FROM company_sizes
-             WHERE tenant_id = ?
-               AND status = 1
-               AND (
-                    UPPER(acronym) IN (' . implode(',', array_fill(0, count($terms), '?')) . ')
-                    OR UPPER(name) IN (' . implode(',', array_fill(0, count($terms), '?')) . ')
-               )
-             ORDER BY id ASC
-             LIMIT 1'
-        );
-        $statement->execute(array_merge([$tenantId], $terms, $terms));
-        $size = $statement->fetch(PDO::FETCH_ASSOC);
+        $size = $this->masterDataRepository()->resolveCompanySize($tenantId, $terms);
 
-        if ($size === false) {
+        if ($size === null) {
             Logger::write('Porte fora da base via CNPJ', 'WARN', [
                 'tenant_id' => $tenantId,
                 'terms' => $terms,
@@ -1279,17 +1177,6 @@ final class MasterDataController extends Controller
         return $id > 0 ? $id : 0;
     }
 
-    private function fetchOne(string $table, int $id, int $tenantId): ?array
-    {
-        $statement = Database::getInstance()->getConnection()->prepare(
-            "SELECT * FROM {$table} WHERE id = :id AND tenant_id = :tenant_id LIMIT 1"
-        );
-        $statement->execute(['id' => $id, 'tenant_id' => $tenantId]);
-        $row = $statement->fetch(PDO::FETCH_ASSOC);
-
-        return $row !== false ? $row : null;
-    }
-
     private function toggleStatus(string $table, int $id, int $tenantId): void
     {
         if ($id === 0) {
@@ -1305,16 +1192,14 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            "UPDATE {$table} SET status = :status WHERE id = :id AND tenant_id = :tenant_id"
-        );
-        $statement->execute(['status' => $status, 'id' => $id, 'tenant_id' => $tenantId]);
+        $record = $this->masterDataRepository()->find($table, $tenantId, $id);
 
-        if ($statement->rowCount() === 0) {
+        if (!$this->masterDataRepository()->setStatus($table, $tenantId, $id, $status)) {
             $this->respond(false, [], 'Registro não encontrado.', 404);
             return;
         }
 
+        $this->auditLog('STATUS_CHANGE', $table, $id, ['status' => (int) ($record['status'] ?? 1)], ['status' => $status], $tenantId);
         Logger::write('Status alterado', 'INFO', ['table' => $table, 'id' => $id, 'status' => $status, 'tenant_id' => $tenantId]);
         $this->respond(true, [], 'Status atualizado.');
     }
@@ -1326,7 +1211,7 @@ final class MasterDataController extends Controller
             return;
         }
 
-        $record = $this->fetchOne($table, $id, $tenantId);
+        $record = $this->masterDataRepository()->find($table, $tenantId, $id);
 
         if ($record === null) {
             $this->respond(false, [], 'Registro não encontrado.', 404);
@@ -1334,26 +1219,32 @@ final class MasterDataController extends Controller
         }
 
         try {
-            $statement = Database::getInstance()->getConnection()->prepare(
-                "DELETE FROM {$table} WHERE id = :id AND tenant_id = :tenant_id"
-            );
-            $statement->execute(['id' => $id, 'tenant_id' => $tenantId]);
+            $this->masterDataRepository()->delete($table, $tenantId, $id);
         } catch (PDOException $e) {
             // FK violation — registro está vinculado a outra entidade
             if (str_starts_with($e->getCode(), '23')) {
-                $this->respond(false, [], 'Não é possível excluir: registro está vinculado a outros cadastros.', 409);
+                $this->respond(false, [], 'Não é possível inativar: registro está vinculado a outros cadastros.', 409);
                 return;
             }
 
-            Logger::write('Erro ao excluir registro', 'ERROR', ['table' => $table, 'id' => $id, 'error' => $e->getMessage()]);
-            $this->respond(false, [], 'Erro ao excluir o registro.', 500);
+            Logger::write('Erro ao inativar registro', 'ERROR', ['table' => $table, 'id' => $id, 'error' => $e->getMessage()]);
+            $this->respond(false, [], 'Erro ao inativar o registro.', 500);
             return;
         }
 
-        $this->auditLog('DELETE', $table, $id, $record, [], $tenantId);
-        Logger::write('Registro excluído', 'INFO', ['table' => $table, 'id' => $id, 'tenant_id' => $tenantId]);
+        $this->auditLog('STATUS_CHANGE', $table, $id, ['status' => (int) ($record['status'] ?? 1)], ['status' => 0], $tenantId);
+        Logger::write('Registro inativado', 'INFO', ['table' => $table, 'id' => $id, 'tenant_id' => $tenantId]);
 
-        $this->respond(true, [], 'Registro excluído com sucesso.');
+        $this->respond(true, [], 'Registro inativado com sucesso.');
+    }
+
+    private function masterDataRepository(): MasterDataRepository
+    {
+        if ($this->masterDataRepository === null) {
+            $this->masterDataRepository = new MasterDataRepository();
+        }
+
+        return $this->masterDataRepository;
     }
 
     private function isValidCnae(string $value): bool
@@ -1403,6 +1294,14 @@ final class MasterDataController extends Controller
 
     private function companySizeTerms(array $payload): array
     {
+        // opcao_pelo_mei from BrasilAPI is the only reliable MEI signal —
+        // the RF sends porte="MICRO EMPRESA" for both ME and MEI.
+        $isMei = filter_var($payload['opcao_pelo_mei'] ?? null, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+
+        if ($isMei === true) {
+            return ['MEI', 'MICROEMPREENDEDOR INDIVIDUAL'];
+        }
+
         $rawValues = [
             $payload['acronym'] ?? null,
             $payload['name'] ?? null,
@@ -1446,6 +1345,12 @@ final class MasterDataController extends Controller
 
     private function companySizeSuggestion(array $payload): array
     {
+        $isMei = filter_var($payload['opcao_pelo_mei'] ?? null, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+
+        if ($isMei === true) {
+            return ['acronym' => 'MEI', 'name' => 'Microempreendedor Individual'];
+        }
+
         $description = trim((string) ($payload['descricao_porte'] ?? $payload['porte'] ?? ''));
         $normalized = $this->normalizeLookupText($description);
 
@@ -1469,6 +1374,17 @@ final class MasterDataController extends Controller
             'acronym' => mb_substr($normalized !== '' ? preg_replace('/[^A-Z0-9]+/', '', $normalized) ?? '' : 'NOVO', 0, 20),
             'name' => $description !== '' ? $description : 'Porte informado pela consulta CNPJ',
         ];
+    }
+
+    private function normalizeDisplayOrder(mixed $value): int
+    {
+        $order = filter_var($value, FILTER_VALIDATE_INT);
+
+        if ($order === false) {
+            return 500;
+        }
+
+        return max(0, min(9999, $order));
     }
 
     private function normalizeLookupText(string $value): string

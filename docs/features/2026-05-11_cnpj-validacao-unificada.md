@@ -5,22 +5,22 @@ Centralizar a lógica de validação e normalização de CNPJ em um único helpe
 
 ## Contexto: Mudança no Formato de CNPJ
 
-A Receita Federal passará a emitir CNPJs com letras (`A–Z`) nos 8 primeiros caracteres da raiz a partir de julho/2026.
+A Receita Federal passará a emitir CNPJs com letras (`A–Z`) nas 12 primeiras posições a partir de julho/2026.
 
 | Campo | Formato atual | Formato 2026+ |
 |---|---|---|
 | Raiz (posições 1–8) | `\d{8}` | `[A-Z0-9]{8}` |
-| Filial (posições 9–12) | `\d{4}` | `\d{4}` (sem mudança) |
+| Ordem do estabelecimento (posições 9–12) | `\d{4}` | `[A-Z0-9]{4}` |
 | DV (posições 13–14) | `\d{2}` (sem mudança) | `\d{2}` (sem mudança) |
-| Algoritmo DV | mod-11, pesos 2–9 rotativos | mod-11, mesmo algoritmo, mas valores base-36 (A=10…Z=35) |
+| Algoritmo DV | mod-11, pesos 2–9 rotativos | mod-11, mesmo algoritmo, mas valores ASCII menos 48 (A=17…Z=42) |
 
-CNPJs puramente numéricos antigos continuam válidos — o algoritmo base-36 é retrocompatível (dígitos 0–9 têm o mesmo valor).
+CNPJs puramente numéricos antigos continuam válidos — a conversão ASCII menos 48 preserva dígitos 0–9 com o mesmo valor.
 
 ## Entrega
 
 ### `app/Support/Cnpj.php` (novo)
 Helper final com dois métodos públicos:
-- `Cnpj::validate(string $raw): bool` — valida formato (`[A-Z0-9]{12}\d{2}`) + rejeita sequências iguais + verifica os dois dígitos verificadores com mod-11 base-36.
+- `Cnpj::validate(string $raw): bool` — valida formato (`[A-Z0-9]{12}\d{2}`) + rejeita sequências iguais + verifica os dois dígitos verificadores com mod-11 usando ASCII menos 48.
 - `Cnpj::normalize(string $raw): string` — remove pontuação e retorna string 14-char em maiúsculas, sem validar.
 
 ### Controllers atualizados
@@ -38,7 +38,7 @@ Helper final com dois métodos públicos:
 | `BBApiProvider` | Mesma correção |
 
 ### `public/assets/js/cnpj_lookup.js` — validação client-side
-Adicionada função `validateCheckDigits(clean)` espelhando o algoritmo PHP (base-36, mod-11).
+Adicionada função `validateCheckDigits(clean)` espelhando o algoritmo PHP (ASCII menos 48, mod-11).
 
 Fluxo revisado ao digitar 14 caracteres:
 

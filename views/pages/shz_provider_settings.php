@@ -31,11 +31,12 @@ use App\Banking\BankProviderRegistry;
                             <th>Link do portal</th>
                             <th>Label do link</th>
                             <th>Docs</th>
+                            <th>Certificado</th>
                             <th class="w-1">Ações</th>
                         </tr>
                     </thead>
                     <tbody id="providersTableBody">
-                        <tr><td colspan="6" class="text-center text-secondary py-4">Carregando…</td></tr>
+                        <tr><td colspan="7" class="text-center text-secondary py-4">Carregando…</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -112,7 +113,7 @@ use App\Banking\BankProviderRegistry;
 
 <!-- Modal edição -->
 <div class="modal modal-blur fade" id="providerModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-dialog modal-xl modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title">Editar Provider</h5>
@@ -120,28 +121,65 @@ use App\Banking\BankProviderRegistry;
             </div>
             <div class="modal-body">
                 <input type="hidden" id="editProvider">
-                <div class="mb-3">
-                    <label class="form-label">Provider</label>
-                    <input class="form-control" id="editProviderName" readonly>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">Status</label>
-                    <div class="form-check form-switch">
-                        <input class="form-check-input" type="checkbox" id="editEnabled">
-                        <label class="form-check-label" for="editEnabled">Habilitado</label>
+                <div class="row g-4">
+                    <div class="col-lg-6">
+                        <div class="text-secondary text-uppercase small fw-semibold mb-3">Dados do provider</div>
+                        <div class="mb-3">
+                            <label class="form-label">Provider</label>
+                            <input class="form-control" id="editProviderName" readonly>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Status</label>
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="editEnabled">
+                                <label class="form-check-label" for="editEnabled">Habilitado</label>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">URL do portal</label>
+                            <input class="form-control" type="url" id="editPortalUrl" placeholder="https://developers.banco.com.br/">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Label do link</label>
+                            <input class="form-control" id="editPortalLabel" placeholder="Portal Banco Developer" maxlength="100">
+                        </div>
+                        <div class="mb-0">
+                            <label class="form-label">URL de documentação <span class="text-muted">(opcional)</span></label>
+                            <input class="form-control" type="url" id="editDocsUrl" placeholder="https://developers.banco.com.br/docs">
+                        </div>
                     </div>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">URL do portal</label>
-                    <input class="form-control" type="url" id="editPortalUrl" placeholder="https://developers.banco.com.br/">
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">Label do link</label>
-                    <input class="form-control" id="editPortalLabel" placeholder="Portal Banco Developer" maxlength="100">
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">URL de documentação <span class="text-muted">(opcional)</span></label>
-                    <input class="form-control" type="url" id="editDocsUrl" placeholder="https://developers.banco.com.br/docs">
+
+                    <div class="col-lg-6">
+                        <div class="text-secondary text-uppercase small fw-semibold mb-3">Certificado e parceria</div>
+                        <div class="mb-3">
+                            <label class="form-label">Certificado mTLS do provider</label>
+                            <select class="form-select" id="editCertificateMode">
+                                <option value="tenant">Certificado do sindicato</option>
+                                <option value="partner_with_tenant_fallback">Certificado de parceria SHZ + fallback do sindicato</option>
+                            </select>
+                            <div class="form-hint">
+                                Sicoob sem parceria usa Client ID + certificado A1 do cooperado. Com parceria, a SHZ mantém um certificado global; se ele não existir ou não estiver válido, o certificado cadastrado pelo tenant segue como fallback.
+                            </div>
+                        </div>
+                        <div class="alert alert-info" id="partnerCertificateStatus"></div>
+                        <div class="row g-3">
+                            <div class="col-md-7">
+                                <label class="form-label">Enviar certificado de parceria <span class="text-muted">(.pem ou .p12)</span></label>
+                                <input class="form-control" type="file" id="partnerCertificateFile" accept=".pem,.p12">
+                            </div>
+                            <div class="col-md-5">
+                                <label class="form-label">Senha do certificado <span class="text-muted">(para .p12)</span></label>
+                                <input class="form-control" type="password" id="partnerCertificatePassword" autocomplete="new-password">
+                            </div>
+                            <div class="col-12">
+                                <button type="button" class="btn btn-outline-primary btn-sm" id="uploadPartnerCertificateBtn">Enviar certificado de parceria</button>
+                            </div>
+                        </div>
+                        <div class="mt-3">
+                            <label class="form-label">Observações internas SHZ</label>
+                            <textarea class="form-control" id="editPartnerCertificateNotes" rows="2" maxlength="500" placeholder="Ex.: parceria Sicoob sem necessidade de certificado do tenant em produção."></textarea>
+                        </div>
+                    </div>
                 </div>
             </div>
             <div class="modal-footer">
@@ -248,6 +286,7 @@ use App\Banking\BankProviderRegistry;
     const saveBtn     = document.getElementById('saveProviderBtn');
     const saveBankLogoBtn = document.getElementById('saveBankLogoBtn');
     const saveBoletoTemplateBtn = document.getElementById('saveBoletoTemplateBtn');
+    const uploadPartnerCertificateBtn = document.getElementById('uploadPartnerCertificateBtn');
     const newBankLogoBtn = document.getElementById('newBankLogoBtn');
     const newBoletoTemplateBtn = document.getElementById('newBoletoTemplateBtn');
     const bankLogoLookupHint = document.getElementById('bankLogoLookupHint');
@@ -284,7 +323,7 @@ use App\Banking\BankProviderRegistry;
 
     function render(rows) {
         if (!rows.length) {
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-secondary py-4">Nenhum provider.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-secondary py-4">Nenhum provider.</td></tr>';
             return;
         }
 
@@ -298,6 +337,7 @@ use App\Banking\BankProviderRegistry;
                 <td>${r.portal_url ? `<a href="${r.portal_url}" target="_blank" rel="noopener">${r.portal_url}</a>` : '<span class="text-secondary">—</span>'}</td>
                 <td>${r.portal_label ?? '<span class="text-secondary">—</span>'}</td>
                 <td>${r.docs_url ? `<a href="${r.docs_url}" target="_blank" rel="noopener">Ver docs</a>` : '<span class="text-secondary">—</span>'}</td>
+                <td>${providerCertificateBadge(r)}</td>
                 <td>
                     <div class="sindg-actions">
                         <button class="btn btn-sm btn-icon sindg-action-btn js-toggle-provider"
@@ -315,6 +355,22 @@ use App\Banking\BankProviderRegistry;
         window.SindGAction?.refresh(tbody);
 
         tbody.dataset.rows = JSON.stringify(rows);
+    }
+
+    function providerCertificateBadge(row) {
+        if (row.certificate_mode === 'partner_with_tenant_fallback') {
+            const expires = row.partner_certificate_expires_at ? ` · vence ${dateLabel(row.partner_certificate_expires_at)}` : '';
+            return row.has_partner_certificate
+                ? `<span class="badge bg-green-lt text-green">Parceria SHZ</span><div class="text-secondary small">${escapeHtml(row.partner_certificate_filename || 'cert.pem')}${escapeHtml(expires)}</div>`
+                : '<span class="badge bg-yellow-lt text-yellow">Parceria sem arquivo</span><div class="text-secondary small">Tenant será fallback.</div>';
+        }
+
+        return '<span class="badge bg-blue-lt text-blue">Tenant</span><div class="text-secondary small">Certificado por sindicato.</div>';
+    }
+
+    function dateLabel(value) {
+        if (!value) return '';
+        return String(value).slice(0, 10).split('-').reverse().join('/');
     }
 
     function renderBoletoTemplates(rows) {
@@ -400,7 +456,24 @@ use App\Banking\BankProviderRegistry;
         document.getElementById('editPortalUrl').value     = r.portal_url   ?? '';
         document.getElementById('editPortalLabel').value   = r.portal_label ?? '';
         document.getElementById('editDocsUrl').value       = r.docs_url     ?? '';
+        document.getElementById('editCertificateMode').value = r.certificate_mode || 'tenant';
+        document.getElementById('editPartnerCertificateNotes').value = r.partner_certificate_notes || '';
+        document.getElementById('partnerCertificateFile').value = '';
+        document.getElementById('partnerCertificatePassword').value = '';
+        document.getElementById('partnerCertificateStatus').innerHTML = providerCertificateHelp(r);
         modal.show();
+    }
+
+    function providerCertificateHelp(row) {
+        if ((row.certificate_mode || 'tenant') === 'partner_with_tenant_fallback') {
+            if (row.has_partner_certificate) {
+                return `Certificado de parceria cadastrado para <strong>${escapeHtml(PROVIDER_LABELS[row.provider] || row.provider)}</strong>. O tenant poderá manter certificado próprio como fallback. ${row.partner_certificate_expires_at ? `Validade: <strong>${dateLabel(row.partner_certificate_expires_at)}</strong>.` : 'Validade não identificada.'}`;
+            }
+
+            return `Modo de parceria ativo, mas sem certificado global enviado. Até o envio do arquivo, o tenant continuará usando o certificado próprio quando o provider exigir mTLS.`;
+        }
+
+        return `Modo padrão: cada sindicato informa o próprio certificado quando o banco exigir mTLS. Para Sicoob com parceria homologada, selecione o modo de parceria e envie o certificado global SHZ.`;
     }
 
     function tableRowsFromDataset(tableBody) {
@@ -500,6 +573,8 @@ use App\Banking\BankProviderRegistry;
             portal_url:   document.getElementById('editPortalUrl').value.trim(),
             portal_label: document.getElementById('editPortalLabel').value.trim(),
             docs_url:     document.getElementById('editDocsUrl').value.trim(),
+            certificate_mode: document.getElementById('editCertificateMode').value,
+            partner_certificate_notes: document.getElementById('editPartnerCertificateNotes').value.trim(),
         };
 
         saveBtn.disabled    = true;
@@ -517,6 +592,56 @@ use App\Banking\BankProviderRegistry;
             })
             .catch(() => showToast('Erro ao salvar.'))
             .finally(() => { saveBtn.disabled = false; saveBtn.textContent = 'Salvar'; });
+    });
+
+    document.getElementById('editCertificateMode').addEventListener('change', () => {
+        const rows = tableRowsFromDataset(tbody);
+        const provider = document.getElementById('editProvider').value;
+        const current = rows.find(x => x.provider === provider) || { provider };
+        current.certificate_mode = document.getElementById('editCertificateMode').value;
+        document.getElementById('partnerCertificateStatus').innerHTML = providerCertificateHelp(current);
+    });
+
+    uploadPartnerCertificateBtn.addEventListener('click', () => {
+        const provider = document.getElementById('editProvider').value;
+        const file = document.getElementById('partnerCertificateFile').files[0];
+
+        if (!provider) {
+            showToast('Selecione um provider antes de enviar o certificado.');
+            return;
+        }
+
+        if (!file) {
+            showToast('Selecione um arquivo .pem ou .p12.');
+            return;
+        }
+
+        const form = new FormData();
+        form.append('provider', provider);
+        form.append('certificate', file);
+        form.append('certificate_password', document.getElementById('partnerCertificatePassword').value);
+
+        uploadPartnerCertificateBtn.disabled = true;
+        uploadPartnerCertificateBtn.textContent = 'Enviando…';
+
+        fetch('/admin/shz/api/provider-settings/certificate/', {
+            method: 'POST',
+            body: form,
+        })
+            .then(r => r.json())
+            .then(p => {
+                showToast(p.message || 'Certificado enviado.');
+                if (p.success) {
+                    document.getElementById('partnerCertificateFile').value = '';
+                    document.getElementById('partnerCertificatePassword').value = '';
+                    load();
+                }
+            })
+            .catch(() => showToast('Erro ao enviar certificado de parceria.'))
+            .finally(() => {
+                uploadPartnerCertificateBtn.disabled = false;
+                uploadPartnerCertificateBtn.textContent = 'Enviar certificado de parceria';
+            });
     });
 
     saveBoletoTemplateBtn.addEventListener('click', () => {

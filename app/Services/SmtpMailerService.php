@@ -35,16 +35,27 @@ final class SmtpMailerService
 
     public function send(string $toEmail, string $toName, string $subject, string $html, ?string $text = null): string
     {
+        $this->assertEmailAddress($toEmail, 'destinatário');
+        $this->assertHeaderValue($toName, 'nome do destinatário');
+        $this->assertHeaderValue($subject, 'assunto');
+
         try {
             $this->connect();
             $fromEmail = $this->required('from_email');
             $fromName = (string) (($this->settings['from_name'] ?? '') ?: $fromEmail);
             $replyTo = (string) (($this->settings['reply_to_email'] ?? '') ?: $fromEmail);
+            $this->assertEmailAddress($fromEmail, 'remetente');
+            $this->assertEmailAddress($replyTo, 'resposta');
+            $this->assertHeaderValue($fromName, 'nome do remetente');
+            $bccEmails = $this->bccEmails($toEmail);
             $messageId = sprintf('<%s.%s@%s>', bin2hex(random_bytes(10)), time(), $this->hostName());
             $body = $this->buildMessage($fromEmail, $fromName, $replyTo, $toEmail, $toName, $subject, $html, $text, $messageId);
 
             $this->command('MAIL FROM:<' . $fromEmail . '>', [250]);
             $this->command('RCPT TO:<' . $toEmail . '>', [250, 251]);
+            foreach ($bccEmails as $bccEmail) {
+                $this->command('RCPT TO:<' . $bccEmail . '>', [250, 251]);
+            }
             $this->command('DATA', [354]);
             $this->write($body . "\r\n.");
             $this->expect([250]);
@@ -269,9 +280,53 @@ final class SmtpMailerService
         return $name !== '' ? $this->encodeHeader($name) . ' <' . $email . '>' : '<' . $email . '>';
     }
 
+    private function assertEmailAddress(string $email, string $label): void
+    {
+        if (
+            $email === ''
+            || strlen($email) > 254
+            || preg_match('/[\x00-\x1F\x7F]/', $email) === 1
+            || filter_var($email, FILTER_VALIDATE_EMAIL) === false
+        ) {
+            throw new RuntimeException('Endereço de e-mail inválido para ' . $label . '.');
+        }
+    }
+
+    private function assertHeaderValue(string $value, string $label): void
+    {
+        if (preg_match('/[\r\n\x00]/', $value) === 1) {
+            throw new RuntimeException('Valor inválido no cabeçalho SMTP: ' . $label . '.');
+        }
+    }
+
     private function encodeHeader(string $value): string
     {
         return '=?UTF-8?B?' . base64_encode($value) . '?=';
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function bccEmails(string $toEmail): array
+    {
+        $raw = trim((string) ($this->settings['audit_bcc_email'] ?? ''));
+        if ($raw === '') {
+            return [];
+        }
+
+        $primary = mb_strtolower(trim($toEmail));
+        $emails = preg_split('/[;,\\s]+/', $raw) ?: [];
+        $bcc = [];
+
+        foreach ($emails as $email) {
+            $email = mb_strtolower(trim((string) $email));
+            if ($email === '' || $email === $primary || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                continue;
+            }
+            $bcc[$email] = $email;
+        }
+
+        return array_values($bcc);
     }
 
     private function required(string $key): string

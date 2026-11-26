@@ -48,6 +48,14 @@ use OpenApi\Attributes as OA;
             example: 'admin_sindicato'
         ),
         new OA\Property(property: 'status',     type: 'integer', enum: [0, 1], example: 1),
+        new OA\Property(
+            property: 'credential_state',
+            type: 'string',
+            enum: ['pending_invitation', 'expired_invitation', 'active', 'inactive'],
+            example: 'active'
+        ),
+        new OA\Property(property: 'invitation_pending', type: 'boolean', example: false),
+        new OA\Property(property: 'invitation_expires_at', type: 'string', format: 'date-time', nullable: true),
         new OA\Property(property: 'created_at', type: 'string',  format: 'date-time', nullable: true),
     ]
 )]
@@ -87,7 +95,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(
             property: 'status',
             type: 'string',
-            enum: ['open', 'paid', 'partial', 'cancelled'],
+            enum: ['open', 'paid', 'partial', 'cancelled', 'voided'],
             example: 'open'
         ),
         new OA\Property(property: 'paid_at',           type: 'string',  format: 'date-time', nullable: true),
@@ -108,6 +116,44 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'contact_name',  type: 'string',  nullable: true),
         new OA\Property(property: 'status',        type: 'integer', enum: [0, 1], example: 1),
         new OA\Property(property: 'company_count', type: 'integer', example: 12),
+    ]
+)]
+#[OA\Schema(
+    schema: 'ChangesFeedItem',
+    description: 'Item de sincronização incremental para o sistema externo de certificados (contribuinte ou escritório).',
+    properties: [
+        new OA\Property(property: 'external_code', type: 'string', nullable: true, example: '1042'),
+        new OA\Property(property: 'document',       type: 'string', nullable: true, description: 'CNPJ completo, sem máscara, para contribuinte (dado público). Ausente para escritório — não é enviado.', example: '12.345.678/0001-90'),
+        new OA\Property(property: 'name',           type: 'string', example: 'EMPRESA LTDA'),
+        new OA\Property(property: 'status',         type: 'integer', enum: [0, 1], example: 1),
+        new OA\Property(property: 'cancellation_reason', type: 'string', nullable: true, description: 'Motivo de inativação, só para contribuinte.', example: 'Encerramento das atividades'),
+        new OA\Property(property: 'cancelled_at',   type: 'string', format: 'date-time', nullable: true, description: 'Data/hora da inativação, só para contribuinte.'),
+        new OA\Property(property: 'updated_at',     type: 'string', format: 'date-time', nullable: true),
+    ]
+)]
+#[OA\Schema(
+    schema: 'CertificateDetailItem',
+    description: 'Detalhe cadastral pontual retornado para o sistema externo de certificados.',
+    properties: [
+        new OA\Property(property: 'external_code', type: 'string', nullable: true, example: '1042'),
+        new OA\Property(property: 'name',          type: 'string', example: 'EMPRESA LTDA'),
+        new OA\Property(property: 'document',      type: 'string', nullable: true, description: 'CNPJ completo, sem máscara, para contribuinte (dado público). Ausente para escritório — não é enviado.', example: '12.345.678/0001-90'),
+        new OA\Property(property: 'email',         type: 'string', nullable: true, example: 'contato@empresa.com.br'),
+        new OA\Property(property: 'city',          type: 'string', nullable: true, example: 'Araraquara'),
+        new OA\Property(property: 'uf',            type: 'string', nullable: true, example: 'SP'),
+        new OA\Property(
+            property: 'accountant',
+            nullable: true,
+            properties: [
+                new OA\Property(property: 'external_code', type: 'string', nullable: true, example: '18'),
+                new OA\Property(property: 'name', type: 'string', example: 'ESCRITORIO BENE CONTABILIDADE S/C'),
+            ],
+            type: 'object'
+        ),
+        new OA\Property(property: 'status',     type: 'integer', enum: [0, 1], example: 1),
+        new OA\Property(property: 'cancellation_reason', type: 'string', nullable: true, description: 'Motivo de inativação, só para contribuinte.', example: 'Encerramento das atividades'),
+        new OA\Property(property: 'cancelled_at', type: 'string', format: 'date-time', nullable: true, description: 'Data/hora da inativação, só para contribuinte.'),
+        new OA\Property(property: 'updated_at', type: 'string', format: 'date-time', nullable: true),
     ]
 )]
 #[OA\Schema(

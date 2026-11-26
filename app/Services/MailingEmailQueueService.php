@@ -12,6 +12,8 @@ use Throwable;
 
 final class MailingEmailQueueService
 {
+    private const TENANT_AUDIT_BCC_EMAIL = 'ellen@shz.com.br';
+
     public function process(?int $tenantId = null, int $limit = 20): array
     {
         $limit = max(1, min(500, $limit));
@@ -74,7 +76,7 @@ final class MailingEmailQueueService
         }
 
         try {
-            $messageId = (new SmtpMailerService($row))->send(
+            $messageId = (new SmtpMailerService($this->smtpWithAuditBcc($row)))->send(
                 $email,
                 (string) $row['recipient_name'],
                 (string) $row['subject'],
@@ -126,6 +128,17 @@ final class MailingEmailQueueService
             ->execute(['status' => $status, 'message' => $message, 'id' => (int) $row['id']]);
         $this->log($pdo, $row, $status === 'opted_out' ? 'opted_out' : 'skipped', $status, $message);
         $this->refreshCampaignCounters($pdo, (int) $row['campaign_id']);
+    }
+
+    /**
+     * @param array<string, mixed> $smtp
+     * @return array<string, mixed>
+     */
+    private function smtpWithAuditBcc(array $smtp): array
+    {
+        $smtp['audit_bcc_email'] = self::TENANT_AUDIT_BCC_EMAIL;
+
+        return $smtp;
     }
 
     private function log(PDO $pdo, array $row, string $event, string $status, string $message): void

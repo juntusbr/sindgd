@@ -81,7 +81,9 @@ final class ProviderFactory
 
         return match ($febraban) {
             BankProviderRegistry::FEBRABAN_SICOOB => new SicoobCnabProvider(),
-            BankProviderRegistry::FEBRABAN_CAIXA => new CaixaCnabProvider(),
+            BankProviderRegistry::FEBRABAN_CAIXA => !empty($account['caixa_sitcs_enabled'])
+                ? new CaixaSitcsCnabProvider()
+                : throw new \InvalidArgumentException('Conta Caixa 104 sem Guias SITCS habilitado. Configure a seção Guias SITCS em Cadastros Base > Contas Bancárias.'),
             BankProviderRegistry::FEBRABAN_BB => throw new \InvalidArgumentException('CNAB 240 Banco do Brasil ainda não foi implementado/homologado no SindG. Use a API BB para cobrança ou planeje o provider CNAB BB.'),
             default => throw new \InvalidArgumentException("Nenhum provider CNAB disponível para o banco FEBRABAN {$febraban}."),
         };

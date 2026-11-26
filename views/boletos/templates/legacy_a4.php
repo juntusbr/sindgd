@@ -55,6 +55,22 @@ if (preg_match('/^data:image\//', $pixQrText) === 1 || preg_match('/^https?:\/\/
 } elseif (preg_match('/^[A-Za-z0-9+\/=]{120,}$/', $pixQrText) === 1) {
     $pixImageSrc = 'data:image/png;base64,' . $pixQrText;
 }
+if ($pixImageSrc === '' && $pixText !== '' && class_exists(\BaconQrCode\Writer::class)) {
+    try {
+        $pixRenderer = new \BaconQrCode\Renderer\ImageRenderer(
+            new \BaconQrCode\Renderer\RendererStyle\RendererStyle(160, 2),
+            new \BaconQrCode\Renderer\Image\SvgImageBackEnd()
+        );
+        $pixSvg = (new \BaconQrCode\Writer($pixRenderer))->writeString(
+            $pixText,
+            'UTF-8',
+            \BaconQrCode\Common\ErrorCorrectionLevel::M()
+        );
+        $pixImageSrc = 'data:image/svg+xml;base64,' . base64_encode($pixSvg);
+    } catch (\Throwable $exception) {
+        $pixImageSrc = '';
+    }
+}
 ?>
 <!doctype html>
 <html lang="pt-BR">
@@ -70,7 +86,7 @@ if (preg_match('/^data:image\//', $pixQrText) === 1 || preg_match('/^https?:\/\/
         .btn-primary { background: #F97316; border-color: #F97316; color: #fff; }
         .sheet { background: #fff; margin: 18px auto; min-height: 1123px; padding: 22px 36px 18px; width: 794px; }
         .top { align-items: flex-start; display: grid; gap: 16px; grid-template-columns: 225px 1fr; }
-        .tenant-logo { max-height: 58px; max-width: 215px; object-fit: contain; }
+        .tenant-logo { max-height: 90px; max-width: 215px; object-fit: contain; }
         .tenant-head { font-size: 10.5px; line-height: 1.08; text-align: center; }
         .tenant-head strong { display: block; font-size: 13px; line-height: 1.08; margin-bottom: 2px; }
         .title { font-size: 16px; font-weight: 800; margin: 10px 0 12px; text-align: center; }
@@ -156,8 +172,8 @@ if (preg_match('/^data:image\//', $pixQrText) === 1 || preg_match('/^https?:\/\/
         .barcode-space.n { width: 1px; }
         .barcode-space.w { width: 2px; }
         .pix { border: 1px solid #111; font-size: 8.5px; margin: 3px 0; padding: 3px; }
-        .pix-layout { align-items: flex-start; display: grid; gap: 6px; grid-template-columns: 72px 1fr; }
-        .pix-qr { border: 1px solid #111; height: 72px; object-fit: contain; width: 72px; }
+        .pix-layout { align-items: flex-start; display: grid; gap: 6px; grid-template-columns: 96px 1fr; }
+        .pix-qr { border: 1px solid #111; height: 96px; object-fit: contain; width: 96px; }
         .pix-code { font-family: monospace; font-size: 9px; overflow-wrap: anywhere; }
         @page { size: A4; margin: 0; }
         @media print {
@@ -182,7 +198,7 @@ if (preg_match('/^data:image\//', $pixQrText) === 1 || preg_match('/^https?:\/\/
                 <?php if ($tenantAddress !== ''): ?><div><?= $this->e($tenantAddress) ?></div><?php endif; ?>
                 <div>
                     <?php if (trim((string) ($boleto['tenant_phone'] ?? '')) !== ''): ?>Fone: <?= $this->e((string) $boleto['tenant_phone']) ?><?php endif; ?>
-                    <?php if (trim((string) ($boleto['tenant_fax'] ?? '')) !== ''): ?> - Fax: <?= $this->e((string) $boleto['tenant_fax']) ?><?php endif; ?>
+                    <?php if (trim((string) ($boleto['tenant_fax'] ?? '')) !== ''): ?> - Cel.: <?= $this->e((string) $boleto['tenant_fax']) ?><?php endif; ?>
                 </div>
                 <?php if (trim((string) ($boleto['tenant_site'] ?? '')) !== ''): ?><div>Home page: <?= $this->e((string) $boleto['tenant_site']) ?></div><?php endif; ?>
                 <?php if ($showContributionEmail && $tenantEmail !== ''): ?><div>Email: <?= $this->e($tenantEmail) ?></div><?php endif; ?>

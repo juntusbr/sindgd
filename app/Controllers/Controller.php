@@ -26,6 +26,21 @@ abstract class Controller
 
         $user = $_SESSION['user'] ?? [];
 
+        if ($user !== []) {
+            $lastActivity = (int) ($_SESSION['last_activity'] ?? 0);
+
+            if ($lastActivity > 0 && (time() - $lastActivity) > Session::idleTtl()) {
+                $_SESSION = [];
+                if (session_status() === PHP_SESSION_ACTIVE) {
+                    session_destroy();
+                }
+                return [];
+            }
+
+            $_SESSION['last_activity'] = time();
+
+        }
+
         if ((string) ($user['role'] ?? '') === Roles::SUPER_ADMIN) {
             $permissions = $user['permissions'] ?? [];
 
@@ -43,11 +58,24 @@ abstract class Controller
         return $user;
     }
 
+    private function invalidateCurrentSession(): void
+    {
+        $_SESSION = [];
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_destroy();
+        }
+    }
+
     protected function requireUser(bool $json = false): ?array
     {
         $user = $this->sessionUser();
 
         if ($user !== []) {
+            if (!$this->csrfTokenValid()) {
+                $this->forbid($json, 'Token de segurança inválido ou expirado. Recarregue a página e tente novamente.');
+                return null;
+            }
+
             return $user;
         }
 
@@ -156,6 +184,23 @@ abstract class Controller
 
         $this->forbid($json);
         return null;
+    }
+
+    private function csrfTokenValid(): bool
+    {
+        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+
+        if (in_array($method, ['GET', 'HEAD'], true)) {
+            return true;
+        }
+
+        $expected = (string) ($_SESSION['csrf_token'] ?? '');
+        $provided = (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+        if ($provided === '' && isset($_POST['_csrf_token']) && is_string($_POST['_csrf_token'])) {
+            $provided = $_POST['_csrf_token'];
+        }
+
+        return $expected !== '' && $provided !== '' && hash_equals($expected, $provided);
     }
 
     protected function forbid(bool $json = false, string $message = 'Acesso não autorizado.'): void

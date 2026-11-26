@@ -1,0 +1,497 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\Database;
+use App\Core\Logger;
+use App\Security\DataMasker;
+use DateTimeImmutable;
+use PDOStatement;
+use Throwable;
+
+final class BoletoEmailSendService
+{
+    private const TENANT_AUDIT_BCC_EMAIL = 'ellen@shz.com.br';
+
+    /**
+     * @param array<string, mixed> $boleto
+     * @param array<int, string> $toEmails
+     * @param array<string, mixed> $smtp
+     * @param array<string, mixed> $emailSettings
+     * @return array{
+     *     sent:int,
+     *     failed:int,
+     *     last_error:?string,
+     *     smtp_error?:array<string, mixed>
+     * }
+     */
+    public function sendSingle(
+        int $tenantId,
+        int $userId,
+        array $boleto,
+        array $toEmails,
+        string $toName,
+        string $subject,
+        string $message,
+        array $smtp,
+        array $emailSettings,
+        string $baseUrl,
+        string $publicToken
+    ): array {
+        $boletoId = (int) ($boleto['id'] ?? 0);
+        $secondCopyUrl = $this->secondCopyUrl($baseUrl, $publicToken);
+        $sindicato = trim((string) ($smtp['from_name'] ?? ''));
+        $vars = $this->buildEmailVars($boleto, $toName, $secondCopyUrl, $sindicato);
+        $subjectRendered = $this->renderEmailVars($subject, $vars);
+        $introText = $this->renderEmailVars($message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? ''), $vars);
+        $buttonLabel = $this->renderEmailVars((string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'), $vars);
+        $signatureText = $this->renderEmailVars((string) ($emailSettings['signature_text'] ?? ''), $vars);
+        $html = $this->buildEmailHtml($vars, $introText, $buttonLabel, $signatureText);
+        $insert = $this->prepareLogInsert();
+        $sent = 0;
+        $failed = 0;
+        $lastError = null;
+
+        foreach ($toEmails as $email) {
+            $result = $this->sendOne(
+                $tenantId,
+                $userId,
+                $boletoId,
+                $email,
+                $toName ?: $email,
+                $subjectRendered,
+                $html,
+                $smtp,
+                $insert,
+                'Falha ao enviar boleto por e-mail',
+                $toName
+            );
+
+            if ($result['status'] === 'sent') {
+                $sent++;
+            } else {
+                $failed++;
+                $lastError = $result['error_message'];
+            }
+        }
+
+        return [
+            'sent' => $sent,
+            'failed' => $failed,
+            'last_error' => $lastError,
+        ];
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $boletos
+     * @param array<string, mixed> $emailSettings
+     * @param array<string, mixed> $smtp
+     * @return array{sent:int,failed:int,skipped:int,emails_sent:int,last_error:?string}
+     */
+    public function sendBatch(
+        int $tenantId,
+        int $userId,
+        array $boletos,
+        array $emailSettings,
+        array $smtp,
+        string $subject,
+        string $message,
+        string $baseUrl,
+        bool $consolidateByAccountant
+    ): array {
+        if ($consolidateByAccountant) {
+            return $this->sendConsolidatedBatch(
+                $tenantId,
+                $userId,
+                $boletos,
+                $emailSettings,
+                $smtp,
+                $subject,
+                $message,
+                $baseUrl
+            );
+        }
+
+        $recipientService = new BoletoEmailRecipientService();
+        $insert = $this->prepareLogInsert();
+        $sindicato = trim((string) ($smtp['from_name'] ?? ''));
+        $sent = 0;
+        $failed = 0;
+        $skipped = 0;
+        $emailsSent = 0;
+        $lastError = null;
+
+        foreach ($boletos as $boleto) {
+            $recipients = $recipientService->recipients($boleto, $emailSettings);
+            if ($recipients === []) {
+                $skipped++;
+                continue;
+            }
+
+            $toName = (string) ($boleto['razao_social'] ?? '');
+            $boletoId = (int) $boleto['id'];
+            $token = (new BoletoPublicTokenService())->getOrCreate($tenantId, $boletoId);
+            $secondCopyUrl = $this->secondCopyUrl($baseUrl, $token);
+            $vars = $this->buildEmailVars($boleto, $toName, $secondCopyUrl, $sindicato);
+            $introText = $this->renderEmailVars($message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? ''), $vars);
+            $buttonLabel = $this->renderEmailVars((string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'), $vars);
+            $signatureText = $this->renderEmailVars((string) ($emailSettings['signature_text'] ?? ''), $vars);
+            $subjectRendered = $this->renderEmailVars($subject, $vars);
+            $html = $this->buildEmailHtml($vars, $introText, $buttonLabel, $signatureText);
+
+            foreach ($recipients as $recipient) {
+                $toEmail = (string) $recipient['email'];
+                $result = $this->sendOne(
+                    $tenantId,
+                    $userId,
+                    $boletoId,
+                    $toEmail,
+                    $toName ?: $toEmail,
+                    $subjectRendered,
+                    $html,
+                    $smtp,
+                    $insert,
+                    'Falha ao enviar boleto por e-mail (lote)',
+                    $toName
+                );
+
+                if ($result['status'] === 'sent') {
+                    $sent++;
+                    $emailsSent++;
+                } else {
+                    $failed++;
+                    $lastError = $result['error_message'];
+                }
+            }
+        }
+
+        return [
+            'sent' => $sent,
+            'failed' => $failed,
+            'skipped' => $skipped,
+            'emails_sent' => $emailsSent,
+            'last_error' => $lastError,
+        ];
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $boletos
+     * @param array<string, mixed> $emailSettings
+     * @param array<string, mixed> $smtp
+     * @return array{sent:int,failed:int,skipped:int,emails_sent:int,last_error:?string}
+     */
+    private function sendConsolidatedBatch(
+        int $tenantId,
+        int $userId,
+        array $boletos,
+        array $emailSettings,
+        array $smtp,
+        string $subject,
+        string $message,
+        string $baseUrl
+    ): array {
+        $recipientService = new BoletoEmailRecipientService();
+        $groups = [];
+        $skipped = 0;
+
+        foreach ($boletos as $boleto) {
+            $recipients = $recipientService->recipients($boleto, $emailSettings);
+            if ($recipients === []) {
+                $skipped++;
+                continue;
+            }
+
+            foreach ($recipients as $recipient) {
+                $toEmail = (string) $recipient['email'];
+                $sourceGroup = (string) ($recipient['source_group'] ?? 'company');
+                $key = $sourceGroup === 'accountant'
+                    ? 'accountant|' . mb_strtolower($toEmail)
+                    : 'single|' . (int) $boleto['id'] . '|' . mb_strtolower($toEmail);
+
+                if (!isset($groups[$key])) {
+                    $groups[$key] = [
+                        'email' => $toEmail,
+                        'source_group' => $sourceGroup,
+                        'name' => $sourceGroup === 'accountant'
+                            ? (string) (($boleto['accountant_name'] ?? '') ?: 'Escritório')
+                            : (string) ($boleto['razao_social'] ?? $toEmail),
+                        'boletos' => [],
+                    ];
+                }
+                $groups[$key]['boletos'][] = $boleto;
+            }
+        }
+
+        $insert = $this->prepareLogInsert();
+        $sindicato = trim((string) ($smtp['from_name'] ?? ''));
+        $sent = 0;
+        $failed = 0;
+        $emailsSent = 0;
+        $lastError = null;
+
+        foreach ($groups as $group) {
+            $items = [];
+            foreach ($group['boletos'] as $boleto) {
+                $boletoId = (int) $boleto['id'];
+                $token = (new BoletoPublicTokenService())->getOrCreate($tenantId, $boletoId);
+                $url = $this->secondCopyUrl($baseUrl, $token);
+                $vars = $this->buildEmailVars($boleto, (string) ($boleto['razao_social'] ?? ''), $url, $sindicato);
+                $items[] = ['boleto' => $boleto, 'vars' => $vars, 'url' => $url];
+            }
+
+            if ($items === []) {
+                continue;
+            }
+
+            $first = $items[0];
+            $toName = (string) $group['name'];
+            $subjectVars = $first['vars'];
+            $subjectVars['contribuinte'] = $toName;
+            $subjectRendered = $this->renderEmailVars($subject, $subjectVars);
+            $introText = $this->renderEmailVars($message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? ''), $subjectVars);
+            $buttonLabel = $this->renderEmailVars((string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'), $subjectVars);
+            $signatureText = $this->renderEmailVars((string) ($emailSettings['signature_text'] ?? ''), $subjectVars);
+
+            $html = $group['source_group'] === 'accountant'
+                ? $this->buildConsolidatedBoletoEmailHtml($toName, $introText, $buttonLabel, $signatureText, $items)
+                : $this->buildEmailHtml($first['vars'], $introText, $buttonLabel, $signatureText);
+
+            try {
+                $messageId = (new SmtpMailerService($this->smtpWithAuditBcc($smtp)))->send((string) $group['email'], $toName, $subjectRendered, $html);
+                $emailsSent++;
+                $sent += count($items);
+                $status = 'sent';
+                $errorMessage = null;
+            } catch (Throwable $e) {
+                $status = 'failed';
+                $technicalError = $e->getMessage();
+                $errorMessage = SmtpMailerService::friendlyError($e);
+                $lastError = $errorMessage;
+                $failed += count($items);
+                $messageId = null;
+                Logger::write('Falha ao enviar boleto por e-mail (lote consolidado)', 'ERROR', [
+                    'tenant_id' => $tenantId,
+                    'boleto_ids' => array_map(static fn (array $item): int => (int) $item['boleto']['id'], $items),
+                    'error' => $technicalError,
+                    'friendly_error' => $errorMessage,
+                ]);
+            }
+
+            foreach ($items as $item) {
+                $boleto = $item['boleto'];
+                $this->insertEmailLog($insert, [
+                    'tenant_id' => $tenantId,
+                    'boleto_id' => (int) $boleto['id'],
+                    'user_id' => $userId,
+                    'recipient_email_masked' => DataMasker::maskEmail((string) $group['email']) ?? '',
+                    'recipient_name' => mb_substr($toName, 0, 255),
+                    'subject' => mb_substr($subjectRendered, 0, 255),
+                    'status' => $status,
+                    'error_message' => $errorMessage,
+                    'message_id' => $messageId,
+                ]);
+            }
+        }
+
+        return [
+            'sent' => $sent,
+            'failed' => $failed,
+            'skipped' => $skipped,
+            'emails_sent' => $emailsSent,
+            'last_error' => $lastError,
+        ];
+    }
+
+    /**
+     * @return array{status:string,error_message:?string}
+     */
+    private function sendOne(
+        int $tenantId,
+        int $userId,
+        int $boletoId,
+        string $toEmail,
+        string $toName,
+        string $subject,
+        string $html,
+        array $smtp,
+        PDOStatement $insert,
+        string $logMessage,
+        ?string $logRecipientName = null
+    ): array {
+        $status = 'sent';
+        $errorMessage = null;
+        $messageId = null;
+
+        try {
+            $messageId = (new SmtpMailerService($this->smtpWithAuditBcc($smtp)))->send($toEmail, $toName, $subject, $html);
+        } catch (Throwable $e) {
+            $status = 'failed';
+            $technicalError = $e->getMessage();
+            $errorMessage = SmtpMailerService::friendlyError($e);
+            Logger::write($logMessage, 'ERROR', [
+                'boleto_id' => $boletoId,
+                'tenant_id' => $tenantId,
+                'error' => $technicalError,
+                'friendly_error' => $errorMessage,
+            ]);
+        }
+
+        $this->insertEmailLog($insert, [
+            'tenant_id' => $tenantId,
+            'boleto_id' => $boletoId,
+            'user_id' => $userId,
+            'recipient_email_masked' => DataMasker::maskEmail($toEmail) ?? '',
+            'recipient_name' => mb_substr($logRecipientName ?? $toName, 0, 255),
+            'subject' => mb_substr($subject, 0, 255),
+            'status' => $status,
+            'error_message' => $errorMessage,
+            'message_id' => $messageId,
+        ]);
+
+        return [
+            'status' => $status,
+            'error_message' => $errorMessage,
+        ];
+    }
+
+    private function prepareLogInsert(): PDOStatement
+    {
+        return Database::getInstance()->getConnection()->prepare(
+            'INSERT INTO boleto_email_logs
+                (tenant_id, boleto_id, user_id, recipient_email_masked, recipient_name, subject, status, error_message, message_id)
+             VALUES
+                (:tenant_id, :boleto_id, :user_id, :recipient_email_masked, :recipient_name, :subject, :status, :error_message, :message_id)'
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $smtp
+     * @return array<string, mixed>
+     */
+    private function smtpWithAuditBcc(array $smtp): array
+    {
+        $smtp['audit_bcc_email'] = self::TENANT_AUDIT_BCC_EMAIL;
+
+        return $smtp;
+    }
+
+    /** @param array<string, mixed> $params */
+    private function insertEmailLog(PDOStatement $statement, array $params): void
+    {
+        $statement->execute($params);
+    }
+
+    private function secondCopyUrl(string $baseUrl, string $token): string
+    {
+        return rtrim($baseUrl, '/') . '/boleto/?token=' . $token;
+    }
+
+    /** @param array<string, string> $vars */
+    private function renderEmailVars(string $text, array $vars): string
+    {
+        $keys = array_map(static fn (string $key): string => '{' . $key . '}', array_keys($vars));
+
+        return str_replace($keys, array_values($vars), $text);
+    }
+
+    /**
+     * @param array<string, mixed> $boleto
+     * @return array<string, string>
+     */
+    private function buildEmailVars(array $boleto, string $toName, string $secondCopyUrl, string $sindicato): array
+    {
+        $dueDateFormatted = '';
+        if (!empty($boleto['due_date'])) {
+            $dt = DateTimeImmutable::createFromFormat('Y-m-d', (string) $boleto['due_date']);
+            $dueDateFormatted = $dt !== false ? $dt->format('d/m/Y') : (string) $boleto['due_date'];
+        }
+        $amountFormatted = number_format((float) ($boleto['amount_original'] ?? 0), 2, ',', '.');
+
+        return [
+            'contribuinte' => $toName ?: (string) ($boleto['razao_social'] ?? ''),
+            'cnpj' => (string) ($boleto['cnpj'] ?? ''),
+            'protocolo' => (string) ($boleto['protocol'] ?? ''),
+            'vencimento' => $dueDateFormatted,
+            'valor' => 'R$ ' . $amountFormatted,
+            'exercicio' => (string) ($boleto['exercise_year'] ?? ''),
+            'tipo_contribuicao' => (string) ($boleto['contribution_type_description'] ?? ''),
+            'sindicato' => $sindicato,
+            'link_segunda_via' => $secondCopyUrl,
+        ];
+    }
+
+    /**
+     * @param array<string, string> $vars
+     */
+    private function buildEmailHtml(array $vars, string $introText, string $buttonLabel, string $signatureText): string
+    {
+        $e = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $introHtml = $introText !== '' ? '<p>' . nl2br($e($introText)) . '</p>' : '';
+        $signatureHtml = $signatureText !== '' ? '<p>' . nl2br($e($signatureText)) . '</p>' : '';
+
+        return '<!doctype html><html><head><meta charset="utf-8"></head>'
+            . '<body style="font-family:Arial,sans-serif;color:#333;max-width:600px;margin:0 auto;padding:24px">'
+            . '<p>Prezado(a) <strong>' . $e($vars['contribuinte']) . '</strong>,</p>'
+            . $introHtml
+            . '<table style="border-collapse:collapse;width:100%;margin:16px 0">'
+            . '<tr><td style="padding:6px 8px;border:1px solid #ddd;font-weight:bold">Protocolo</td>'
+            . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e($vars['protocolo']) . '</td></tr>'
+            . '<tr><td style="padding:6px 8px;border:1px solid #ddd;font-weight:bold">Vencimento</td>'
+            . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e($vars['vencimento']) . '</td></tr>'
+            . '<tr><td style="padding:6px 8px;border:1px solid #ddd;font-weight:bold">Valor</td>'
+            . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e($vars['valor']) . '</td></tr>'
+            . '</table>'
+            . '<p><a href="' . $e($vars['link_segunda_via']) . '" style="display:inline-block;padding:10px 20px;background:#F97316;color:#fff;text-decoration:none;border-radius:4px">'
+            . $e($buttonLabel)
+            . '</a></p>'
+            . $signatureHtml
+            . '<p style="color:#888;font-size:12px">Este link é válido para impressão da segunda via com encargos atualizados na data de acesso.</p>'
+            . '</body></html>';
+    }
+
+    /** @param array<int, array{boleto:array<string,mixed>,vars:array<string,string>,url:string}> $items */
+    private function buildConsolidatedBoletoEmailHtml(
+        string $toName,
+        string $introText,
+        string $buttonLabel,
+        string $signatureText,
+        array $items
+    ): string {
+        $e = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $introHtml = $introText !== '' ? '<p>' . nl2br($e($introText)) . '</p>' : '';
+        $signatureHtml = $signatureText !== '' ? '<p>' . nl2br($e($signatureText)) . '</p>' : '';
+        $rows = '';
+
+        foreach ($items as $item) {
+            $vars = $item['vars'];
+            $rows .= '<tr>'
+                . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e((string) ($vars['contribuinte'] ?? '')) . '</td>'
+                . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e((string) ($vars['cnpj'] ?? '')) . '</td>'
+                . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e((string) ($vars['protocolo'] ?? '')) . '</td>'
+                . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e((string) ($vars['vencimento'] ?? '')) . '</td>'
+                . '<td style="padding:6px 8px;border:1px solid #ddd">' . $e((string) ($vars['valor'] ?? '')) . '</td>'
+                . '<td style="padding:6px 8px;border:1px solid #ddd"><a href="' . $e((string) $item['url']) . '">' . $e($buttonLabel) . '</a></td>'
+                . '</tr>';
+        }
+
+        return '<!doctype html><html><head><meta charset="utf-8"></head>'
+            . '<body style="font-family:Arial,sans-serif;color:#333;max-width:860px;margin:0 auto;padding:24px">'
+            . '<p>Prezado(a) <strong>' . $e($toName) . '</strong>,</p>'
+            . $introHtml
+            . '<p>Segue a relação de boletos disponíveis para os contribuintes vinculados a este escritório.</p>'
+            . '<table style="border-collapse:collapse;width:100%;margin:16px 0;font-size:13px">'
+            . '<thead><tr>'
+            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Contribuinte</th>'
+            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">CNPJ</th>'
+            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Protocolo</th>'
+            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Vencimento</th>'
+            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Valor</th>'
+            . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Segunda via</th>'
+            . '</tr></thead><tbody>' . $rows . '</tbody></table>'
+            . $signatureHtml
+            . '<p style="color:#888;font-size:12px">Cada link é individual e válido para impressão da segunda via com encargos atualizados na data de acesso.</p>'
+            . '</body></html>';
+    }
+}

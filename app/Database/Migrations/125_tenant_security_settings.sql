@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS tenant_security_settings (
+    tenant_id INT UNSIGNED NOT NULL PRIMARY KEY,
+    invitation_ttl_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 10080,
+    updated_by INT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_tenant_security_settings_tenant
+        FOREIGN KEY (tenant_id) REFERENCES tenants(id)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+);

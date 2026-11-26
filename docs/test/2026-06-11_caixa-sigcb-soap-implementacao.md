@@ -298,7 +298,14 @@ Contatar o gerente de conta Caixa para:
 - confirmar o CNPJ registrado na Caixa para esse código;
 - solicitar habilitação do serviço WebService SIGCB;
 - confirmar se o ambiente de testes permite `INCLUI_BOLETO`;
+- confirmar como o SIGCB tratará CNPJ alfanumérico a partir da mudança da Receita Federal prevista para julho/2026:
+  - se `<BENEFICIARIO><CNPJ>` e `<PAGADOR><CNPJ>` aceitarão letras;
+  - se a tag `<AUTENTICACAO>` deve preservar letras na concatenação ou aplicar conversão específica;
+  - se o CNAB 240 Caixa terá leiaute atualizado para CNPJ alfanumérico;
+  - qual cronograma oficial de adequação do WebService/SIBAR.
 - após a liberação, substituir os dados provisórios no SindG e repetir este roteiro.
+
+> O SindG já aceita CNPJ alfanumérico no cadastro interno. A pendência é exclusivamente de contrato bancário Caixa/SIGCB, porque o XML e o hash atuais foram implementados conforme manual que descreve CNPJ numérico de 14 dígitos.
 
 ---
 

@@ -1,6 +1,6 @@
-# Caixa SIGCB SOAP/XML e CNAB 240
+# Caixa 104: SIGCB SOAP/XML, CNAB 240 e SITCS
 
-**Status:** mapeada tecnicamente; implementação e homologação pendentes.
+**Status:** SIGCB implementado tecnicamente e preservado como trilha de boleto Caixa comum; para este sindicato, a trilha prioritária Caixa 104 é **SITCS CNAB240** para Guias de Contribuição Sindical Urbana.
 
 ## Contexto
 
@@ -15,14 +15,40 @@ Esta página consolida as decisões antes da implementação para evitar rediscu
 
 ## Decisão Arquitetural
 
-O SindG terá dois trilhos Caixa:
+O SindG terá três trilhos Caixa, com finalidades diferentes:
 
-| Trilha | Provider futuro | Finalidade |
+| Trilha | Provider | Finalidade |
 |---|---|---|
-| WebService SIGCB SOAP/XML | `CaixaSigcbProvider` | Inclusão, consulta e baixa online de boletos |
-| CNAB 240 Caixa | `CaixaCnab240Provider` | Remessa/retorno de contingência operacional |
+| WebService SIGCB SOAP/XML | `CaixaSigcbProvider` | Boleto Caixa comum; não é o caminho padrão das Guias SITCS |
+| SITCS CNAB240 | `CaixaSitcsCnabProvider` | Guia de Contribuição Sindical Urbana; fluxo principal Caixa 104 deste sindicato |
+| CNAB 240 Caixa genérico | `CaixaCnabProvider` | Fundação/fallback técnico fora do fluxo padrão SITCS |
 
-Ambos devem implementar o contrato bancário do SindG e manter o `BoletoController` agnóstico ao protocolo usado pelo banco.
+Todos implementam o contrato bancário do SindG, mas o roteamento Caixa por CNAB usa SITCS apenas quando a conta bancária possui `caixa_sitcs_enabled = 1`.
+
+## SITCS — Guias de Contribuição Sindical Urbana
+
+O SITCS é um fluxo de **guias**, não boleto SIGCB. A operação é por arquivo CNAB240 transmitido manualmente pelo operador no **Conexão SITCS Caixa/Portal da Entidade**:
+
+1. SindG gera a remessa de Guias SITCS;
+2. operador transmite o arquivo no Conexão SITCS/Portal da Entidade;
+3. Caixa disponibiliza LOG de pré-crítica em aproximadamente 15 minutos;
+4. operador importa o LOG no SindG para registrar guias aceitas/rejeitadas;
+5. rejeições são corrigidas e reenviadas;
+6. após D+1, operador importa o retorno/banco de guias para confirmação/liquidação.
+
+Decisões implementadas na Fase 29:
+
+- layout de remessa `caixa_sitcs_cnab240`;
+- header de arquivo layout `101`;
+- header de lote versão `060`;
+- segmentos obrigatórios `P` e `Q`;
+- segmento `Y-53` apenas quando a conta permite pagamento divergente por qualquer valor ou range;
+- campos SITCS ficam em `bank_accounts`: tipo de entidade sindical, código sindical de 5 dígitos e regra de pagamento divergente;
+- `boletos.bank_registration_method = caixa_sitcs` identifica internamente que a cobrança é uma Guia SITCS;
+- LOG de pré-crítica é importado como histórico sem baixa financeira;
+- retorno D+1/banco de guias aplica baixa via `payment_source = bank_return`.
+
+O SindG **não automatiza** o aplicativo desktop Conexão SITCS nesta fase.
 
 ## WebService SIGCB
 
@@ -62,6 +88,21 @@ A string de entrada deve concatenar:
 
 O hash deve usar o SHA-256 **binário** convertido para Base64. Não usar o hexadecimal textual.
 O charset da string de entrada é **ISO-8859-1** (conforme exemplo Java do manual oficial).
+
+### Dúvida aberta — CNPJ alfanumérico
+
+A Receita Federal anunciou que CNPJs emitidos a partir de julho/2026 poderão ter letras e números, mantendo 14 posições: 12 primeiras alfanuméricas e 2 dígitos verificadores numéricos. O SindG já trata CNPJ como texto e valida o formato alfanumérico no cadastro interno.
+
+No SIGCB, porém, o manual atual descreve CNPJ do beneficiário e do pagador como 14 dígitos numéricos. O `CaixaSigcbProvider` ainda normaliza esses campos como dígitos no XML e na tag `<AUTENTICACAO>`, porque esse é o contrato documentado hoje.
+
+Pergunta para homologação com o gerente/suporte Caixa:
+
+- O WebService SIGCB aceitará CNPJ alfanumérico em `<BENEFICIARIO><CNPJ>`, `<PAGADOR><CNPJ>` e na string da tag `<AUTENTICACAO>`?
+- Se sim, o cálculo de `<AUTENTICACAO>` manterá as 14 posições textuais, preservando letras, ou seguirá algum mapeamento específico?
+- O CNAB 240 Caixa terá atualização de layout para CNPJ alfanumérico ou continuará numérico enquanto houver coexistência?
+- Há data oficial de adequação do SIGCB/SIBAR para essa mudança?
+
+Até a Caixa confirmar, a integração Caixa deve ser considerada homologada apenas para CNPJ numérico tradicional. Isso não afeta o cadastro interno do SindG, mas pode bloquear registro bancário Caixa para novos CNPJs alfanuméricos no futuro.
 
 ## Bolepix Caixa
 
@@ -151,6 +192,7 @@ Arquivos alterados:
 - O provider consome `certificate_path`/`certificate_password_enc` quando houver certificado cadastrado, mantendo chamada sem certificado quando o convênio não exigir mTLS.
 - Erros de negócio SIBAR/SIGCB passam a preservar código bancário e mensagem técnica em log, com resposta amigável estruturada para a UI.
 - Registro Caixa valida CPF/CNPJ do pagador antes do XML; documentos zerados/inválidos são bloqueados antes da chamada bancária.
+- Para CNPJ alfanumérico, o cadastro do SindG está preparado, mas o XML SIGCB e a `<AUTENTICACAO>` seguem numéricos até confirmação oficial da Caixa.
 
 ## Critérios de Aceite
 
@@ -158,6 +200,7 @@ Arquivos alterados:
 - ✅ Bolepix Caixa preenche campos Pix existentes quando `TIPO = HIBRIDO`.
 - ✅ Logs técnicos via `ApiLogger` com dados sensíveis mascarados.
 - ⏳ Convênio Caixa real disponível (código do beneficiário de 7 dígitos).
+- ⏳ Caixa confirmar regra oficial do SIGCB para CNPJ alfanumérico em XML, CNAB 240 e `<AUTENTICACAO>`.
 - ⏳ Fase de testes concluída sem inconsistências e aprovada pela Caixa.
 - ⏳ Amostras de boleto enviadas e homologadas pela agência (se renderização própria).
 - ⏳ Virada para produção solicitada e confirmada pela Caixa.

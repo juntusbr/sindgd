@@ -6,9 +6,18 @@ namespace App\Controllers;
 
 use App\Core\Database;
 use App\Core\Router;
+use App\Core\Session;
 use App\Models\User;
 use App\Security\Permissions;
 use App\Security\Roles;
+use App\Security\UserCredentialState;
+use App\Services\CredentialResetException;
+use App\Services\CredentialResetService;
+use App\Services\AuthEmailOutboxDispatcher;
+use App\Services\OwnPasswordChangeException;
+use App\Services\OwnPasswordChangeService;
+use App\Services\UserCreationException;
+use App\Services\UserCreationService;
 use OpenApi\Attributes as OA;
 use PDO;
 use Throwable;
@@ -81,16 +90,23 @@ final class UserController extends Controller
         }
 
         $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, tenant_id, name, email, role, status
+            "SELECT users.id, users.tenant_id, users.name, users.email, users.role, users.status,
+                    users.credential_activated_at, tokens.expires_at AS invitation_expires_at
              FROM users
-             WHERE role = :role
-             ORDER BY id DESC'
+             LEFT JOIN user_password_reset_tokens AS tokens
+               ON tokens.user_id = users.id
+              AND tokens.used_at IS NULL
+              AND tokens.purpose IN ('user_invitation', 'tenant_admin_invitation', 'super_admin_invitation')
+             WHERE users.role = :role
+             ORDER BY users.id DESC"
         );
         $statement->execute(['role' => Roles::SUPER_ADMIN]);
 
+        $rows = array_map(UserCredentialState::enrich(...), $statement->fetchAll(PDO::FETCH_ASSOC));
+
         Router::json([
             'success' => true,
-            'data' => $statement->fetchAll(PDO::FETCH_ASSOC),
+            'data' => $rows,
             'message' => 'Usuários SHZ carregados.',
         ]);
     }
@@ -131,20 +147,27 @@ final class UserController extends Controller
         }
 
         $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, tenant_id, name, email, role, status
+            "SELECT users.id, users.tenant_id, users.name, users.email, users.role, users.status,
+                    users.credential_activated_at, tokens.expires_at AS invitation_expires_at
              FROM users
+             LEFT JOIN user_password_reset_tokens AS tokens
+               ON tokens.user_id = users.id
+              AND tokens.used_at IS NULL
+              AND tokens.purpose IN ('user_invitation', 'tenant_admin_invitation', 'super_admin_invitation')
              WHERE tenant_id = :tenant_id
                AND role <> :role_super_admin
-             ORDER BY id DESC'
+             ORDER BY id DESC"
         );
         $statement->execute([
             'tenant_id' => (int) ($user['tenant_id'] ?? 0),
             'role_super_admin' => Roles::SUPER_ADMIN,
         ]);
 
+        $rows = array_map(UserCredentialState::enrich(...), $statement->fetchAll(PDO::FETCH_ASSOC));
+
         Router::json([
             'success' => true,
-            'data' => $statement->fetchAll(PDO::FETCH_ASSOC),
+            'data' => $rows,
             'message' => 'Usuários carregados.',
         ]);
     }
@@ -219,11 +242,10 @@ final class UserController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['name', 'email', 'password'],
+                required: ['name', 'email'],
                 properties: [
                     new OA\Property(property: 'name',     type: 'string',  example: 'Maria Souza'),
                     new OA\Property(property: 'email',    type: 'string',  format: 'email', example: 'maria@sindicato.org.br'),
-                    new OA\Property(property: 'password', type: 'string',  format: 'password', example: 'SgABC!123xyz'),
                     new OA\Property(property: 'role',     type: 'string',
                         enum: ['admin_sindicato', 'operador_sindicato'],
                         example: 'operador_sindicato'
@@ -236,95 +258,81 @@ final class UserController extends Controller
                 content: new OA\JsonContent(
                     properties: [
                         new OA\Property(property: 'success', type: 'boolean', example: true),
-                        new OA\Property(property: 'data',    ref: '#/components/schemas/UserSummary'),
-                        new OA\Property(property: 'message', type: 'string', example: 'Usuário criado com sucesso.'),
+                        new OA\Property(
+                            property: 'data',
+                            properties: [
+                                new OA\Property(property: 'user', ref: '#/components/schemas/UserSummary'),
+                                new OA\Property(property: 'invitation_expires_at', type: 'string', format: 'date-time'),
+                            ],
+                            type: 'object'
+                        ),
+                        new OA\Property(
+                            property: 'message',
+                            type: 'string',
+                            example: 'Usuário criado. O convite para definir a senha foi enviado ao titular.'
+                        ),
                     ]
                 )
             ),
+            new OA\Response(response: 401, description: 'Não autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 403, description: 'Limite de usuários atingido ou sem permissão.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'E-mail duplicado ou campos inválidos.',
+            new OA\Response(response: 422, description: 'Dados inválidos ou conflito de identidade.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Limite de tentativas excedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'Convite não entregue; criação revertida.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function store(): void
     {
-        if ($this->requireTenantPanelContext(true) === null) {
-            return;
-        }
-
-        $sessionUser = $this->requirePermission(Permissions::USERS_CREATE, true);
-
+        $sessionUser = $this->requireTenantPanelContext(true);
         if ($sessionUser === null) {
             return;
         }
 
         $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
-        $canBypassLimit = $this->hasPermission(Permissions::USERS_LIMIT_BYPASS, $sessionUser);
         $tenantId = (int) ($sessionUser['tenant_id'] ?? 0);
-        $role = (string) ($payload['role'] ?? Roles::OPERADOR_SINDICATO);
-        $allowedRoles = $this->allowedRolesForUser($sessionUser);
-
-        if ($tenantId <= 0) {
-            Router::json([
-                'success' => false,
-                'data' => [],
-                'message' => 'Sindicato/Unidade é obrigatório.',
-            ], 422);
-            return;
-        }
-
-        if ($role === Roles::SUPER_ADMIN || !in_array($role, $allowedRoles, true)) {
-            Router::json([
-                'success' => false,
-                'data' => [],
-                'message' => 'Perfil de usuário inválido para sua permissão.',
-            ], 422);
-            return;
-        }
-
-        if (!$canBypassLimit && $this->hasReachedUserLimit($tenantId)) {
-            Router::json([
-                'success' => false,
-                'data' => [],
-                'message' => 'Limite de usuários atingido para seu plano. Contate a SHZ.',
-            ], 403);
-            return;
-        }
+        $name = is_string($payload['name'] ?? null) ? $payload['name'] : '';
+        $email = is_string($payload['email'] ?? null) ? $payload['email'] : '';
+        $role = !array_key_exists('role', $payload)
+            ? Roles::OPERADOR_SINDICATO
+            : (is_string($payload['role']) ? $payload['role'] : '');
+        $isImpersonating = (string) ($sessionUser['role'] ?? '') === Roles::SUPER_ADMIN
+            && !empty($_SESSION['is_impersonating']);
+        $effectiveTenantId = $isImpersonating
+            ? (int) ($_SESSION['impersonation']['tenant_id'] ?? $tenantId)
+            : null;
 
         try {
-            $user = new User([
-                'tenant_id' => $tenantId,
-                'name' => trim((string) ($payload['name'] ?? '')),
-                'email' => trim((string) ($payload['email'] ?? '')),
-                'password' => (string) ($payload['password'] ?? ''),
-                'role' => $role,
-                'status' => 1,
-            ]);
+            $result = (new UserCreationService())->createTenantUser(
+                $sessionUser,
+                $tenantId,
+                $name,
+                $email,
+                $role,
+                $isImpersonating,
+                $effectiveTenantId
+            );
 
-            $user->save();
-            $this->auditLog('CREATE', 'users', (int) ($user->toArray()['id'] ?? 0), [], [
-                'tenant_id' => $tenantId,
-                'name' => trim((string) ($payload['name'] ?? '')),
-                'email' => trim((string) ($payload['email'] ?? '')),
-                'role' => $role,
-                'status' => 1,
-            ], $tenantId);
-
-            Router::json([
-                'success' => true,
-                'data' => $this->publicUserData($user->toArray()),
-                'message' => 'Usuário criado com sucesso.',
-            ], 201);
-        } catch (Throwable $exception) {
-            $isDuplicatedEmail = (string) $exception->getCode() === '23000';
-            Router::json([
-                'success' => false,
-                'data' => [],
-                'message' => $isDuplicatedEmail
-                    ? 'E-mail já cadastrado.'
-                    : 'Não foi possível criar o usuário.',
-            ], $isDuplicatedEmail ? 422 : 500);
+            $this->respond(
+                true,
+                $result,
+                'Usuário criado. O convite para definir a senha foi enviado ao titular.',
+                201
+            );
+        } catch (UserCreationException $exception) {
+            if ($exception->retryAfter() !== null) {
+                header('Retry-After: ' . $exception->retryAfter());
+            }
+            $this->respond(
+                false,
+                [],
+                $tenantId <= 0 ? 'Sindicato/Unidade é obrigatório.' : $exception->getMessage(),
+                $tenantId <= 0 ? 422 : $exception->statusCode()
+            );
         }
     }
 
@@ -595,38 +603,82 @@ final class UserController extends Controller
     #[OA\Post(
         path: '/api/users/{id}/reset-password',
         operationId: 'userResetPassword',
-        summary: 'Resetar senha de usuário do tenant',
-        description: 'Gera uma senha temporária aleatória e a retorna em texto plano. O usuário deve alterá-la no primeiro acesso.',
+        summary: 'Enviar convite seguro de redefinição para usuário do tenant',
+        description: 'Revoga credenciais anteriores e envia ao titular um convite de uso único e curta duração.',
         tags: ['Usuários'],
         security: [['session' => []]],
         parameters: [
             new OA\Parameter(name: 'id', in: 'path', required: true,
                 schema: new OA\Schema(type: 'integer'), example: 42),
         ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['confirmed'],
+                properties: [new OA\Property(property: 'confirmed', type: 'boolean', example: true)]
+            )
+        ),
         responses: [
-            new OA\Response(response: 200, description: 'Senha resetada.',
-                content: new OA\JsonContent(
-                    properties: [
-                        new OA\Property(property: 'success', type: 'boolean', example: true),
-                        new OA\Property(property: 'data',
-                            properties: [
-                                new OA\Property(property: 'new_password', type: 'string', example: 'SgABC!456xyz'),
-                                new OA\Property(property: 'user_name',    type: 'string', example: 'Maria Souza'),
-                            ], type: 'object'
-                        ),
-                        new OA\Property(property: 'message', type: 'string', example: 'Senha resetada com sucesso.'),
-                    ]
-                )
-            ),
+            new OA\Response(response: 200, description: 'Convite enviado ou convite válido já existente.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Não autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 403, description: 'Sem permissão.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Usuário não encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Confirmação ausente ou autorreset administrativo recusado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Senha e segundo fator recentes são necessários.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Limite de solicitações excedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'Falha ao entregar o convite.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Post(
+        path: '/api/users/reset-password',
+        operationId: 'userResetPasswordByQuery',
+        summary: 'Enviar convite seguro de redefinição usando id por query string',
+        description: 'Alias compatível do reset tenant; aplica o mesmo escopo, revogação e convite de uso único.',
+        tags: ['Usuários'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true,
+                schema: new OA\Schema(type: 'integer'), example: 42),
+        ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['confirmed'],
+                properties: [new OA\Property(property: 'confirmed', type: 'boolean', example: true)]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Convite enviado ou convite válido já existente.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Não autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissão.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Usuário não encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Confirmação ausente ou autorreset administrativo recusado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Senha e segundo fator recentes são necessários.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Limite de solicitações excedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'Falha ao entregar o convite.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function resetPassword(array $params = []): void
     {
-        if ($this->requireTenantPanelContext(true) === null) {
+        $contextUser = $this->requireTenantPanelContext(true);
+
+        if ($contextUser === null) {
             return;
         }
 
@@ -637,40 +689,45 @@ final class UserController extends Controller
         }
 
         $userId = $this->resolveUserId($params);
-        $target = $this->findUserById($userId);
+        $isImpersonating = (string) ($sessionUser['role'] ?? '') === Roles::SUPER_ADMIN
+            && !empty($_SESSION['is_impersonating']);
+        $effectiveTenantId = $isImpersonating
+            ? (int) ($_SESSION['impersonation']['tenant_id'] ?? 0)
+            : (int) ($sessionUser['tenant_id'] ?? 0);
+        $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+        $confirmed = ($payload['confirmed'] ?? null) === true;
 
-        if ($target === null) {
-            $this->respond(false, [], 'Usuário não encontrado.', 404);
+        try {
+            $result = (new CredentialResetService())->requestPanelReset(
+                $sessionUser,
+                $effectiveTenantId,
+                $userId,
+                $isImpersonating,
+                is_array($_SESSION['recent_auth'] ?? null) ? $_SESSION['recent_auth'] : [],
+                $confirmed
+            );
+        } catch (CredentialResetException $exception) {
+            if ($exception->retryAfter() !== null) {
+                header('Retry-After: ' . $exception->retryAfter());
+            }
+            $data = $exception->statusCode() === 428
+                ? [
+                    'step_up_required' => true,
+                    'valid_for_seconds' => \App\Services\RecentAuthenticationService::TTL_SECONDS,
+                ]
+                : ($exception->reasonCode() === 'reset_confirmation_required'
+                    ? ['confirmation_required' => true]
+                    : []);
+            $this->respond(false, $data, $exception->getMessage(), $exception->statusCode());
             return;
         }
 
-        if ((string) ($target['role'] ?? '') === Roles::SUPER_ADMIN) {
-            $this->forbid(true, 'Usuário de plataforma não pode ser gerido no painel do sindicato.');
-            return;
-        }
+        $isInvitation = (bool) ($result['invitation'] ?? true);
+        $message = $result['already_pending']
+            ? ($isInvitation ? 'Já existe um convite válido para este usuário.' : 'Já existe uma redefinição de senha em andamento para este usuário.')
+            : ($isInvitation ? 'Convite seguro enviado. Sessões e códigos anteriores foram revogados.' : 'Redefinição de senha enviada. Sessões e códigos anteriores foram revogados.');
 
-        if (!$this->canManageTargetUser($sessionUser, $target, 'reset_password')) {
-            $this->forbid(true, 'Sem permissão para resetar senha deste usuário.');
-            return;
-        }
-
-        $temporaryPassword = $this->generateTemporaryPassword();
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'UPDATE users SET password = :password WHERE id = :id'
-        );
-        $statement->execute([
-            'id' => (int) $target['id'],
-            'password' => password_hash($temporaryPassword, PASSWORD_DEFAULT),
-        ]);
-        $this->auditLog('RESET_PASSWORD', 'users', (int) $target['id'], [], [
-            'id' => (int) $target['id'],
-            'email' => (string) $target['email'],
-        ], (int) $target['tenant_id']);
-
-        $this->respond(true, [
-            'new_password' => $temporaryPassword,
-            'user_name' => (string) $target['name'],
-        ], 'Senha resetada com sucesso.');
+        $this->respond(true, $result, $message);
     }
 
     #[OA\Get(
@@ -727,27 +784,42 @@ final class UserController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['name', 'email', 'password'],
+                required: ['name', 'email', 'confirmed'],
                 properties: [
                     new OA\Property(property: 'name',     type: 'string', example: 'Operador SHZ'),
                     new OA\Property(property: 'email',    type: 'string', format: 'email', example: 'op@shz.com.br'),
-                    new OA\Property(property: 'password', type: 'string', format: 'password'),
+                    new OA\Property(property: 'confirmed', type: 'boolean', example: true),
                 ]
             )
         ),
         responses: [
-            new OA\Response(response: 201, description: 'Usuário de plataforma criado.',
+            new OA\Response(response: 201, description: 'Usuário global pendente e convite enviado.',
                 content: new OA\JsonContent(
                     properties: [
                         new OA\Property(property: 'success', type: 'boolean', example: true),
-                        new OA\Property(property: 'data',    ref: '#/components/schemas/UserSummary'),
+                        new OA\Property(
+                            property: 'data',
+                            properties: [
+                                new OA\Property(property: 'user', ref: '#/components/schemas/UserSummary'),
+                                new OA\Property(property: 'invitation_expires_at', type: 'string', format: 'date-time'),
+                            ],
+                            type: 'object'
+                        ),
                         new OA\Property(property: 'message', type: 'string'),
                     ]
                 )
             ),
             new OA\Response(response: 403, description: 'Sem permissão.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'E-mail duplicado.',
+            new OA\Response(response: 401, description: 'Não autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Dados inválidos ou identidade indisponível.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Senha e segundo fator recentes são necessários.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Limite de solicitações excedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'Falha ao entregar o convite.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -759,40 +831,40 @@ final class UserController extends Controller
             return;
         }
 
-        if (
-            !$this->hasPermission(Permissions::USERS_CREATE, $sessionUser)
-            || !$this->hasPermission(Permissions::USERS_CREATE_SUPER_ADMIN, $sessionUser)
-        ) {
-            $this->forbid(true);
+        $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+        $isImpersonating = !empty($_SESSION['is_impersonating']);
+
+        try {
+            $result = (new UserCreationService())->createGlobalUser(
+                $sessionUser,
+                (string) ($payload['name'] ?? ''),
+                (string) ($payload['email'] ?? ''),
+                $isImpersonating,
+                is_array($_SESSION['recent_auth'] ?? null) ? $_SESSION['recent_auth'] : [],
+                ($payload['confirmed'] ?? null) === true
+            );
+        } catch (UserCreationException $exception) {
+            if ($exception->retryAfter() !== null) {
+                header('Retry-After: ' . $exception->retryAfter());
+            }
+            $data = $exception->statusCode() === 428
+                ? [
+                    'step_up_required' => true,
+                    'valid_for_seconds' => \App\Services\RecentAuthenticationService::TTL_SECONDS,
+                ]
+                : ($exception->reasonCode() === 'global_creation_confirmation_required'
+                    ? ['confirmation_required' => true]
+                    : []);
+            $this->respond(false, $data, $exception->getMessage(), $exception->statusCode());
             return;
         }
 
-        $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
-
-        try {
-            $user = new User([
-                'tenant_id' => null,
-                'name' => trim((string) ($payload['name'] ?? '')),
-                'email' => trim((string) ($payload['email'] ?? '')),
-                'password' => (string) ($payload['password'] ?? ''),
-                'role' => Roles::SUPER_ADMIN,
-                'status' => 1,
-            ]);
-
-            $user->save();
-            $this->auditLog('CREATE', 'users', (int) ($user->toArray()['id'] ?? 0), [], [
-                'tenant_id' => null,
-                'name' => trim((string) ($payload['name'] ?? '')),
-                'email' => trim((string) ($payload['email'] ?? '')),
-                'role' => Roles::SUPER_ADMIN,
-                'status' => 1,
-            ], null);
-
-            $this->respond(true, $this->publicUserData($user->toArray()), 'Usuário de plataforma criado com sucesso.', 201);
-        } catch (Throwable $exception) {
-            $isDuplicatedEmail = (string) $exception->getCode() === '23000';
-            $this->respond(false, [], $isDuplicatedEmail ? 'E-mail já cadastrado.' : 'Não foi possível criar usuário de plataforma.', $isDuplicatedEmail ? 422 : 500);
-        }
+        $this->respond(
+            true,
+            $result,
+            'Convite enviado. A conta global será ativada quando o titular definir uma senha.',
+            201
+        );
     }
 
     #[OA\Put(
@@ -1009,15 +1081,23 @@ final class UserController extends Controller
         parameters: [
             new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
         ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['confirmed'],
+                properties: [new OA\Property(property: 'confirmed', type: 'boolean', example: true)]
+            )
+        ),
         responses: [
-            new OA\Response(response: 200, description: 'Senha resetada.',
+            new OA\Response(response: 200, description: 'Convite enviado ou convite válido já existente.',
                 content: new OA\JsonContent(
                     properties: [
                         new OA\Property(property: 'success', type: 'boolean', example: true),
                         new OA\Property(property: 'data',
                             properties: [
-                                new OA\Property(property: 'new_password', type: 'string'),
-                                new OA\Property(property: 'user_name',    type: 'string'),
+                                new OA\Property(property: 'user', ref: '#/components/schemas/UserSummary'),
+                                new OA\Property(property: 'invitation_expires_at', type: 'string', format: 'date-time'),
+                                new OA\Property(property: 'already_pending', type: 'boolean'),
                             ], type: 'object'
                         ),
                         new OA\Property(property: 'message', type: 'string'),
@@ -1028,45 +1108,94 @@ final class UserController extends Controller
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Não encontrado.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Confirmação ausente ou autorreset administrativo recusado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Senha e segundo fator recentes são necessários.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Limite de solicitações excedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'Falha ao entregar o convite.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    #[OA\Post(
+        path: '/admin/shz/api/users/reset-password',
+        operationId: 'masterUserResetPasswordByQuery',
+        summary: 'Enviar convite de redefinição para usuário de plataforma usando id por query',
+        description: 'Alias compatível do reset global; aplica a mesma revogação, autorização atual, limites e convite de uso único.',
+        tags: ['Admin SHZ'],
+        security: [['session' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'query', required: true,
+                schema: new OA\Schema(type: 'integer'), example: 42),
+        ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['confirmed'],
+                properties: [new OA\Property(property: 'confirmed', type: 'boolean', example: true)]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Convite enviado ou convite válido já existente.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 403, description: 'Sem permissão ou contexto global indisponível.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Usuário de plataforma não encontrado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Confirmação ausente ou autorreset administrativo recusado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 428, description: 'Senha e segundo fator recentes são necessários.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 429, description: 'Limite de solicitações excedido.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 503, description: 'Falha ao entregar o convite.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
     public function masterResetPassword(array $params = []): void
     {
+        header('Cache-Control: no-store, private');
+        header('Pragma: no-cache');
         $sessionUser = $this->requireRole([Roles::SUPER_ADMIN], true);
 
         if ($sessionUser === null) {
             return;
         }
 
-        if (!$this->hasPermission(Permissions::USERS_RESET_PASSWORD, $sessionUser)) {
-            $this->forbid(true);
+        $payload = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+        $confirmed = ($payload['confirmed'] ?? null) === true;
+
+        try {
+            $result = (new CredentialResetService())->requestGlobalReset(
+                $sessionUser,
+                $this->resolveUserId($params),
+                !empty($_SESSION['is_impersonating']),
+                is_array($_SESSION['recent_auth'] ?? null) ? $_SESSION['recent_auth'] : [],
+                $confirmed
+            );
+        } catch (CredentialResetException $exception) {
+            if ($exception->retryAfter() !== null) {
+                header('Retry-After: ' . $exception->retryAfter());
+            }
+            $data = $exception->statusCode() === 428
+                ? [
+                    'step_up_required' => true,
+                    'valid_for_seconds' => \App\Services\RecentAuthenticationService::TTL_SECONDS,
+                ]
+                : ($exception->reasonCode() === 'reset_confirmation_required'
+                    ? ['confirmation_required' => true]
+                    : []);
+            $this->respond(false, $data, $exception->getMessage(), $exception->statusCode());
             return;
         }
 
-        $target = $this->findMasterUserById($this->resolveUserId($params));
+        $isInvitation = (bool) ($result['invitation'] ?? true);
+        $message = $result['already_pending']
+            ? ($isInvitation ? 'Já existe um convite válido para este usuário de plataforma.' : 'Já existe uma redefinição de senha em andamento para este usuário de plataforma.')
+            : ($isInvitation ? 'Convite seguro enviado. Sessões e códigos anteriores foram revogados.' : 'Redefinição de senha enviada. Sessões e códigos anteriores foram revogados.');
 
-        if ($target === null) {
-            $this->respond(false, [], 'Usuário de plataforma não encontrado.', 404);
-            return;
-        }
-
-        $temporaryPassword = $this->generateTemporaryPassword();
-        $statement = Database::getInstance()->getConnection()->prepare(
-            'UPDATE users SET password = :password WHERE id = :id'
-        );
-        $statement->execute([
-            'id' => (int) $target['id'],
-            'password' => password_hash($temporaryPassword, PASSWORD_DEFAULT),
-        ]);
-        $this->auditLog('RESET_PASSWORD', 'users', (int) $target['id'], [], [
-            'id' => (int) $target['id'],
-            'email' => (string) $target['email'],
-        ], null);
-
-        $this->respond(true, [
-            'new_password' => $temporaryPassword,
-            'user_name' => (string) $target['name'],
-        ], 'Senha resetada com sucesso.');
+        $this->respond(true, $result, $message);
     }
 
     private function resolveUserId(array $params): int
@@ -1203,13 +1332,136 @@ final class UserController extends Controller
         return $usage['active_users'] >= $usage['max_users'];
     }
 
-    private function generateTemporaryPassword(): string
+    public function profilePage(): void
     {
-        $letters = bin2hex(random_bytes(3));
-        $digits = (string) random_int(100, 999);
-        $symbols = ['!', '@', '#', '$', '%', '&'];
-        $symbol = $symbols[array_rand($symbols)];
+        $user = $this->requireUser();
 
-        return 'Sg' . strtoupper(substr($letters, 0, 3)) . $symbol . $digits . strtolower(substr($letters, 3, 3));
+        if ($user === null) {
+            return;
+        }
+
+        $this->render('pages/perfil.php', [
+            'title' => 'Meu Perfil',
+            'user'  => $user,
+        ]);
     }
+
+    public function changeOwnPassword(): void
+    {
+        $user = $this->requireUser(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $contentLength = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
+        if ($contentLength > 4096) {
+            $this->respond(false, [], 'Corpo da solicitação excede o limite permitido.', 413);
+            return;
+        }
+        $rawBody = file_get_contents('php://input', false, null, 0, 4097) ?: '';
+        if (strlen($rawBody) > 4096) {
+            $this->respond(false, [], 'Corpo da solicitação excede o limite permitido.', 413);
+            return;
+        }
+        $decoded = json_decode($rawBody, true);
+        $body = is_array($decoded) ? $decoded : [];
+        $logoutCurrent = filter_var($body['logout_current'] ?? false, FILTER_VALIDATE_BOOL);
+        $clientIp = (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+        if (filter_var($clientIp, FILTER_VALIDATE_IP) === false) {
+            $clientIp = '0.0.0.0';
+        }
+
+        try {
+            $result = (new OwnPasswordChangeService())->change(
+                $user,
+                session_id(),
+                $clientIp,
+                (string) ($body['current_password'] ?? ''),
+                (string) ($body['new_password'] ?? ''),
+                (string) ($body['new_password_confirm'] ?? ''),
+                $logoutCurrent,
+                !empty($_SESSION['is_impersonating'])
+            );
+        } catch (OwnPasswordChangeException $exception) {
+            if ($exception->retryAfter() !== null) {
+                header('Retry-After: ' . max(1, $exception->retryAfter()));
+            }
+            if ($exception->shouldInvalidateSession()) {
+                $_SESSION = [];
+                if (session_status() === PHP_SESSION_ACTIVE) {
+                    session_destroy();
+                }
+                Router::json([
+                    'success' => false,
+                    'data' => [
+                        'reauthenticate' => true,
+                        'retry_after' => $exception->retryAfter(),
+                        'redirect' => '/login/',
+                    ],
+                    'message' => $exception->getMessage(),
+                ], $exception->statusCode());
+                return;
+            }
+            $this->respond(false, [], $exception->getMessage(), $exception->statusCode());
+            return;
+        }
+
+        unset($_SESSION['pending_2fa']);
+        if ($result['logout_current']) {
+            $_SESSION = [];
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_destroy();
+            }
+        } else {
+            $_SESSION['user']['credential_version'] = (int) $result['credential_version'];
+            Session::regenerate();
+        }
+
+        $queueId = (int) $result['notification_queue_id'];
+        $this->respond(true, [
+            'logout_current' => (bool) $result['logout_current'],
+            'redirect' => $result['logout_current'] ? '/login/' : '/app/perfil/',
+        ], $result['logout_current']
+            ? 'Senha alterada. Faça login novamente.'
+            : 'Senha alterada com sucesso.');
+
+        if ($queueId > 0) {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            if (function_exists('fastcgi_finish_request')) {
+                fastcgi_finish_request();
+            }
+            (new AuthEmailOutboxDispatcher())->dispatch($queueId);
+        }
+    }
+
+    public function updateOwnProfile(): void
+    {
+        $user = $this->requireUser(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $body = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+        $name = trim((string) ($body['name'] ?? ''));
+
+        if ($name === '') {
+            $this->respond(false, [], 'O nome não pode ser vazio.', 422);
+            return;
+        }
+
+        Database::getInstance()->getConnection()
+            ->prepare('UPDATE users SET name = :name WHERE id = :id')
+            ->execute(['name' => $name, 'id' => (int) $user['id']]);
+
+        $_SESSION['user']['name'] = $name;
+
+        $this->auditLog('OWN_PROFILE_UPDATED', 'users', (int) $user['id'], ['name' => $user['name']], ['name' => $name]);
+
+        $this->respond(true, ['name' => $name], 'Perfil atualizado.');
+    }
+
 }

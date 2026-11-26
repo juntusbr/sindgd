@@ -32,7 +32,8 @@ final class BBStatementProvider implements BankStatementProvider
     /** @param array<string, mixed> $credentials */
     public function __construct(array $credentials)
     {
-        $this->credentials = $credentials;
+        $this->credentials = (new ProviderCertificateResolver())
+            ->applyPartnerFallback($credentials, BankProviderRegistry::PROVIDER_BB_API);
         $this->credentialService = new CredentialService();
         $this->tokenCache = new BankApiTokenCache($this->credentialService);
         $this->apiLogger = new ApiLogger();
@@ -193,7 +194,7 @@ final class BBStatementProvider implements BankStatementProvider
         $basicAuth = base64_encode("{$clientId}:{$clientSecret}");
 
         try {
-            $response = (new Client(['timeout' => 10]))->post($this->authUrl(), [
+            $response = (new Client($this->withCertificateOptions(['timeout' => 10])))->post($this->authUrl(), [
                 RequestOptions::HEADERS => [
                     'Authorization' => "Basic {$basicAuth}",
                     'Content-Type' => 'application/x-www-form-urlencoded',
@@ -251,11 +252,15 @@ final class BBStatementProvider implements BankStatementProvider
 
     private function buildHttpClient(): Client
     {
-        $options = [
+        return new Client($this->withCertificateOptions([
             'base_uri' => $this->apiBase(),
             'timeout' => 30,
-        ];
+        ]));
+    }
 
+    /** @param array<string, mixed> $options @return array<string, mixed> */
+    private function withCertificateOptions(array $options): array
+    {
         $certPath = (string) ($this->credentials['certificate_path'] ?? '');
         if ($certPath !== '') {
             $basePath = dirname(__DIR__, 2) . '/storage/';
@@ -269,7 +274,7 @@ final class BBStatementProvider implements BankStatementProvider
             }
         }
 
-        return new Client($options);
+        return $options;
     }
 
     private function apiBase(): string

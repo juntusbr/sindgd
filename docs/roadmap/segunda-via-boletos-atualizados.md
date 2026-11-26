@@ -32,3 +32,4 @@ Regras entregues:
 - Emitir linha digitável e código de barras real quando a fase CNAB/boletos registrados estiver pronta.
 - Validar compatibilidade bancária completa entre tipo de contribuição, conta, carteira, convênio e layout de remessa.
 - Implementar template de boleto por tenant conforme [`template-boleto-tenant.md`](template-boleto-tenant.md), separando carta/informativo institucional e ficha bancária.
+- Evoluir para o [`Portal do Contribuinte`](portal-contribuinte-boletos-guias.md), onde o próprio contribuinte consulta boletos e Guias Caixa por CNPJ, com proteção anti-robô, identidade visual do tenant e abas separadas.

@@ -20,7 +20,7 @@ final class SicoobStatementProvider implements BankStatementProvider
     private const AUTH_URL_SANDBOX = 'https://auth.hm.sicoob.com.br/auth/realms/cooperado/protocol/openid-connect/token';
     private const API_BASE = 'https://api.sicoob.com.br/conta-corrente/v4/';
     private const API_BASE_SANDBOX = 'https://sandbox.sicoob.com.br/sicoob/sandbox/conta-corrente/v4/';
-    private const DEFAULT_SCOPE = 'conta-corrente';
+    private const DEFAULT_SCOPE = 'cco_consulta';
 
     /** @var array<string, mixed> */
     private array $credentials;
@@ -31,7 +31,8 @@ final class SicoobStatementProvider implements BankStatementProvider
     /** @param array<string, mixed> $credentials */
     public function __construct(array $credentials)
     {
-        $this->credentials = $credentials;
+        $this->credentials = (new ProviderCertificateResolver())
+            ->applyPartnerFallback($credentials, BankProviderRegistry::PROVIDER_SICOOB_API);
         $this->credentialService = new CredentialService();
         $this->tokenCache = new BankApiTokenCache($this->credentialService);
         $this->apiLogger = new ApiLogger();
@@ -175,14 +176,15 @@ final class SicoobStatementProvider implements BankStatementProvider
         }
 
         $clientId = $this->credentialService->decrypt((string) $this->credentials['client_id_enc']);
-        $clientSecret = $this->credentialService->decrypt((string) $this->credentials['client_secret_enc']);
 
         try {
-            $response = (new Client(['timeout' => 10]))->post($this->authUrl(), [
+            // Sicoob não exige client_secret no fluxo OAuth2 — autenticação do client é feita
+            // pelo certificado mTLS da requisição (confirmado no Postman collection oficial da
+            // API Conta Corrente e diretamente pelo banco).
+            $response = (new Client($this->withCertificateOptions(['timeout' => 10])))->post($this->authUrl(), [
                 RequestOptions::FORM_PARAMS => [
                     'grant_type' => 'client_credentials',
                     'client_id' => $clientId,
-                    'client_secret' => $clientSecret,
                     'scope' => $scope,
                 ],
             ]);
@@ -220,11 +222,15 @@ final class SicoobStatementProvider implements BankStatementProvider
 
     private function buildHttpClient(): Client
     {
-        $options = [
+        return new Client($this->withCertificateOptions([
             'base_uri' => ($this->credentials['environment'] ?? 'production') === 'sandbox' ? self::API_BASE_SANDBOX : self::API_BASE,
             'timeout' => 30,
-        ];
+        ]));
+    }
 
+    /** @param array<string, mixed> $options @return array<string, mixed> */
+    private function withCertificateOptions(array $options): array
+    {
         $certPath = (string) ($this->credentials['certificate_path'] ?? '');
         if ($certPath !== '') {
             $basePath = dirname(__DIR__, 2) . '/storage/';
@@ -232,13 +238,15 @@ final class SicoobStatementProvider implements BankStatementProvider
             $keyAbs = dirname($certAbs) . '/key.pem';
             $certPasswordEnc = (string) ($this->credentials['certificate_password_enc'] ?? '');
             $certPassword = $certPasswordEnc !== '' ? $this->credentialService->decrypt($certPasswordEnc) : '';
-            if (is_file($certAbs) && is_file($keyAbs)) {
+            if (is_file($certAbs) && is_file($keyAbs) && filesize($keyAbs) > 0) {
                 $options[RequestOptions::CERT] = $certPassword !== '' ? [$certAbs, $certPassword] : $certAbs;
                 $options[RequestOptions::SSL_KEY] = $keyAbs;
+            } elseif (is_file($certAbs)) {
+                $options[RequestOptions::CERT] = $certPassword !== '' ? [$certAbs, $certPassword] : $certAbs;
             }
         }
 
-        return new Client($options);
+        return $options;
     }
 
     private function parseDate(mixed $value): ?string

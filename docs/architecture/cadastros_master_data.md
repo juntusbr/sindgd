@@ -55,7 +55,7 @@ Campos funcionais esperados:
 - enquadramento: capital social, porte do contribuinte e regime de apuração;
 - CNAEs: atividade principal e secundárias;
 - contribuições aplicáveis: lista dinâmica baseada em `contribution_types`, como Sindical, Assistencial, Confederativa, Associativa e Reversão Patronal;
-- status ativo/inativo por soft delete;
+- status ativo/inativo e arquivamento por soft delete (`deleted_at`);
 - endereço, cidade, UF derivada de `cities`, CEP, telefone, até três e-mails, data de cadastro, data/motivo de cancelamento, observações, mala direta e vínculo com escritório de contabilidade.
 
 Regras:
@@ -98,6 +98,7 @@ Regras:
 - A cidade do escritório pode estar fora da base territorial do sindicato; o enquadramento sindical depende do estabelecimento do contribuinte, não do prestador contábil.
 - CEP em escritório é facilitador de preenchimento de endereço e comunicação, sem bloqueio territorial.
 - Escritório inativo permanece como histórico dos contribuintes vinculados, mas não deve ser selecionado em novas vinculações.
+- Escritório arquivado usa soft delete (`deleted_at`), sai de listas operacionais e é emitido como `status=0` para integrações externas.
 - Exclusão física só é permitida quando não houver contribuintes vinculados; caso contrário, usar status inativo.
 
 ### Cidades, `cities`
@@ -147,11 +148,13 @@ Portes classificam contribuintes para REPIS, pisos e contribuição.
 Campos mínimos:
 - sigla;
 - nome;
+- ordem de impressão;
 - status.
 
 Regras:
 - Contribuinte deve ter porte obrigatório.
 - Tipos de contribuição podem filtrar aplicabilidade por porte.
+- A ordem de impressão controla a sequência dos portes na tabela de valores do boleto.
 - Alteração de porte pode exigir reanálise de certificados REPIS do exercício corrente.
 - Porte com contribuinte ou regra vinculada não deve ser excluído fisicamente.
 
@@ -338,6 +341,27 @@ Regras:
 - A sincronização por API alimenta a tabela local; o cálculo operacional não depende da disponibilidade da API externa em tempo real.
 - Quando uma data é prorrogada, o sistema registra log técnico semanal para facilitar auditoria.
 
+### Importação e exportação CSV
+Importação CSV é a camada assistida para manutenção em massa e migração controlada de dados cadastrais e financeiros estruturais.
+
+Regras:
+- Exige `tenant.csv.import` e sempre passa por prévia antes de aplicar alterações.
+- Modelos simples preservam compatibilidade operacional; modelos completos cobrem contribuintes, escritórios, vínculos de contribuição, tipos de contribuição e CCT.
+- O formato legado de contribuintes aceita `ATIVO`, `CODIGO`, `NOME`, `CGC`, `EMAIL1/2/3`, `ESCRITORIO`, `ESCRIT_NOME` e `TPEMPRESA_DESCRICAO`.
+- O alias `contribuintes_certificados` usa esse mesmo layout, com nome operacional voltado ao sistema externo de certificados.
+- Para certificados, `EMAIL1` é o identificador operacional do contribuinte/empresa no cadastro direto. `EMAIL2` e `EMAIL3` ficam exportáveis por compatibilidade histórica, mas não são usados pelo importador atual de empresas do sistema externo.
+- `CODIGO` de contribuinte é armazenado em `companies.external_code`, separado do ID interno do SindG.
+- `codigo` de escritório é armazenado em `accountants.external_code`; a coluna `ESCRITORIO` do legado usa esse código para vincular contribuinte e escritório.
+- Quando um contribuinte ou escritório nasce diretamente no SindG, o sistema preenche `external_code` com o próximo código externo numérico disponível do tenant. Importações legadas preservam o código de origem.
+- O formato legado/certificados de escritórios aceita `codigo`, `nome`, `fantasia`, `email`, `email2`, `email3`, `endereco`, `bairro`, `cep`, `cidade`, `cidade_nome`, `uf`, `fone`, `fax`, `responsavel`.
+- O alias `escritorios_certificados` usa esse mesmo layout.
+- Para certificados, `email`, `email2` e `email3` do escritório representam até três contadores/responsáveis autorizados a se cadastrar e gerenciar empresas vinculadas ao código do escritório.
+- CNPJ inválido/zerado único entra em modo saneamento com `quality_flags`; CNPJ ausente ou duplicado no arquivo é bloqueado.
+- Exportações podem usar colunas pontuais ou presets por tenant, para integração com planilhas e sistemas externos.
+- Bancos, agências, contas e credenciais bancárias ficam fora de importação em massa por segurança operacional.
+- Compatibilidade com o sistema externo de certificados fica no SindG: CSV compatível no curto prazo e API consultiva do SindG no médio prazo. O sistema de certificados não deve ser alterado nesta etapa.
+- A API futura deve permitir que o certificado consulte contribuintes/escritórios atualizados e elegibilidade REPIS sem acesso direto ao banco do SindG.
+
 ### Arrecadação operacional
 Arrecadação é a camada de leitura e análise financeira sobre `boletos` e `billing_batches`.
 
@@ -418,6 +442,7 @@ Regras:
 - A elegibilidade por porte é configurável por tenant em `repis_allowed_company_sizes`.
 - Sem porte configurado, todo contribuinte fica inapto até saneamento da regra.
 - A Fase 7 não expõe API externa; `authorization_hash` é apenas identificador interno do snapshot.
+- Em fase futura, o sistema externo de certificados poderá consultar API do SindG para verificar adimplência/REPIS por `external_code` ou documento antes de emitir certificado, sem acessar diretamente o banco do SindG.
 
 ## Dependências críticas
 - Contribuinte depende de cidade, CNAE, regime, porte e opcionalmente escritório.
@@ -595,8 +620,8 @@ Objetivo:
 - manter disparo SMTP, PDF nativo, campanhas e fila como evoluções posteriores. A configuração SMTP institucional já existe como fundação para essa evolução.
 
 ## Regras transversais
-- Usar soft delete ou status inativo para cadastros utilizados em histórico.
-- Bloquear exclusão física quando houver dependência.
+- Usar soft delete para entidades operacionais (`companies`, `accountants`) e `status=0` para cadastros base/configurações.
+- Bloquear exclusão física quando houver dependência; vínculos-pivô podem ser regravados quando representam apenas seleção atual.
 - Registrar escrita em `audit_logs` e espelhar em logs técnicos.
 - Manter `tenant_id` em todas as tabelas operacionais.
 - Não usar dados livres quando houver catálogo, especialmente cidade, CNAE, regime e porte.

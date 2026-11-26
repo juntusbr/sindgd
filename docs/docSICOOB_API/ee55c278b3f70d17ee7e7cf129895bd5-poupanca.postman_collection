@@ -1,0 +1,867 @@
+{
+	"info": {
+		"_postman_id": "16a01907-4a49-4d23-a35d-b0f8f29ed941",
+		"name": "API Poupança Sicoob",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+		"_exporter_id": "20565799",
+		"_collection_link": "https://sicoobapi.postman.co/workspace/14e7b6c6-91c0-4463-ad13-30c0f30bad24/collection/20565799-16a01907-4a49-4d23-a35d-b0f8f29ed941?action=share&source=collection_link&creator=20565799"
+	},
+	"item": [
+		{
+			"name": "Certificado Digital",
+			"item": [],
+			"description": "Na criação de credenciais para as APIs Sicoob será solicitado o certificado do cooperado. O certificado deve atender alguns requisitos para que a criação das credenciais seja bem sucedida, serão aceitos **somente os certificados emitidos pela ICP Brasil** e que tenham sido **emitidos para o próprio cooperado**. Serão extraídas as seguintes informações do certificado: CN (common name/nome comum) e CA (autoridade certificadora).  \n\nPara que a criação das credenciais seja bem sucedida, deve-se inserir somente a chave pública do certificado no formato .PEM ou .CER, caso seja selecionado arquivo de formato divergente não será possível prosseguir.\n\n> É possível conferir as entidades certificadoras que tem como entidade raiz a **ICP Brasil** [**aqui**](https://estrutura.iti.gov.br/).\n\n> Para conferir os detalhes do seu certificado com o OpenSSL você pode executar o comando a baixo usando a chave pública do seu certificado (geralmente no formato .pem).\n> \n> **`openssl x509 -in sua-chave-publica.pem -noout -text`**\n\n> Para extrair os arquivos **.crt**, **.pem** e o arquivo **.key** você pode seguir os passos descritos [**neste tutorial**](https://www.ibm.com/docs/en/arl/9.7?topic=certification-extracting-certificate-keys-from-pfx-file).\n\n#### Como configurar o certificado nas requisições do Postman\n\nÉ necessário abrir as **configurações** do Postman\n\n<img src=\"https://content.pstmn.io/eb63462f-8a8b-45f1-973f-9099482e81d4/MS5wbmc=\">\n\nSelecionar **settings**\n\n<img src=\"https://content.pstmn.io/d5075ed9-6f0e-4461-8607-8cfc770cdfbb/Mi5wbmc=\">\n\nSelecionar **Certificates e** **Add certificate**\n\n<img src=\"https://content.pstmn.io/104a18da-c1b3-4051-a309-3225a115f9a6/My5wbmc=\">\n\nFornecer os seguintes hosts:  \n[https://auth.sicoob.com.br](https://auth.sicoob.com.br) e [https://api.sicoob.com.br](https://api.sicoob.com.br)\n\nInserir a chave pública do certificado (em formato .PEM ou .CER) e chave privada (formato .KEY) para o certificado (ou, alternativamente, você pode usar um PFX Arquivo e a senha correspondente).  \nLembre-se também de fornecer uma senha de sua chave privada, caso você use uma."
+		},
+		{
+			"name": "Requisição de token",
+			"item": [
+				{
+					"name": "Token",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/x-www-form-urlencoded",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "urlencoded",
+							"urlencoded": [
+								{
+									"key": "grant_type",
+									"value": "client_credentials",
+									"description": "Tipo de Autenticação (com Certificado Digital - SSL)",
+									"type": "text"
+								},
+								{
+									"key": "client_id",
+									"value": "{{client_ID}}",
+									"description": "Uma String, o client_id gerado na criação das credenciais pelo portal developers.sicoob.com.br",
+									"type": "text"
+								},
+								{
+									"key": "scope",
+									"value": "poupanca_consulta poupanca_aplicacoes poupanca_resgates",
+									"description": "Escopos que serão utilizados nas requisições, os escopos devem ser separados apenas por espaço, sem escape",
+									"type": "text"
+								}
+							]
+						},
+						"url": {
+							"raw": "https://auth.sicoob.com.br/auth/realms/cooperado/protocol/openid-connect/token",
+							"protocol": "https",
+							"host": [
+								"auth",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"auth",
+								"realms",
+								"cooperado",
+								"protocol",
+								"openid-connect",
+								"token"
+							]
+						},
+						"description": "Endpoint de geração de Token, o token gerado tem a duração de 300 segundos ou 5 minutos devendo ser solicitado novamente ao término do tempo de expiração."
+					},
+					"response": [
+						{
+							"name": "Token",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/x-www-form-urlencoded",
+										"type": "text"
+									}
+								],
+								"body": {
+									"mode": "urlencoded",
+									"urlencoded": [
+										{
+											"key": "grant_type",
+											"value": "client_credentials",
+											"description": "Tipo de Autenticação (com Certificado Digital - SSL)",
+											"type": "text"
+										},
+										{
+											"key": "client_id",
+											"value": "{{client_ID}}",
+											"description": "Uma String, o client_id gerado na criação das credenciais pelo portal developers.sicoob.com.br",
+											"type": "text"
+										},
+										{
+											"key": "scope",
+											"value": "poupanca_consulta poupanca_aplicacoes poupanca_resgates",
+											"description": "Escopos que serão utilizados nas requisições, os escopos devem ser separados apenas por espaço, sem escape",
+											"type": "text"
+										}
+									]
+								},
+								"url": {
+									"raw": "https://auth.sicoob.com.br/auth/realms/cooperado/protocol/openid-connect/token",
+									"protocol": "https",
+									"host": [
+										"auth",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"auth",
+										"realms",
+										"cooperado",
+										"protocol",
+										"openid-connect",
+										"token"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Cache-Control",
+									"value": "no-store"
+								},
+								{
+									"key": "X-XSS-Protection",
+									"value": "1; mode=block"
+								},
+								{
+									"key": "Pragma",
+									"value": "no-cache"
+								},
+								{
+									"key": "X-Frame-Options",
+									"value": "SAMEORIGIN"
+								},
+								{
+									"key": "Referrer-Policy",
+									"value": "no-referrer"
+								},
+								{
+									"key": "Date",
+									"value": "Fri, 24 Feb 2023 20:12:08 GMT"
+								},
+								{
+									"key": "Strict-Transport-Security",
+									"value": "max-age=31536000; includeSubDomains"
+								},
+								{
+									"key": "X-Content-Type-Options",
+									"value": "nosniff"
+								},
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								},
+								{
+									"key": "Content-Length",
+									"value": "75"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"access_token\": \"token\",\n  \"expires_in\": 300,\n  \"refresh_expires_in\": 0,\n  \"token_type\": \"Bearer\",\n  \"not-before-policy\": 0,\n  \"scope\": \"poupanca_consulta poupanca_aplicacoes poupanca_resgates\"\n}"
+						}
+					]
+				}
+			],
+			"description": "O Token deve ser gerado para ser anexado as demais requisições da API, sem isso não é possível realizar os próximos passos.\n\nPara gerar o Token da API será necessário o **client_id** gerado no momento da criação das suas credenciais pelo portal [<b>Developers Sicoob</b>](https://developers.sicoob.com.br/), você também precisará dos **escopos** de utilização da API e do **certificado** corretamente configurado na requisição SSL.\n\n## **Lista de escopos da API Poupança**\n\n> poupanca_consulta  \n> poupanca_aplicacoes  \n> poupanca_resgates"
+		},
+		{
+			"name": "Contas",
+			"item": [
+				{
+					"name": "Consulta de Contas Poupanças",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "https://api.sicoob.com.br/poupanca/v3/contas",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"poupanca",
+								"v3",
+								"contas"
+							]
+						},
+						"description": "Pesquisa as contas de poupança que pertencem a um CPF ou CNPJ."
+					},
+					"response": [
+						{
+							"name": "Consulta de Contas Poupanças",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Authorization",
+										"value": "Bearer {{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/poupanca/v3/contas",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"poupanca",
+										"v3",
+										"contas"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								},
+								{
+									"key": "X-Client-IP",
+									"value": "10.210.95.7"
+								},
+								{
+									"key": "X-Global-Transaction-ID",
+									"value": "cf00c5216380de4200f75fe3"
+								},
+								{
+									"key": "Strict-Transport-Security",
+									"value": "max-age=31536000; includeSubDomains"
+								},
+								{
+									"key": "WWW-Authenticate",
+									"value": "Bearer error='invalid_token'"
+								},
+								{
+									"key": "Date",
+									"value": "Fri, 25 Nov 2022 15:24:50 GMT"
+								},
+								{
+									"key": "Connection",
+									"value": "close"
+								},
+								{
+									"key": "Set-Cookie",
+									"value": "TS013eb68f=017a3a183bc3ca848c691135e544703ace17a772b37acd21605dd2e8dca334724e51fc48dbbd242f5871d50cdee4d03b1b8ead2fde; Path=/; Domain=.api.sicoob.com.br"
+								},
+								{
+									"key": "Transfer-Encoding",
+									"value": "chunked"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"resultado\": [\n    0\n  ]\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Extrato",
+			"item": [
+				{
+					"name": "Consulta de Extrato",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "https://api.sicoob.com.br/poupanca/v3/contas/{contaPoupanca}/extrato?mes=integer&ano=integer",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"poupanca",
+								"v3",
+								"contas",
+								"{contaPoupanca}",
+								"extrato"
+							],
+							"query": [
+								{
+									"key": "mes",
+									"value": "integer",
+									"description": "Mês de consulta do extrato"
+								},
+								{
+									"key": "ano",
+									"value": "integer",
+									"description": "Ano de consulta do extrato"
+								}
+							]
+						},
+						"description": "Consulta o extrato de um mês e ano de uma conta poupança."
+					},
+					"response": [
+						{
+							"name": "Consulta o extrato de um mês e ano de uma conta poupança",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Authorization",
+										"value": "Bearer {{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/poupanca/v3/contas/{contaPoupanca}/extrato?mes=integer&ano=integer",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"poupanca",
+										"v3",
+										"contas",
+										"{contaPoupanca}",
+										"extrato"
+									],
+									"query": [
+										{
+											"key": "mes",
+											"value": "integer",
+											"description": "Mês de consulta do extrato"
+										},
+										{
+											"key": "ano",
+											"value": "integer",
+											"description": "Ano de consulta do extrato"
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								},
+								{
+									"key": "X-Global-Transaction-ID",
+									"value": "cf00c5216380df5400f74b21"
+								},
+								{
+									"key": "Date",
+									"value": "Fri, 25 Nov 2022 15:29:24 GMT"
+								},
+								{
+									"key": "Connection",
+									"value": "close"
+								},
+								{
+									"key": "Set-Cookie",
+									"value": "TS013eb68f=017a3a183bc3ca848c691135e544703ace17a772b37acd21605dd2e8dca334724e51fc48dbbd242f5871d50cdee4d03b1b8ead2fde; Path=/; Domain=.api.sicoob.com.br"
+								},
+								{
+									"key": "Transfer-Encoding",
+									"value": "chunked"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"resultado\": {\n    \"resumo\": {\n      \"dataExtrato\": \"2022-11-25T15:26:59.766Z\",\n      \"dataInicial\": \"2022-11-25T15:26:59.766Z\",\n      \"dataFinal\": \"2022-11-25T15:26:59.766Z\",\n      \"saldoTotal\": 0,\n      \"saldoBloqueado\": 0,\n      \"saldoDisponivel\": 0\n    },\n    \"transacoes\": [\n      {\n        \"tipo\": \"DEBITO\",\n        \"valor\": 0,\n        \"data\": \"2022-11-25T15:26:59.766Z\",\n        \"descricao\": \"string\",\n        \"descricaoAutenticacaoDigital\": \"string\",\n        \"descricaoObservacaoLancamento\": \"string\",\n        \"descricaoNomeOrigemDestino\": \"string\"\n      }\n    ]\n  }\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Saldo",
+			"item": [
+				{
+					"name": "Consulta de Saldo",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "https://api.sicoob.com.br/poupanca/v3/contas/{contaPoupanca}/saldo",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"poupanca",
+								"v3",
+								"contas",
+								"{contaPoupanca}",
+								"saldo"
+							]
+						},
+						"description": "Consulta o saldo atual de uma conta poupança."
+					},
+					"response": [
+						{
+							"name": "Consulta de Saldo",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Authorization",
+										"value": "Bearer {{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									}
+								],
+								"url": {
+									"raw": "https://api.sicoob.com.br/poupanca/v3/contas/{contaPoupanca}/saldo",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"poupanca",
+										"v3",
+										"contas",
+										"{contaPoupanca}",
+										"saldo"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								},
+								{
+									"key": "X-Global-Transaction-ID",
+									"value": "cf00c5216380e00c00f7d0e3"
+								},
+								{
+									"key": "Date",
+									"value": "Fri, 25 Nov 2022 15:32:28 GMT"
+								},
+								{
+									"key": "Connection",
+									"value": "close"
+								},
+								{
+									"key": "Set-Cookie",
+									"value": "TS013eb68f=017a3a183b85bd3f967ff03cf5d8d44fad8ba1296a6976cef0acfd5b5013912237ba8af2bf0ea7afa74ea143ce80b308a366a99a44; Path=/; Domain=.api.sicoob.com.br"
+								},
+								{
+									"key": "Transfer-Encoding",
+									"value": "chunked"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"resultado\": {\n    \"data\": \"2022-11-25T15:30:36.741Z\",\n    \"saldoTotal\": 0,\n    \"saldoBloqueado\": 0,\n    \"saldoDisponivel\": 0\n  }\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Resgate Poupança",
+			"item": [
+				{
+					"name": "Resgatar de uma conta poupança vinculada",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\r\n  \"date\": \"string\",\r\n  \"amount\": 0,\r\n  \"debtorAccount\": {\r\n    \"issuer\": \"string\",\r\n    \"number\": \"string\",\r\n    \"accountType\": \"string\",\r\n    \"personType\": \"string\"\r\n  },\r\n  \"creditorAccount\": {\r\n    \"issuer\": \"string\",\r\n    \"number\": \"string\",\r\n    \"accountType\": \"string\",\r\n    \"personType\": \"string\"\r\n  },\r\n  \"idUsuario\": \"string\",\r\n  \"idProduto\": 0,\r\n  \"codCanal\": 0,\r\n  \"valor\": 0,\r\n  \"dataLancamento\": \"string\",\r\n  \"numeroCooperativaMovimento\": 0,\r\n  \"numeroCooperativaDebito\": 0,\r\n  \"numeroContaDebito\": 0,\r\n  \"numeroCooperativaCredito\": 0,\r\n  \"numeroContaCredito\": 0,\r\n  \"nomeArquivoCNAB\": \"string\",\r\n  \"autenticacao\": \"string\",\r\n  \"descricaoObservacaoLancamento\": \"string\",\r\n  \"descricaoObservacaoComplementar\": \"string\",\r\n  \"numeroCpfCnpjRemetente\": \"string\",\r\n  \"numeroCpfCnpjFavorecido\": \"string\",\r\n  \"descAutenticacaoDigital\": \"string\"\r\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "https://api.sicoob.com.br/poupanca/v3/resgates",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"poupanca",
+								"v3",
+								"resgates"
+							]
+						},
+						"description": "Realiza um resgate de uma conta poupança para uma conta corrente vinculadas com os parametros informados."
+					},
+					"response": [
+						{
+							"name": "Resgatar de uma conta poupança vinculada",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Authorization",
+										"value": "Bearer {{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\r\n  \"date\": \"string\",\r\n  \"amount\": 0,\r\n  \"debtorAccount\": {\r\n    \"issuer\": \"string\",\r\n    \"number\": \"string\",\r\n    \"accountType\": \"string\",\r\n    \"personType\": \"string\"\r\n  },\r\n  \"creditorAccount\": {\r\n    \"issuer\": \"string\",\r\n    \"number\": \"string\",\r\n    \"accountType\": \"string\",\r\n    \"personType\": \"string\"\r\n  },\r\n  \"idUsuario\": \"string\",\r\n  \"idProduto\": 0,\r\n  \"codCanal\": 0,\r\n  \"valor\": 0,\r\n  \"dataLancamento\": \"string\",\r\n  \"numeroCooperativaMovimento\": 0,\r\n  \"numeroCooperativaDebito\": 0,\r\n  \"numeroContaDebito\": 0,\r\n  \"numeroCooperativaCredito\": 0,\r\n  \"numeroContaCredito\": 0,\r\n  \"nomeArquivoCNAB\": \"string\",\r\n  \"autenticacao\": \"string\",\r\n  \"descricaoObservacaoLancamento\": \"string\",\r\n  \"descricaoObservacaoComplementar\": \"string\",\r\n  \"numeroCpfCnpjRemetente\": \"string\",\r\n  \"numeroCpfCnpjFavorecido\": \"string\",\r\n  \"descAutenticacaoDigital\": \"string\"\r\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "https://api.sicoob.com.br/poupanca/v3/resgates",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"poupanca",
+										"v3",
+										"resgates"
+									]
+								}
+							},
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "plain",
+							"header": [
+								{
+									"key": "Connection",
+									"value": "Keep-Alive"
+								},
+								{
+									"key": "Content-Length",
+									"value": "267"
+								},
+								{
+									"key": "Set-Cookie",
+									"value": "TS013eb68f=017a3a183b08eb74d956f3fd1b006e3de412328760c96df5e50e35cad6a7ef9df183663dff62f608f679fabda7a26a020c76c87d6f; Path=/; Domain=.api.sicoob.com.br"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"idAgendamento\": 0,\n  \"numAutenticacaoSp\": 0,\n  \"dataLancamento\": \"string\",\n  \"dataRegistro\": \"string\",\n  \"valor\": 0,\n  \"cooperativaCredito\": 0,\n  \"contaCredito\": 0,\n  \"nomeTitularContaCredito\": \"string\"\n}\n      "
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Aplicação Poupança",
+			"item": [
+				{
+					"name": "Aplicação de uma conta vinculada",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json",
+								"type": "text"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{token}}",
+								"type": "text"
+							},
+							{
+								"key": "client_id",
+								"value": "{{client_id}}",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\r\n  \"date\": \"string\",\r\n  \"amount\": 0,\r\n  \"debtorAccount\": {\r\n    \"issuer\": \"string\",\r\n    \"number\": \"string\",\r\n    \"accountType\": \"string\",\r\n    \"personType\": \"string\"\r\n  },\r\n  \"creditorAccount\": {\r\n    \"issuer\": \"string\",\r\n    \"number\": \"string\",\r\n    \"accountType\": \"string\",\r\n    \"personType\": \"string\"\r\n  },\r\n  \"idUsuario\": \"string\",\r\n  \"idProduto\": 0,\r\n  \"codCanal\": 0,\r\n  \"valor\": 0,\r\n  \"dataLancamento\": \"string\",\r\n  \"numeroCooperativaMovimento\": 0,\r\n  \"numeroCooperativaDebito\": 0,\r\n  \"numeroContaDebito\": 0,\r\n  \"numeroCooperativaCredito\": 0,\r\n  \"numeroContaCredito\": 0,\r\n  \"nomeArquivoCNAB\": \"string\",\r\n  \"autenticacao\": \"string\",\r\n  \"descricaoObservacaoLancamento\": \"string\",\r\n  \"descricaoObservacaoComplementar\": \"string\",\r\n  \"numeroCpfCnpjRemetente\": \"string\",\r\n  \"numeroCpfCnpjFavorecido\": \"string\",\r\n  \"descAutenticacaoDigital\": \"string\"\r\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "https://api.sicoob.com.br/poupanca/v3/aplicacoes",
+							"protocol": "https",
+							"host": [
+								"api",
+								"sicoob",
+								"com",
+								"br"
+							],
+							"path": [
+								"poupanca",
+								"v3",
+								"aplicacoes"
+							]
+						},
+						"description": "Realiza uma aplicacao de uma conta corrente vinculada para uma conta conta poupança com os parametros informados."
+					},
+					"response": [
+						{
+							"name": "Aplicação de uma conta vinculada",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Accept",
+										"value": "application/json",
+										"type": "text"
+									},
+									{
+										"key": "Authorization",
+										"value": "Bearer {{token}}",
+										"type": "text"
+									},
+									{
+										"key": "client_id",
+										"value": "{{client_id}}",
+										"type": "text"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\r\n  \"date\": \"string\",\r\n  \"amount\": 0,\r\n  \"debtorAccount\": {\r\n    \"issuer\": \"string\",\r\n    \"number\": \"string\",\r\n    \"accountType\": \"string\",\r\n    \"personType\": \"string\"\r\n  },\r\n  \"creditorAccount\": {\r\n    \"issuer\": \"string\",\r\n    \"number\": \"string\",\r\n    \"accountType\": \"string\",\r\n    \"personType\": \"string\"\r\n  },\r\n  \"idUsuario\": \"string\",\r\n  \"idProduto\": 0,\r\n  \"codCanal\": 0,\r\n  \"valor\": 0,\r\n  \"dataLancamento\": \"string\",\r\n  \"numeroCooperativaMovimento\": 0,\r\n  \"numeroCooperativaDebito\": 0,\r\n  \"numeroContaDebito\": 0,\r\n  \"numeroCooperativaCredito\": 0,\r\n  \"numeroContaCredito\": 0,\r\n  \"nomeArquivoCNAB\": \"string\",\r\n  \"autenticacao\": \"string\",\r\n  \"descricaoObservacaoLancamento\": \"string\",\r\n  \"descricaoObservacaoComplementar\": \"string\",\r\n  \"numeroCpfCnpjRemetente\": \"string\",\r\n  \"numeroCpfCnpjFavorecido\": \"string\",\r\n  \"descAutenticacaoDigital\": \"string\"\r\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "https://api.sicoob.com.br/poupanca/v3/aplicacoes",
+									"protocol": "https",
+									"host": [
+										"api",
+										"sicoob",
+										"com",
+										"br"
+									],
+									"path": [
+										"poupanca",
+										"v3",
+										"aplicacoes"
+									]
+								}
+							},
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "plain",
+							"header": [
+								{
+									"key": "Connection",
+									"value": "Keep-Alive"
+								},
+								{
+									"key": "Content-Length",
+									"value": "267"
+								},
+								{
+									"key": "Set-Cookie",
+									"value": "TS013eb68f=017a3a183b08eb74d956f3fd1b006e3de412328760c96df5e50e35cad6a7ef9df183663dff62f608f679fabda7a26a020c76c87d6f; Path=/; Domain=.api.sicoob.com.br"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"idAgendamento\": 0,\n  \"numAutenticacaoSp\": 0,\n  \"dataLancamento\": \"string\",\n  \"dataRegistro\": \"string\",\n  \"valor\": 0,\n  \"cooperativaCredito\": 0,\n  \"contaCredito\": 0,\n  \"nomeTitularContaCredito\": \"string\"\n}\n      "
+						}
+					]
+				}
+			]
+		}
+	],
+	"variable": [
+		{
+			"key": "api.url.contacorrente",
+			"value": "https://api.sicoob.com.br/conta-corrente/v2"
+		}
+	]
+}

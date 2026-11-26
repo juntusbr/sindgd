@@ -85,6 +85,22 @@ Catálogo global SHZ de logos bancárias por código FEBRABAN. Entregue na migra
 
 Regra: o tenant não edita logo bancária. A impressão resolve a marca pelo FEBRABAN da conta; se não houver logo ativa, imprime o nome do banco em texto.
 
+### `privacy_notice_templates`
+Modelos públicos de Privacidade/LGPD. Entregue na migration 079.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `id` | INT UNSIGNED | Identificador primário. |
+| `scope` | ENUM | `global` para modelo padrão SHZ ou `tenant` para exceção específica. |
+| `tenant_id` | INT UNSIGNED NULL | FK para `tenants.id` quando `scope = tenant`; nulo no modelo global. |
+| `title` | VARCHAR(160) | Título exibido na página pública. |
+| `body_html` | MEDIUMTEXT | Conteúdo HTML simples permitido para o aviso. Scripts e atributos de evento são removidos pela aplicação. |
+| `status` | TINYINT(1) | 1 = ativo. Exceção tenant inativa volta a herdar o global. |
+| `created_by` / `updated_by` | INT NULL | Usuário SHZ responsável pela criação/última edição. |
+| `created_at` / `updated_at` | DATETIME | Rastreabilidade técnica. |
+
+Regra: `/privacidade/{subdominio}/` e `/privacidade/?tenant={subdominio}` usam primeiro a exceção ativa do tenant; se não existir, usam o modelo global; se a tabela ainda não existir, usam o modelo fixo padrão do SindG.
+
 ### `tenant_smtp_settings`
 Configuração SMTP de saída por tenant. Entregue na migration 062.
 
@@ -126,9 +142,50 @@ Armazena usuários que acessam o sistema.
 | `password` | VARCHAR(255) | Senha criptografada com `password_hash`. |
 | `role` | ENUM | Perfil interno: `super_admin`, `admin_sindicato` ou `operador_sindicato`. |
 | `status` | TINYINT(1) | Indica usuário ativo ou inativo. |
+| `credential_version` | INT UNSIGNED | Versão incrementada quando a credencial muda; sessões e estados pré-2FA devem corresponder à versão atual. |
+| `credential_activated_at` | DATETIME NULL | Momento em que o titular definiu a primeira senha. `NULL` representa onboarding/convite ainda não aceito, mesmo que o token tenha expirado. |
 | `created_at` | TIMESTAMP | Data de criação do registro. |
 
 Regra de integridade: `super_admin` deve ter `tenant_id = NULL`; `admin_sindicato` e `operador_sindicato` devem ter `tenant_id` preenchido.
+
+### `tenant_security_settings`
+Configurações de segurança específicas do tenant.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `tenant_id` | INT UNSIGNED | FK para `tenants.id`; chave primária. |
+| `invitation_ttl_minutes` | SMALLINT UNSIGNED | Prazo de novos convites/reemissões, limitado pela aplicação a 1–30 dias; padrão de 7 dias. Não altera tokens existentes. |
+| `updated_by` | INT UNSIGNED NULL | Superadministrador que alterou a configuração. |
+| `created_at` / `updated_at` | TIMESTAMP | Rastreabilidade técnica. |
+
+### `user_2fa_codes`
+Desafio corrente do segundo fator, no máximo um por usuário.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `id` | INT UNSIGNED | Identificador imutável do desafio confirmado. Cada emissão/reenvio bem-sucedido cria outro ID. |
+| `user_id` | INT UNSIGNED | FK para `users.id`, com unicidade para o desafio corrente. |
+| `code_hash` | CHAR(64) | HMAC-SHA-256 do OTP; nunca contém o código em claro. |
+| `expires_at` | TIMESTAMP | Expiração do código corrente, 10 minutos após a emissão. |
+| `flow_started_at` | TIMESTAMP | Início da pré-autenticação; é preservado nos reenvios e limita o fluxo total a 30 minutos. |
+| `used_at` | TIMESTAMP NULL | Consumo/invalidação do desafio. |
+| `attempt_count` / `attempt_blocked_until` | TINYINT / TIMESTAMP NULL | Tentativas de verificação e atraso progressivo do desafio. |
+| `resend_count` / `resend_blocked_until` | TINYINT / TIMESTAMP NULL | Campos legados mantidos por compatibilidade; limites atuais ficam em `security_rate_limits`. |
+| `created_at` | TIMESTAMP | Criação do desafio corrente. |
+
+### `security_rate_limits`
+Buckets compartilhados e atômicos de segurança, independentes de sessão e do registro substituível
+do desafio. No reenvio 2FA, armazena cooldown por usuário e janelas por usuário, IP com hash e
+volume global. A janela reinicia automaticamente quando `window_started_at` expira.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `bucket_hash` | CHAR(64) | Chave primária pseudonimizada do domínio/alvo da janela. |
+| `action` | VARCHAR(80) | Tipo semântico do limite. |
+| `actor_id` / `tenant_id` | INT UNSIGNED NULL | Contexto interno quando aplicável. |
+| `window_started_at` | DATETIME | Início da janela corrente. |
+| `attempts` | INT UNSIGNED | Contador atualizado por upsert atômico. |
+| `created_at` / `updated_at` | DATETIME | Rastreabilidade técnica. |
 
 ### `permissions`
 Catálogo técnico e operacional de capacidades do sistema.
@@ -180,6 +237,7 @@ Armazena escritórios de contabilidade vinculáveis aos contribuintes. São enti
 | --- | --- | --- |
 | `id` | INT UNSIGNED | Identificador primário. |
 | `tenant_id` | INT UNSIGNED | Escopo do escritório dentro do tenant. |
+| `external_code` | VARCHAR(60) NULL | Código externo/legado do escritório, usado em importação/exportação CSV e no vínculo `ESCRITORIO` do legado. Não substitui `id`. Registros criados no SindG recebem o próximo código externo numérico disponível do tenant. |
 | `name` | VARCHAR(150) | Razão social/nome principal do escritório. |
 | `document` | VARCHAR(20) NULL | Documento do escritório. |
 | `document_type` | ENUM | Tipo de documento: `cnpj`, `cpf` ou `unknown`. Adicionado na migration 038. |
@@ -190,7 +248,10 @@ Armazena escritórios de contabilidade vinculáveis aos contribuintes. São enti
 | `responsible_name` | VARCHAR(150) NULL | Responsável técnico principal. |
 | `responsavel_rh` | VARCHAR(100) NULL | Responsável pelo departamento de RH do escritório. Adicionado na migration 023. |
 | `email` | VARCHAR(180) NULL | E-mail legado de contato, preservado para transição interna. |
+| `email_2` | VARCHAR(180) NULL | Segundo e-mail legado/externo do escritório. |
+| `email_3` | VARCHAR(180) NULL | Terceiro e-mail legado/externo do escritório. |
 | `phone` | VARCHAR(30) NULL | Telefone legado de contato, preservado para transição interna. |
+| `fax` | VARCHAR(30) NULL | Fax legado/externo, preservado para compatibilidade. |
 | `zip_code` | VARCHAR(12) NULL | CEP. |
 | `address` | VARCHAR(180) NULL | Logradouro. |
 | `number` | VARCHAR(20) NULL | Número. |
@@ -200,8 +261,10 @@ Armazena escritórios de contabilidade vinculáveis aos contribuintes. São enti
 | `uf` | CHAR(2) NULL | UF. |
 | `status` | TINYINT(1) | 1 = ativo, 0 = inativo. |
 | `notes` | TEXT NULL | Observações internas. |
+| `is_legacy_import` | TINYINT(1) | 1 = registro veio de migração de dados legados (qualquer tenant). Adicionado na migration 087. Usado como filtro na UI; não tem efeito em regras de negócio. |
 | `created_at` | TIMESTAMP | Data de criação do registro. |
 | `updated_at` | TIMESTAMP | Data da última atualização. |
+| `deleted_at` | TIMESTAMP NULL | Soft delete de escritório. Preenchido ao arquivar em vez de exclusão física. Adicionado na migration 091; índice `(tenant_id, deleted_at)`. Listas operacionais, selects, mala direta, boletos e exportações CSV filtram `IS NULL`; o feed incremental de certificados emite arquivados como `status=0`. |
 
 ### `accountant_contacts`
 Armazena contatos múltiplos de escritórios. Contatos são dados de comunicação, não identidades autenticáveis.
@@ -227,6 +290,7 @@ Armazena contribuintes (entidade cadastral, sem login no Core). O nome físico a
 | --- | --- | --- |
 | `id` | INT UNSIGNED | Identificador primário. |
 | `tenant_id` | INT UNSIGNED | Chave estrangeira obrigatória para `tenants.id`. |
+| `external_code` | VARCHAR(60) NULL | Código externo/legado do contribuinte (`CODIGO` do CSV antigo). Não substitui `id`. Registros criados no SindG recebem o próximo código externo numérico disponível do tenant. |
 | `cnpj` | VARCHAR(18) | CNPJ único do contribuinte dentro do tenant, armazenado como texto mascarado; aceita o formato numérico atual e o CNPJ alfanumérico (`[A-Z0-9]{12}[0-9]{2}`). |
 | `ie` | VARCHAR(30) | Inscrição Estadual. |
 | `nire` | VARCHAR(30) | Número de Identificação do Registro de Empresas. |
@@ -254,11 +318,14 @@ Armazena contribuintes (entidade cadastral, sem login no Core). O nome físico a
 | `company_size_id` | INT UNSIGNED NULL | FK para `company_sizes.id`; obrigatório em novas criações manuais. |
 | `main_activity_id` | INT UNSIGNED NULL | FK para `activities.id`; CNAE principal obrigatório em novas criações manuais. |
 | `capital_social` | DECIMAL(14,2) NULL | Base econômica para cálculo das contribuições. |
-| `quality_flags` | JSON NULL | Pendências de qualidade, especialmente em registros legados ainda não saneados. |
+| `quality_flags` | JSON NULL | Pendências de qualidade, especialmente em registros legados ainda não saneados. Códigos usados: `document_pending_review`, `legacy_inactive_duplicate`, `legacy_cnpj_invalid_no_cnae`, `cnpj_duplicate`, `cnpj_invalid_digit`, `cnpj_missing`. |
+| `cnpj_duplicate_group` | VARCHAR(14) NULL | CNPJ real comum (só dígitos) compartilhado por um cluster de registros duplicados no legado — preenchido tanto no(s) placeholder(s) quanto no registro que manteve o CNPJ real, para permitir agrupar/comparar na UI sem depender de texto livre. Adicionado na migration 089; índice `(tenant_id, cnpj_duplicate_group)`. |
+| `is_legacy_import` | TINYINT(1) | 1 = registro veio de migração de dados legados (qualquer tenant). Adicionado na migration 087. Usado como filtro na UI; não tem efeito em regras de negócio. |
 | `certificate_blocked` | TINYINT(1) | Indica bloqueio operacional para certificados. |
 | `status` | TINYINT(1) | 1 = ativa, 0 = inativa. |
 | `created_at` | TIMESTAMP | Data de criação do registro. |
 | `updated_at` | TIMESTAMP | Data da última atualização. |
+| `deleted_at` | TIMESTAMP NULL | Soft delete. Preenchido por `CompanyController::destroy()` em vez de exclusão física. Adicionado na migration 090; índice `(tenant_id, deleted_at)`. Listas e fluxos operacionais filtram `IS NULL`; histórico financeiro, CNAB, boletos emitidos e auditoria preservam referências já existentes. |
 
 Fase 8 adicionou o perfil operacional do legado. `created_at` permanece trilha técnica; `registered_at` representa a data cadastral de negócio. E-mails são dados de comunicação e não criam usuário, sessão ou permissão. A melhoria de consulta de CNPJ usa BrasilAPI apenas como autocomplete; CNPJ permanece `VARCHAR` e é validado como identificador textual compatível com o modelo alfanumérico da Receita Federal.
 
@@ -288,6 +355,8 @@ Regras estruturais planejadas:
 - `contribution_rates` depende de tipo de contribuição ativo e exercício.
 - Boletos dependem de contribuinte, tipo de contribuição, tabela de valores e conta corrente.
 - `repis_authorizations` deve depender de contribuinte, porte, base territorial/econômica e adimplência em `boletos`.
+- Entidades operacionais com identidade própria (`companies`, `accountants`) usam soft delete por `deleted_at`.
+- Cadastros base/configurações (`cities`, `activities`, `regimes`, `company_sizes`, bancos, contas, tipos e tabelas CCT) usam `status=0` para inativação operacional.
 - Registros usados em histórico financeiro ou jurídico devem usar soft delete/status inativo, não exclusão física.
 
 ### `company_activities`
@@ -354,6 +423,8 @@ Municípios da base territorial do sindicato.
 | `name` | VARCHAR(150) | Nome do município. |
 | `uf` | CHAR(2) | Unidade Federativa (ex: SP, MG). |
 | `status` | TINYINT(1) | 1 = ativo, 0 = inativo. |
+| `notes` | TEXT NULL | Observações internas (ex.: cidade sem contribuinte ativo após migração de dados legados). Adicionado na migration 086. Não afeta `status`/visibilidade no seletor. |
+| `is_legacy_import` | TINYINT(1) | 1 = registro veio de migração de dados legados (qualquer tenant). Adicionado na migration 087. Usado como filtro na UI; não tem efeito em regras de negócio. |
 | `created_at` | TIMESTAMP | Data de criação. |
 | `updated_at` | TIMESTAMP | Data da última atualização. |
 
@@ -367,6 +438,8 @@ Catálogo de CNAEs atendidos pelo sindicato (base econômica).
 | `cnae_code` | VARCHAR(10) | Código CNAE no formato `00.00-0-00`. |
 | `description` | VARCHAR(255) | Descrição da atividade econômica. |
 | `status` | TINYINT(1) | 1 = ativo, 0 = inativo. |
+| `notes` | TEXT NULL | Observações internas (ex.: CNAE só usado por contribuintes inativos em migração de dados legados). Adicionado na migration 088. |
+| `is_legacy_import` | TINYINT(1) | 1 = registro veio de migração de dados legados (qualquer tenant). Adicionado na migration 088. Usado como filtro na UI; não tem efeito em regras de negócio. |
 | `created_at` | TIMESTAMP | Data de criação. |
 | `updated_at` | TIMESTAMP | Data da última atualização. |
 
@@ -435,19 +508,28 @@ Contas bancárias usadas como destino das verbas e como contrato de integração
 | `pix_key` | VARCHAR(140) NULL | Chave Pix operacional da conta, com validação leve. Adicionado na migration 053. |
 | `pix_key_type` | VARCHAR(20) NULL | `cpf`, `cnpj`, `email`, `phone` ou `random`. Adicionado na migration 053. |
 | `pix_expiration_seconds` | INT UNSIGNED | Expiração operacional sugerida para Pix dinâmico. Adicionado na migration 053. |
-| `next_batch_number` | INT UNSIGNED | Próximo lote operacional para remessa/geração bancária. Adicionado na migration 028. |
+| `caixa_sitcs_enabled` | TINYINT(1) | 1 = conta Caixa 104 habilitada para Guias SITCS via CNAB240. Adicionado na migration 092. |
+| `caixa_sitcs_entity_type` | CHAR(1) NULL | Tipo de entidade sindical usado nos segmentos SITCS. Obrigatório quando `caixa_sitcs_enabled=1`. |
+| `caixa_sitcs_union_code_5` | CHAR(5) NULL | Código sindical SITCS com 5 dígitos. Vem da conta/convênio SITCS, não de texto institucional livre. |
+| `caixa_sitcs_union_digit` | CHAR(1) NULL | Dígito do código sindical SITCS. Usado com `caixa_sitcs_union_code_5` para montar campos exclusivos CAIXA da remessa. |
+| `caixa_sitcs_payment_type` | ENUM | Regra de pagamento divergente da Guia SITCS: `fixed`, `any` ou `range`. |
+| `caixa_sitcs_min_amount` | DECIMAL(14,2) NULL | Valor mínimo aceito quando `caixa_sitcs_payment_type='range'`. |
+| `caixa_sitcs_max_amount` | DECIMAL(14,2) NULL | Valor máximo aceito quando `caixa_sitcs_payment_type='range'`. |
+| `next_batch_number` | INT UNSIGNED | Próximo sequencial bancário da conta para remessa CNAB ou arquivo de instrução. O nome físico permanece legado; na UI deve aparecer como próxima remessa/instrução, não como lote interno. Adicionado na migration 028. |
 | `next_boleto_number` | INT UNSIGNED | Próximo número sequencial de boleto da conta. Adicionado na migration 028. |
 | `status` | TINYINT(1) | 1 = ativo, 0 = inativo. |
 | `created_at` | TIMESTAMP | Data de criação. |
 | `updated_at` | TIMESTAMP | Data da última atualização. |
 
-Unicidade: `(tenant_id, branch_id, number, digit)`.
+Unicidade: `(tenant_id, branch_id, number, digit, agreement_code)`. Ampliada na migration 085 para permitir mais de um convênio de cobrança na mesma agência/conta (caso real: sindicato com 2 convênios Caixa na mesma conta corrente). Antes da migration 085 a chave não incluía `agreement_code`.
 Proteção: agência com conta vinculada não pode ser excluída.
 
 Regras:
 - Conta com `account_type = unused` não deve aparecer para novos tipos de contribuição nem para remessas CNAB.
 - Remessa CNAB exige conta ativa e `boleto_registration_enabled = 1`.
 - Conta com `boleto_registration_enabled = 0` pode ser usada para consulta de extrato/API bancária quando houver credencial configurada, mas não deve aparecer em Tipos de Contribuição nem em geração de boletos.
+- Caixa 104 tem dois trilhos distintos: `caixa_sigcb` em `bank_api_credentials` para boleto Caixa comum via WebService SIGCB, e `caixa_sitcs_enabled=1` na conta para Guias SITCS CNAB240 de Contribuição Sindical Urbana.
+- Conta Caixa sem `caixa_sitcs_enabled=1` não entra no fluxo SITCS nem deve ser tratada como CNAB Caixa padrão pelo SindG.
 
 ### `regimes`
 Regimes de apuração tributária usados em filtros fiscais.
@@ -470,6 +552,7 @@ Portes do contribuinte para REPIS, pisos e contribuição.
 | `tenant_id` | INT UNSIGNED | FK para `tenants.id`. |
 | `acronym` | VARCHAR(10) | Sigla do porte (ex: ME, EPP, DEMAIS). |
 | `name` | VARCHAR(100) | Nome completo do porte. |
+| `display_order` | INT | Ordem de exibição/impressão. Menor valor aparece primeiro em selects e na tabela CCT do boleto. |
 | `status` | TINYINT(1) | 1 = ativo, 0 = inativo. |
 | `created_at` | TIMESTAMP | Data de criação. |
 | `updated_at` | TIMESTAMP | Data da última atualização. |
@@ -597,6 +680,8 @@ Títulos financeiros que representam a verdade mínima de adimplência do tenant
 | `days_late` | INT UNSIGNED | Dias de atraso considerados na última data de cálculo. Adicionado na migration 030. |
 | `charges_calculated_at` | TIMESTAMP NULL | Data/hora do último cálculo de encargos. Adicionado na migration 030. |
 | `amount_paid` | DECIMAL(14,2) NULL | Valor pago na baixa. |
+| `sitcs_net_credit_amount` | DECIMAL(14,2) NULL | Valor líquido creditado ao sindicato em retorno Caixa SITCS D+1. `NULL` para boletos/retornos sem rateio SITCS. Adicionado na migration 104. |
+| `sitcs_distribution_amount` | DECIMAL(14,2) | Diferença entre o valor pago pelo contribuinte e o líquido creditado ao sindicato em retorno Caixa SITCS. Não é tarifa bancária. Adicionado na migration 104. |
 | `paid_at` | DATE NULL | Data de pagamento. |
 | `payment_source` | ENUM NULL | `manual`, `bank_return`, `bank_instruction` ou `bank_api`. |
 | `payment_notes` | VARCHAR(255) NULL | Justificativa da baixa manual ou observação de retorno. |
@@ -666,7 +751,7 @@ Arquivos de instrução CNAB gerados para baixa/cancelamento bancário.
 | `tenant_id` | INT UNSIGNED | FK para `tenants.id`. |
 | `bank_account_id` | INT UNSIGNED | Conta bancária usada na instrução. |
 | `layout` | VARCHAR(40) | Layout do provider CNAB, como `sicoob_cnab240` ou `caixa_cnab240`. |
-| `batch_number` | INT UNSIGNED | Sequencial do lote por conta. |
+| `batch_number` | INT UNSIGNED | Sequencial do arquivo de instrução por conta. O nome físico permanece legado, mas não representa lote interno. |
 | `filename` / `storage_path` / `file_hash` | VARCHAR/CHAR | Arquivo em `storage/cnab/instrucoes`. |
 | `status` | ENUM | `generated`. |
 | `total_items` / `total_amount` | INT/DECIMAL | Totais da instrução. |
@@ -722,7 +807,10 @@ Itens extraídos do retorno e resultado de aplicação.
 | `boleto_id` | INT UNSIGNED NULL | Boleto localizado; `NULL` quando divergente sem vínculo. |
 | `nosso_numero` | VARCHAR(80) | Nosso número informado pelo banco. |
 | `protocol` | VARCHAR(80) NULL | Protocolo quando disponível no retorno. |
-| `paid_amount` | DECIMAL(14,2) | Valor pago informado. |
+| `paid_amount` | DECIMAL(14,2) | Valor pago informado. Em retorno Caixa SITCS D+1, representa o valor bruto pago pelo contribuinte. |
+| `gross_paid_amount` | DECIMAL(14,2) NULL | Valor bruto pago pelo contribuinte quando o layout retorna bruto/líquido separados, como SITCS Segmento U. Adicionado na migration 104. |
+| `net_credit_amount` | DECIMAL(14,2) NULL | Valor líquido creditado ao sindicato em retorno Caixa SITCS D+1. Adicionado na migration 104. |
+| `distribution_amount` | DECIMAL(14,2) | Diferença entre bruto pago e líquido creditado no SITCS; não deve ser tratada como tarifa bancária. Adicionado na migration 104. |
 | `paid_at` | DATE NULL | Data de pagamento/liquidação. |
 | `occurrence_code` / `occurrence_description` | VARCHAR | Ocorrência bancária interpretada. |
 | `status` | ENUM | `applied`, `partial`, `divergent` ou `ignored`. |
@@ -753,7 +841,7 @@ Armazena credenciais criptografadas para integração com APIs bancárias (Sicoo
 | --- | --- | --- |
 | `id` | INT UNSIGNED | Identificador primário. |
 | `bank_account_id` | INT UNSIGNED | FK para `bank_accounts.id`. Índice único — uma linha por conta. |
-| `provider` | VARCHAR(40) | Provider de integração: `sicoob_api`, `bb_api`; futuro Caixa mapeado como `caixa_sigcb` para SOAP/XML SIGCB. |
+| `provider` | VARCHAR(40) | Provider de integração API/WebService: `sicoob_api`, `bb_api` ou `caixa_sigcb` para boleto Caixa comum via SOAP/XML SIGCB. Guias SITCS não usam esta tabela como provider; usam os campos SITCS da conta bancária. |
 | `environment` | ENUM | `production` ou `sandbox`. |
 | `client_id_enc` | TEXT | Client ID criptografado (AES via `CredentialService`). |
 | `client_secret_enc` | TEXT | Client Secret criptografado. Quando `token_type='static'`, armazena o Client ID como placeholder (satisfaz NOT NULL). |
@@ -765,7 +853,7 @@ Armazena credenciais criptografadas para integração com APIs bancárias (Sicoo
 | `statement_oauth_scope` | VARCHAR(255) NULL | Escopo OAuth2 usado exclusivamente pelas APIs de Extrato. BB usa `extrato-info` quando NULL; Sicoob usa o padrão configurado no provider de conta corrente. Migration 052. |
 | `access_token_enc` | TEXT NULL | Token de acesso em cache, criptografado. Gerenciado pelo provider — renovado automaticamente ao expirar (oauth2) ou pelo operador via form (static). |
 | `token_expires_at` | DATETIME NULL | Validade do `access_token_enc`. Provider verifica com buffer de 60 s antes de renovar. |
-| `certificate_path` | VARCHAR(255) NULL | Caminho relativo do certificado em `storage/certs/{tenant_id}/{account_id}/cert.pem`; usado em chamadas bancárias quando o provider/convênio exigir mTLS. |
+| `certificate_path` | VARCHAR(255) NULL | Caminho relativo do certificado em `storage/certs/{tenant_id}/{account_id}/cert.pem`; usado em chamadas bancárias quando o provider/convênio exigir certificado/mTLS. No modelo Sicoob por cooperado, o certificado A1 ICP-Brasil pode ser parte do fluxo `client_credentials`. |
 | `certificate_expires_at` | DATETIME NULL | Validade do certificado mTLS. Alerta visual no painel 60 dias antes. |
 | `certificate_password_enc` | TEXT NULL | Senha do certificado .p12, criptografada. |
 | `status` | ENUM | `configured`, `testing`, `active` ou `error`. |
@@ -774,15 +862,37 @@ Armazena credenciais criptografadas para integração com APIs bancárias (Sicoo
 | `created_at` / `updated_at` | TIMESTAMP | Rastreabilidade técnica. |
 
 Regras:
-- Todos os valores sensíveis usam `CredentialService::encrypt()` / `decrypt()` (AES-256-CBC, chave via `APP_ENCRYPTION_KEY`).
-- O provider deve ser compatível com o banco da conta por FEBRABAN: `001 -> bb_api`, `756 -> sicoob_api`, `104 -> caixa_sigcb`. A UI filtra as opções e o backend bloqueia combinações incompatíveis.
+- Todos os valores sensíveis usam `CredentialService::encrypt()` / `decrypt()` (AES-256-GCM, chave via `APP_ENCRYPTION_KEY`); `decrypt()` mantém fallback automático para o formato legado AES-256-CBC em credenciais gravadas antes da migração, que são regravadas em GCM na próxima atualização.
+- O provider API/WebService deve ser compatível com o banco da conta por FEBRABAN: `001 -> bb_api`, `756 -> sicoob_api`, `104 -> caixa_sigcb` quando o fluxo for boleto Caixa comum. A UI filtra as opções e o backend bloqueia combinações incompatíveis.
 - `token_type='static'` só é permitido com `environment='sandbox'`; em produção o controller força `oauth2`.
 - Quando `token_type='static'` e o token expira, o provider lança `BankingApiException` com HTTP 401 — sem tentativa de renovação automática.
-- `oauth_scope` permite ajustar escopos de cobrança exigidos pelo banco sem alteração de código; BB usa por padrão `cobrancas.boletos-info cobrancas.boletos-requisicao`, conforme OpenAPI Cobranças v2.
-- `statement_oauth_scope` separa o produto Extrato do produto Cobrança, evitando quebrar os fluxos de boletos já homologados.
-- Caixa SIGCB não usa OAuth2; quando implementada, deve reaproveitar a tabela para credencial de serviço/certificado, com `provider = caixa_sigcb`, sem exigir nova modelagem nesta documentação.
+- `oauth_scope` permite ajustar escopos de cobrança exigidos pelo banco sem alteração de código; BB usa por padrão `cobrancas.boletos-info cobrancas.boletos-requisicao`, conforme OpenAPI Cobranças v2; Sicoob usa por padrão `boletos_inclusao boletos_consulta boletos_alteracao`, conforme coleção Postman Cobrança Bancária V3.
+- `statement_oauth_scope` separa o produto Extrato do produto Cobrança, evitando quebrar os fluxos de boletos já homologados; Sicoob usa por padrão `cco_consulta` para extrato.
+- Sicoob no modelo padrão por cooperado usa Client ID e certificado digital A1 conforme liberação do Portal Developers/cooperativa; parceria homologada SHZ/SindG pode dispensar certificado por tenant em roadmap futuro.
+- Caixa SIGCB não usa OAuth2 e reaproveita esta tabela para credencial de serviço/certificado, com `provider = caixa_sigcb`, sem modelar Guias SITCS aqui.
 - Campos já existentes que devem ser reaproveitados pela Caixa: `certificate_path`, `certificate_password_enc`, `certificate_expires_at`, `status`, `last_error` e dados bancários/convênio existentes em `bank_accounts`.
 - O form de configurações gerencia a maioria dos campos; `access_token_enc` e `token_expires_at` também são gravados pelo provider após cada renovação OAuth bem-sucedida.
+
+### `provider_settings`
+Catálogo global mantido pela SHZ para providers bancários exibidos aos tenants.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `provider` | ENUM | `sicoob_api`, `bb_api`, `caixa_sigcb`. Guias SITCS são configuradas por conta Caixa, não como provider OAuth/API. |
+| `enabled` | TINYINT(1) | Define se o provider aparece para tenants. |
+| `portal_url` / `portal_label` / `docs_url` | VARCHAR NULL | Links de orientação operacional exibidos no modal de configuração do tenant. |
+| `certificate_mode` | ENUM | `tenant` ou `partner_with_tenant_fallback`. Migration 078. |
+| `partner_certificate_path` | VARCHAR(500) NULL | Caminho relativo do certificado global em `storage/certs/provider-partners/{provider}/cert.pem`. |
+| `partner_certificate_password_enc` | TEXT NULL | Senha do certificado de parceria, criptografada. |
+| `partner_certificate_expires_at` | DATETIME NULL | Validade do certificado de parceria, extraída do arquivo quando possível. |
+| `partner_certificate_uploaded_at` / `partner_certificate_uploaded_by` | DATETIME / INT NULL | Auditoria operacional do envio. |
+| `partner_certificate_notes` | TEXT NULL | Observações internas SHZ sobre parceria, convênio ou homologação. |
+
+Regras:
+- `certificate_mode = tenant`: cada sindicato usa o certificado cadastrado em `bank_api_credentials`.
+- `certificate_mode = partner_with_tenant_fallback`: providers compatíveis usam primeiro o certificado global SHZ; se ele não existir, o certificado do tenant permanece como fallback.
+- A implementação atual aplica essa resolução aos providers de Cobrança/Extrato que usam cliente HTTP com certificado: Sicoob, Banco do Brasil e Caixa SIGCB. Para Caixa, o certificado só tem efeito prático quando o convênio exigir certificado de cliente/mTLS.
+- Certificados ficam fora do webroot e nunca são expostos pela API; a UI mostra apenas status, validade e nome do arquivo.
 
 ### `bank_api_token_cache`
 Cache criptografado de tokens por credencial e produto bancário. Criado pela migration 052 para que Extrato não reaproveite tokens de Cobrança.
@@ -1078,7 +1188,7 @@ Variáveis disponíveis nos campos de texto: `{contribuinte}`, `{protocolo}`, `{
 
 Regras:
 - Tenant sem linha nesta tabela recebe defaults em `BoletoController::boletoEmailSettings()` — nunca hardcoded no PHP.
-- `email_recipient = 'accountant'`: resolve `accountant_contacts` (is_primary DESC) → `accountants.email` → `companies.email_1`.
+- `email_recipient = 'accountant'`: resolve `accountant_contacts` (is_primary DESC) → `accountants.email` → `companies.email_1`. Se o escritório vinculado estiver inativo (`accountants.status = 0`), o e-mail dele **nunca é usado** — cai direto no fallback para `companies.email_1`, mesmo que o escritório tenha e-mail cadastrado (`BoletoEmailRecipientService::accountantEmails()`).
 - Tenant edita apenas os campos de texto plain; a estrutura HTML do e-mail é definida pela SHZ.
 - `intro_text` e `signature_text` recebem `nl2br()` antes de serem injetados no HTML.
 - Configurável na aba "E-mail e SMTP" do painel institucional.
@@ -1096,8 +1206,164 @@ Preferência de destinatário das campanhas de Mala Direta por tenant. Migration
 Regras:
 - Preferência independente de `tenant_boleto_email_settings` — boleto e Mala Direta podem ter destinatários diferentes.
 - Tenant sem linha recebe default `'company'` via `MailingController::mailingSettings()`.
+- `email_recipient = 'accountant'`: mesmo comportamento dos boletos — se o escritório vinculado estiver inativo, seu e-mail nunca é usado, cai direto no fallback para `companies.email_1` (`MailingCampaignService::accountantEmails()`).
 - Quando `email_recipient = 'accountant'`, campanhas agrupam destinatários por e-mail de escritório. Um escritório com 500 contribuintes filtrados recebe uma mensagem consolidada por endereço resolvido, não 500 mensagens idênticas; variáveis de template podem usar `{escritorio}`, `{quantidade_contribuintes}` e `{contribuintes_lista}`.
 - Configurável na aba "E-mail e SMTP" do painel institucional (card "Mala Direta — Destinatário").
+
+---
+
+## Integrações Técnicas Externas — Certificados (migrations 083/084)
+
+Entregue em 2026-06-17. Controller: `app/Controllers/CertificateIntegrationController.php`.
+
+### `tenant_integration_tokens`
+Tokens Bearer técnicos por tenant, gerenciados somente pela SHZ Master. Usados por sistemas externos autorizados, como o sistema de certificados, para consultas read-only.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `id` | INT UNSIGNED | Identificador primário. |
+| `tenant_id` | INT UNSIGNED | FK para `tenants.id`. |
+| `name` | VARCHAR(120) | Nome operacional do integrador, ex.: Sistema de Certificados. |
+| `scope` | VARCHAR(120) | Escopo autorizado. Primeira versão: `certificates.read`. |
+| `rate_limit_max_requests` | INT UNSIGNED NULL | Limite opcional de requisições por minuto para este token. `NULL` usa o padrão seguro de 30 req/min. |
+| `token_hash` | CHAR(64) | SHA-256 do token. O token em claro nunca é armazenado. |
+| `token_prefix` | VARCHAR(16) NULL | Prefixo para identificação visual sem expor segredo. |
+| `status` | TINYINT(1) | `1` ativo, `0` revogado/inativo. |
+| `expires_at` | DATETIME NULL | Expiração opcional. |
+| `last_used_at` | DATETIME NULL | Última chamada autenticada. |
+| `revoked_at` | DATETIME NULL | Data de revogação manual. |
+| `created_by` | INT UNSIGNED NULL | Usuário SHZ que criou o token. |
+| `created_at` | DATETIME | Data de criação. |
+| `updated_at` | DATETIME | Data da última atualização. |
+
+Regras:
+- Token completo é exibido uma única vez ao criar/rotacionar.
+- Rate limit é aplicado por token, global entre endpoints da integração; excedente retorna `429` com `Retry-After`.
+- Rotação troca hash e prefixo, limpa `last_used_at` e reativa o token.
+- Revogação mantém histórico e bloqueia novas chamadas com `403`.
+
+### `integration_api_logs`
+Auditoria técnica de chamadas externas sem sessão de usuário.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `id` | BIGINT UNSIGNED | Identificador primário. |
+| `tenant_id` | INT UNSIGNED NULL | Tenant resolvido pelo token, quando houver. |
+| `token_id` | INT UNSIGNED NULL | Token técnico usado, quando resolvido. |
+| `integration` | VARCHAR(80) | Nome da integração. Primeira versão: `certificates`. |
+| `endpoint` | VARCHAR(180) | Endpoint consultado. |
+| `ip_address` | VARCHAR(80) NULL | IP de origem. |
+| `params_json` | JSON NULL | Parâmetros mascarados. |
+| `status_code` | SMALLINT UNSIGNED | HTTP status retornado. |
+| `response_count` | INT UNSIGNED NULL | Total de registros retornados quando aplicável. |
+| `duration_ms` | INT UNSIGNED | Tempo de execução. |
+| `created_at` | DATETIME | Data/hora da chamada. |
+
+Regras:
+- Nunca gravar token em claro.
+- Documentos e contatos devem ser mascarados via `DataMasker`.
+- Não registrar payload bancário, links sensíveis ou segredos.
+
+---
+
+## Portal Público de Boletos por Tenant (migration 109)
+
+Entregue em 2026-07-29. Controller: `app/Controllers/PublicController.php`. Configuração SHZ: `app/Controllers/ShzAdminController.php`.
+
+### `tenant_public_boleto_portal_settings`
+
+Configuração principal do portal público do contribuinte por tenant.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `tenant_id` | INT UNSIGNED | PK e FK para `tenants.id`. |
+| `enabled` | TINYINT(1) | `1` habilita o portal público; `0` mantém indisponível. Default seguro: `0`. |
+| `captcha_enabled` | TINYINT(1) | `1` exige captcha simples local antes da consulta. Default: `1`. |
+| `privacy_link_enabled` | TINYINT(1) | `1` exibe o link público de Privacidade/LGPD no portal; default `0` até aprovação jurídica. Migration 110. |
+| `contact_email_mode` | ENUM | Define quais e-mails públicos aparecem no rodapé do portal: `none`, `institutional`, `contribution` ou `both`. Migration 114. |
+| `show_address` | TINYINT(1) | `1` exibe endereço institucional no rodapé do portal. Migration 114. |
+| `show_phone` | TINYINT(1) | `1` exibe telefone institucional no rodapé do portal. Migration 114. |
+| `show_mobile` | TINYINT(1) | `1` exibe celular institucional no rodapé do portal. Migration 114. |
+| `created_at` | TIMESTAMP | Data de criação. |
+| `updated_at` | TIMESTAMP | Data da última atualização. |
+
+### `tenant_public_boleto_portal_types`
+
+Lista de Tipos de Contribuição que a SHZ permite exibir publicamente em cada tenant.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `tenant_id` | INT UNSIGNED | FK para `tenants.id`. |
+| `contribution_type_id` | INT UNSIGNED | FK para `contribution_types.id`. |
+| `status` | TINYINT(1) | `1` publicado no portal; `0` oculto. |
+| `created_at` | TIMESTAMP | Data de criação. |
+| `updated_at` | TIMESTAMP | Data da última atualização. |
+
+Unicidade: `(tenant_id, contribution_type_id)`.
+
+### `public_boleto_portal_access_logs`
+
+Log técnico de consultas públicas, usado para auditoria e rate limit sem expor CNPJ completo.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `id` | BIGINT UNSIGNED | Identificador primário. |
+| `tenant_id` | INT UNSIGNED NULL | Tenant consultado, quando resolvido. |
+| `ip_hash` | CHAR(64) | HMAC do IP de origem. |
+| `document_hash` | CHAR(64) NULL | HMAC do CNPJ normalizado. |
+| `document_masked` | VARCHAR(32) NULL | CNPJ mascarado para diagnóstico amigável. |
+| `action` | VARCHAR(40) | Ação pública. Primeira versão: `search`. |
+| `status_code` | SMALLINT UNSIGNED | HTTP status retornado. |
+| `message` | VARCHAR(255) NULL | Mensagem resumida sem dados sensíveis. |
+| `result_count` | INT UNSIGNED | Total de cobranças retornadas. |
+| `created_at` | TIMESTAMP | Data/hora da chamada. |
+
+Regras:
+- Tenant sem linha de settings é tratado como portal desativado.
+- Link de Privacidade/LGPD fica oculto por padrão e só aparece quando a SHZ habilitar `privacy_link_enabled`.
+- O portal só retorna boletos/guias de `contribution_type_id` publicado com `status=1`.
+- `boletos.bank_registration_method = 'caixa_sitcs'` aparece como Guia Caixa; demais métodos aparecem como Boleto.
+- Status públicos: `open`, `partial`, `paid`; `cancelled` e `voided` ficam ocultos.
+- Segunda via pública só é gerada para `open` e `partial`.
+- Tenant 13 inicia com tipos Patronais pré-selecionados, mas portal desativado até a SHZ habilitar.
+
+---
+
+## Preferências de Interface por Tenant (migration 116)
+
+Configurações visuais controladas pela SHZ Master por sindicato. Não alteram cálculo, filtros, exportação ou regras de negócio; apenas a apresentação da interface.
+
+### `tenant_ui_preferences`
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `tenant_id` | INT UNSIGNED | PK e FK para `tenants.id`. |
+| `reports_show_indicators` | TINYINT(1) | `1` exibe os KPIs gerais da Central de Relatórios; `0` oculta apenas Emitidos, Pagos, Previsto, Recebido, Em aberto, Vencido, Inadimplência e Cancelados. |
+| `created_at` | TIMESTAMP | Data de criação. |
+| `updated_at` | TIMESTAMP | Data da última atualização. |
+
+Regras:
+- Tenant sem linha usa default seguro de interface completa: `reports_show_indicators = 1`.
+- Tenant 13 inicia com `reports_show_indicators = 0` para ocultar os KPIs gerais solicitados pelo sindicato; o resumo específico de Contribuições pagas permanece disponível.
+- Novas preferências visuais devem entrar nesta tabela somente quando forem tenant-scoped e não afetarem dados operacionais.
+
+---
+
+## Base RF — data de extração (migration 133)
+
+Usada pela Prospecção RF para exibir "Dados extraídos em ...". Global (não é por tenant).
+
+### `rf_base_extracao`
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `competencia` | CHAR(7) | PK, competência da base da Receita (`AAAA-MM`). |
+| `extraido_em` | DATE | Data em que a Receita extraiu os dados, lida do nome do arquivo publicado. |
+| `arquivo` | VARCHAR(120) | Nome do arquivo de origem (ex.: `F.K03200$Z.D61010.CNAECSV`). |
+| `created_at` | TIMESTAMP | Quando a linha foi gravada. |
+
+Regras:
+- Preenchida automaticamente na primeira abertura da Prospecção RF após uma nova carga; nunca é sobrescrita (`INSERT IGNORE`).
 
 ---
 

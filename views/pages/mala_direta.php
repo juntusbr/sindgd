@@ -9,7 +9,6 @@ if (is_string($permissions)) {
 }
 
 $canExportMailing = in_array('tenant.mailing.export', is_array($permissions) ? $permissions : [], true);
-$canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $permissions : [], true);
 ?>
 
 <style>
@@ -21,21 +20,10 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
         color: #fff;
     }
 
-    .mailing-toolbar {
-        display: grid;
-        grid-template-columns: repeat(5, minmax(130px, 1fr));
-        gap: .75rem;
-        align-items: end;
-    }
-
     .mailing-advanced-toolbar {
         border-top: 1px solid rgba(98, 105, 118, .16);
-        display: grid;
-        grid-template-columns: repeat(5, minmax(130px, 1fr));
-        gap: .75rem;
         margin-top: 1rem;
         padding-top: 1rem;
-        align-items: end;
     }
 
     .mailing-card-value {
@@ -67,22 +55,70 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
         overflow: auto;
     }
 
-    @media (max-width: 1200px) {
-        .mailing-toolbar {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
+    .email-editor-toolbar {
+        background: var(--tblr-bg-surface-secondary, #f4f6fb);
+        border: 1px solid var(--tblr-border-color, rgba(98,105,118,.16));
+        border-bottom: none;
+        border-radius: var(--tblr-border-radius, 4px) var(--tblr-border-radius, 4px) 0 0;
+        padding: .25rem .375rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: .2rem;
+        align-items: center;
+    }
 
-        .mailing-advanced-toolbar {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
+    .email-editor-toolbar .btn-editor {
+        padding: .1875rem .5rem;
+        font-size: .8125rem;
+        line-height: 1.4;
+        border: 1px solid transparent;
+        border-radius: var(--tblr-border-radius-sm, 3px);
+        background: transparent;
+        cursor: pointer;
+        color: inherit;
+    }
+
+    .email-editor-toolbar .btn-editor:hover,
+    .email-editor-toolbar .btn-editor.active {
+        background: var(--tblr-bg-surface, #fff);
+        border-color: var(--tblr-border-color, rgba(98,105,118,.16));
+    }
+
+    .email-editor-toolbar .editor-sep {
+        width: 1px;
+        height: 1.25rem;
+        background: var(--tblr-border-color, rgba(98,105,118,.16));
+        margin: 0 .125rem;
+    }
+
+    #emailEditorVisual {
+        border: 1px solid var(--tblr-border-color, rgba(98,105,118,.16));
+        border-top: none;
+        border-radius: 0 0 var(--tblr-border-radius, 4px) var(--tblr-border-radius, 4px);
+        min-height: 210px;
+        padding: .5rem .75rem;
+        font-size: .875rem;
+        line-height: 1.6;
+        outline: none;
+        overflow-y: auto;
+    }
+
+    #emailEditorVisual:focus {
+        border-color: #206bc4;
+        box-shadow: 0 0 0 .25rem rgba(32,107,196,.2);
+    }
+
+    #emailEditorVisual p { margin: 0 0 .75rem; }
+    #emailEditorVisual p:last-child { margin-bottom: 0; }
+    #emailEditorVisual a { color: #206bc4; }
+
+    .var-chip {
+        font-family: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
+        font-size: 0.75rem;
+        padding: .1875rem .4375rem;
     }
 
     @media (max-width: 768px) {
-        .mailing-toolbar,
-        .mailing-advanced-toolbar {
-            grid-template-columns: 1fr;
-        }
-
         .template-grid {
             grid-template-columns: 1fr;
         }
@@ -94,15 +130,12 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
         <div class="row g-2 align-items-center">
             <div class="col">
                 <div class="page-pretitle"><?= htmlspecialchars($user['tenant_name'] ?? 'Sindicato') ?></div>
-                <h2 class="page-title">Mala Direta</h2>
+                <h2 class="page-title">Etiquetas</h2>
             </div>
             <div class="col-auto ms-auto btn-list">
                 <a class="btn" href="/app/contribuintes/">Contribuintes</a>
                 <?php if ($canExportMailing): ?>
                     <button class="btn" type="button" id="templatesButton">Modelos de etiqueta</button>
-                <?php endif; ?>
-                <?php if ($canEmailMailing): ?>
-                    <button class="btn" type="button" id="emailTemplatesButton">Templates de e-mail</button>
                 <?php endif; ?>
             </div>
         </div>
@@ -117,11 +150,18 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
 
         <div class="card mb-3">
             <div class="card-body">
-                <div class="mailing-toolbar">
+                <div class="mailing-toolbar sindg-filter-grid">
                     <?php if ($canExportMailing): ?>
                     <div>
                         <label class="form-label" for="filterTemplate">Modelo de impressão</label>
                         <select class="form-select" id="filterTemplate"></select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="filterDestination">Destino das etiquetas</label>
+                        <select class="form-select" id="filterDestination">
+                            <option value="contribuinte">Contribuinte</option>
+                            <option value="escritorio">Escritório</option>
+                        </select>
                     </div>
                     <?php endif; ?>
                     <div>
@@ -145,7 +185,7 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
                     </div>
                 </div>
                 <div class="collapse" id="mailingAdvancedFilters">
-                    <div class="mailing-advanced-toolbar">
+                    <div class="mailing-advanced-toolbar sindg-filter-grid">
                         <div>
                             <label class="form-label" for="filterRegime">Regime</label>
                             <select class="form-select" id="filterRegime"></select>
@@ -209,9 +249,6 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
                                 <button class="btn" type="button" id="labelsButton">Imprimir etiquetas</button>
                                 <button class="btn" type="button" id="exportButton">Exportar CSV</button>
                             <?php endif; ?>
-                            <?php if ($canEmailMailing): ?>
-                                <button class="btn btn-orange" type="button" id="emailCampaignButton">Criar campanha</button>
-                            <?php endif; ?>
                         </div>
                     </div>
                 </div>
@@ -219,10 +256,9 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
         </div>
 
         <div class="row row-cards mb-3">
-            <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Elegíveis</div><div class="mailing-card-value" data-card="eligible">0</div></div></div></div>
-            <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Endereço completo</div><div class="mailing-card-value" data-card="address_complete">0</div></div></div></div>
-            <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Endereço pendente</div><div class="mailing-card-value" data-card="address_incomplete">0</div></div></div></div>
-            <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Com e-mail</div><div class="mailing-card-value" data-card="with_email">0</div></div></div></div>
+            <div class="col-sm-4"><div class="card"><div class="card-body"><div class="subheader">Elegíveis</div><div class="mailing-card-value" data-card="eligible">0</div></div></div></div>
+            <div class="col-sm-4"><div class="card"><div class="card-body"><div class="subheader">Endereço completo</div><div class="mailing-card-value" data-card="address_complete">0</div></div></div></div>
+            <div class="col-sm-4"><div class="card"><div class="card-body"><div class="subheader">Endereço pendente</div><div class="mailing-card-value" data-card="address_incomplete">0</div></div></div></div>
         </div>
 
         <div class="card">
@@ -230,7 +266,7 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
                 <h3 class="card-title">Destinatários</h3>
             </div>
             <div class="table-responsive sindg-table-card">
-                <table class="table table-vcenter card-table" data-sindg-paginated>
+                <table class="table table-vcenter card-table" id="recipientsTable" data-page-size="50" data-sindg-sort="false">
                     <thead>
                         <tr>
                             <th>Contribuinte</th>
@@ -325,6 +361,14 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
                                     <input class="form-control" id="template_gap_y" type="number" min="0" max="50" step="0.1">
                                 </div>
                                 <div>
+                                    <label class="form-label" for="template_padding_y">Recuo interno vertical (mm)</label>
+                                    <input class="form-control" id="template_padding_y" type="number" min="0" max="30" step="0.5">
+                                </div>
+                                <div>
+                                    <label class="form-label" for="template_padding_x">Recuo interno horizontal (mm)</label>
+                                    <input class="form-control" id="template_padding_x" type="number" min="0" max="30" step="0.5">
+                                </div>
+                                <div>
                                     <label class="form-label" for="template_margin_top">Margem superior (mm)</label>
                                     <input class="form-control" id="template_margin_top" type="number" min="0" max="50" step="0.1">
                                 </div>
@@ -383,7 +427,7 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
 </div>
 <?php endif; ?>
 
-<?php if ($canEmailMailing): ?>
+<?php if (false): // email campaign modals moved to /app/malling ?>
 <div class="modal modal-blur fade" id="emailTemplateModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-centered" role="document">
         <div class="modal-content">
@@ -409,12 +453,45 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
                                 <input class="form-control" id="email_template_subject" maxlength="180">
                             </div>
                             <div class="col-12">
-                                <label class="form-label" for="email_template_body_html">Modelo visual do e-mail (HTML)</label>
-                                <textarea class="form-control" id="email_template_body_html" rows="10"></textarea>
-                                <div class="form-hint">
-                                    Use este campo como estrutura reaproveitável do e-mail. Coloque {mensagem} uma única vez no ponto onde o comunicado da campanha deve entrar.
-                                    Se repetir {mensagem}, o mesmo texto será repetido em todos os pontos.
-                                    Variáveis: {mensagem}, {contribuinte}, {fantasia}, {cnpj}, {cidade}, {uf}, {sindicato}, {opt_out_url}
+                                <label class="form-label">Modelo visual do e-mail</label>
+                                <div class="email-editor-toolbar" id="emailEditorToolbar">
+                                    <button class="btn-editor" type="button" data-editor-cmd="bold" title="Negrito (Ctrl+B)"><strong>N</strong></button>
+                                    <button class="btn-editor" type="button" data-editor-cmd="italic" title="Itálico (Ctrl+I)"><em>I</em></button>
+                                    <button class="btn-editor" type="button" data-editor-cmd="underline" title="Sublinhado"><u>S</u></button>
+                                    <div class="editor-sep"></div>
+                                    <button class="btn-editor" type="button" data-editor-cmd="justifyLeft" title="Alinhar à esquerda">&#8676;</button>
+                                    <button class="btn-editor" type="button" data-editor-cmd="justifyCenter" title="Centralizar">&#8677;</button>
+                                    <button class="btn-editor" type="button" data-editor-cmd="justifyFull" title="Justificado">&#8644;</button>
+                                    <div class="editor-sep"></div>
+                                    <button class="btn-editor" type="button" data-editor-cmd="insertUnorderedList" title="Lista com marcadores">&#8226; Lista</button>
+                                    <button class="btn-editor" type="button" data-editor-cmd="insertOrderedList" title="Lista numerada">1. Lista</button>
+                                    <div class="editor-sep"></div>
+                                    <button class="btn-editor" type="button" id="emailEditorLinkBtn" title="Inserir link">&#128279; Link</button>
+                                    <button class="btn-editor" type="button" data-editor-cmd="removeFormat" title="Remover formatação">&#10006; Limpar</button>
+                                    <div class="editor-sep"></div>
+                                    <button class="btn-editor" type="button" id="emailEditorHtmlBtn" title="Ver/editar HTML bruto">&#8249;/&#8250;</button>
+                                </div>
+                                <div id="emailEditorVisual" contenteditable="true" lang="pt-BR" spellcheck="true"></div>
+                                <textarea class="form-control d-none" id="email_template_body_html"></textarea>
+                                <div class="form-hint mt-1">Clique em uma variável para inserir no cursor.</div>
+                                <div class="d-flex flex-wrap gap-1 mt-2">
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{logo}" data-bs-toggle="tooltip" title="Logo do sindicato como imagem HTML (vazio no modo texto simples)">{logo}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{logo_assinatura}" data-bs-toggle="tooltip" title="Logo menor (max 40×120px) para usar em assinatura de e-mail (vazio no modo texto simples)">{logo_assinatura}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{mensagem}" data-bs-toggle="tooltip" title="Mensagem personalizada da campanha">{mensagem}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{contribuinte}" data-bs-toggle="tooltip" title="Razão social do contribuinte (modo empresa) ou nome do escritório (modo escritório)">{contribuinte}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{fantasia}" data-bs-toggle="tooltip" title="Nome fantasia do contribuinte (vazio em modo escritório)">{fantasia}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{cnpj}" data-bs-toggle="tooltip" title="CNPJ do contribuinte (vazio em modo escritório)">{cnpj}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{cidade}" data-bs-toggle="tooltip" title="Cidade do contribuinte (vazio em modo escritório)">{cidade}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{uf}" data-bs-toggle="tooltip" title="UF do contribuinte (vazio em modo escritório)">{uf}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{escritorio}" data-bs-toggle="tooltip" title="Nome do escritório contábil responsável">{escritorio}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{quantidade_contribuintes}" data-bs-toggle="tooltip" title="Quantidade de contribuintes na carteira (modo escritório)">{quantidade_contribuintes}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{contribuintes_lista}" data-bs-toggle="tooltip" title="Lista de contribuintes da carteira com CNPJ e cidade (modo escritório)">{contribuintes_lista}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{sindicato}" data-bs-toggle="tooltip" title="Nome do sindicato remetente">{sindicato}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{opt_out_url}" data-bs-toggle="tooltip" title="Link de descadastramento obrigatório por lei">{opt_out_url}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{privacy_url}" data-bs-toggle="tooltip" title="Link para a política de privacidade do sindicato">{privacy_url}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{link_boleto}" data-bs-toggle="tooltip" title="Link público do boleto em aberto mais recente. Em modo empresa: URL direta. Em modo escritório: lista HTML com um link por contribuinte.">{link_boleto}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{link_boleto_sindical}" data-bs-toggle="tooltip" title="Link público do boleto sindical em aberto mais recente (tipos de contribuição com categoria = Sindical)">{link_boleto_sindical}</button>
+                                    <button class="btn btn-sm btn-outline-secondary var-chip" type="button" data-insert-var="{link_boleto_patronal}" data-bs-toggle="tooltip" title="Link público do boleto patronal em aberto mais recente (tipos de contribuição com categoria = Patronal)">{link_boleto_patronal}</button>
                                 </div>
                             </div>
                             <div class="col-12">
@@ -437,6 +514,7 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
             <div class="modal-footer">
                 <button class="btn me-auto" type="button" id="deleteEmailTemplateButton">Inativar</button>
                 <button class="btn" type="button" data-bs-dismiss="modal">Fechar</button>
+                <button class="btn" type="button" id="previewEmailTemplateButton">Pré-visualizar</button>
                 <button class="btn btn-orange" type="button" id="saveEmailTemplateButton">Salvar template</button>
             </div>
         </div>
@@ -508,7 +586,7 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
                     <div class="fw-bold mb-2">Últimas campanhas</div>
                     <div class="table-responsive">
                         <table class="table table-sm" id="campaignsTable" data-sindg-paginated data-page-size="5">
-                            <thead><tr><th>Campanha</th><th>Status</th><th>Fila</th><th>Enviados</th><th>Falhas</th></tr></thead>
+                            <thead><tr><th>Campanha</th><th>Status</th><th>Fila</th><th>Enviados</th><th>Falhas</th><th></th></tr></thead>
                             <tbody id="campaignsBody"></tbody>
                         </table>
                     </div>
@@ -545,19 +623,65 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
         </div>
     </div>
 </div>
+
+<div class="modal modal-blur fade" id="campaignQueueModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="campaignQueueTitle">Fila da campanha</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="table-responsive" style="max-height: 480px;">
+                    <table class="table table-sm table-vcenter" id="campaignQueueTable" data-sindg-paginated data-page-size="15">
+                        <thead>
+                            <tr>
+                                <th>Destinatário</th>
+                                <th>E-mail</th>
+                                <th>Status</th>
+                                <th>Tentativas</th>
+                                <th>Enviado em</th>
+                                <th>Erro</th>
+                            </tr>
+                        </thead>
+                        <tbody id="campaignQueueBody"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn" data-bs-dismiss="modal">Fechar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal modal-blur fade" id="emailPreviewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Prévia do template</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body p-0">
+                <iframe id="emailPreviewFrame" style="width:100%;height:520px;border:0;display:block;"></iframe>
+            </div>
+            <div class="modal-footer">
+                <span class="text-muted small me-auto">Dados de exemplo — não representa um destinatário real.</span>
+                <button type="button" class="btn" data-bs-dismiss="modal">Fechar</button>
+            </div>
+        </div>
+    </div>
+</div>
 <?php endif; ?>
 
 <script>
     const canExportMailing = <?= json_encode($canExportMailing) ?>;
-    const canEmailMailing = <?= json_encode($canEmailMailing) ?>;
+    let recipientsPagination = {page: 1, per_page: 50, total: 0, total_pages: 1};
+    let recipientsPager = null;
     let labelTemplates = [];
-    let emailTemplates = [];
     let templateModal = null;
-    let emailTemplateModal = null;
-    let emailCampaignModal = null;
-    let emailCampaignDetailsModal = null;
-    let campaignSendablePreview = [];
-    let campaignIgnoredPreview = [];
+    let companyCities = [];
+    let accountantCities = [];
 
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -591,12 +715,14 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
         select.innerHTML = active.map((template) => (
             `<option value="${escapeHtml(template.id)}">${escapeHtml(template.name)}${Number(template.is_default) === 1 ? ' (padrão)' : ''}</option>`
         )).join('');
+        const defaultTemplate = active.find((t) => Number(t.is_default) === 1);
+        if (defaultTemplate) select.value = defaultTemplate.id;
     }
 
     function queryParams() {
         const params = new URLSearchParams();
+        const isEscritorio = (document.getElementById('filterDestination')?.value || 'contribuinte') === 'escritorio';
         const map = {
-            city_id: 'filterCity',
             activity_id: 'filterActivity',
             regime_id: 'filterRegime',
             company_size_id: 'filterSize',
@@ -618,6 +744,11 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
             if (value !== '') params.set(key, value);
         });
 
+        const cityValue = document.getElementById('filterCity')?.value || '';
+        if (cityValue !== '') {
+            params.set(isEscritorio ? 'accountant_city' : 'city_id', cityValue);
+        }
+
         if (document.getElementById('filterIncomplete').checked) {
             params.set('include_incomplete_address', '1');
         }
@@ -631,6 +762,23 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
     function apiUrl(path) {
         const params = queryParams();
         return params.toString() ? `${path}?${params.toString()}` : path;
+    }
+
+    function runWithLoading(action, message, options = {}) {
+        if (window.SindGLoading) {
+            return window.SindGLoading.withOverlay(action, message, options);
+        }
+
+        return Promise.resolve(typeof action === 'function' ? action() : action);
+    }
+
+    function runButtonLoading(button, action, message, options = {}) {
+        const task = () => runWithLoading(action, message, options);
+        if (window.SindGLoading && button) {
+            return window.SindGLoading.withButton(button, task);
+        }
+
+        return task();
     }
 
     function setCards(cards) {
@@ -658,20 +806,32 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
 
         if (!rows.length) {
             body.innerHTML = '<tr><td colspan="6" class="text-muted">Nenhum destinatário encontrado.</td></tr>';
-            return;
+        } else {
+            body.innerHTML = rows.map((row) => `
+                <tr>
+                    <td data-sort-value="${escapeHtml(row.razao_social)}"><strong>${escapeHtml(row.razao_social)}</strong><div class="text-muted">${documentInline(row.cnpj, 'CNPJ')}</div></td>
+                    <td data-sort-value="${escapeHtml(row.address_line || '')}">${escapeHtml(row.address_line || '-')}<div class="text-muted">${escapeHtml(row.district || '')}${row.complement ? ` · ${escapeHtml(row.complement)}` : ''}</div></td>
+                    <td data-sort-value="${escapeHtml(row.city_line || '')}">${escapeHtml(row.city_line || '-')}<div class="text-muted">CEP ${escapeHtml(row.zip_code || '-')}</div></td>
+                    <td data-sort-value="${escapeHtml(row.phone || '')}">${escapeHtml(row.phone || '-')}<div class="text-muted">${escapeHtml(row.email_1 || '')}</div></td>
+                    <td data-sort-value="${escapeHtml(row.company_size_acronym || '')}">${escapeHtml(row.company_size_acronym || '-')}<div class="text-muted">${escapeHtml(row.regime_name || '')}</div></td>
+                    <td data-sort-value="${row.address_complete ? 'saneado' : 'pendente'}">${statusBadge(row)}<div class="text-muted">${dateLabel(row.registered_at)}</div></td>
+                </tr>
+            `).join('');
+            window.SindGCopy?.refresh(body);
         }
 
-        body.innerHTML = rows.map((row) => `
-            <tr>
-                <td data-sort-value="${escapeHtml(row.razao_social)}"><strong>${escapeHtml(row.razao_social)}</strong><div class="text-muted">${documentInline(row.cnpj, 'CNPJ')}</div></td>
-                <td data-sort-value="${escapeHtml(row.address_line || '')}">${escapeHtml(row.address_line || '-')}<div class="text-muted">${escapeHtml(row.district || '')}${row.complement ? ` · ${escapeHtml(row.complement)}` : ''}</div></td>
-                <td data-sort-value="${escapeHtml(row.city_line || '')}">${escapeHtml(row.city_line || '-')}<div class="text-muted">CEP ${escapeHtml(row.zip_code || '-')}</div></td>
-                <td data-sort-value="${escapeHtml(row.phone || '')}">${escapeHtml(row.phone || '-')}<div class="text-muted">${escapeHtml(row.email_1 || '')}</div></td>
-                <td data-sort-value="${escapeHtml(row.company_size_acronym || '')}">${escapeHtml(row.company_size_acronym || '-')}<div class="text-muted">${escapeHtml(row.regime_name || '')}</div></td>
-                <td data-sort-value="${row.address_complete ? 'saneado' : 'pendente'}">${statusBadge(row)}<div class="text-muted">${dateLabel(row.registered_at)}</div></td>
-            </tr>
-        `).join('');
-        window.SindGCopy?.refresh(body);
+        renderRecipientsPagination();
+    }
+
+    function renderRecipientsPagination() {
+        recipientsPager = window.SindGTablePager?.init(document.getElementById('recipientsTable'), {
+            serverSide: true,
+            onPageChange: (state) => {
+                recipientsPagination.per_page = state.pageSize;
+                loadRecipients(state.page);
+            },
+        }) || recipientsPager;
+        recipientsPager?.setServerData(recipientsPagination);
     }
 
     function requestJson(path, callback) {
@@ -688,8 +848,30 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
             .catch(() => showToast('Não foi possível carregar a mala direta.'));
     }
 
-    function loadRecipients() {
-        requestJson('/api/mailing/recipients/', renderRecipients);
+    function loadRecipients(page = recipientsPagination.page || 1) {
+        const params = queryParams();
+        params.set('page', String(Math.max(1, Number(page || 1))));
+        params.set('per_page', String(recipientsPagination.per_page || 50));
+        const dest = document.getElementById('filterDestination')?.value || 'contribuinte';
+        if (dest !== 'contribuinte') params.set('destination', dest);
+
+        return fetch(`/api/mailing/recipients/?${params.toString()}`, {headers: {'Accept': 'application/json'}})
+            .then((response) => response.json())
+            .then((payload) => {
+                if (!payload.success) {
+                    showToast(payload.message || 'Não foi possível carregar a mala direta.');
+                    return;
+                }
+
+                recipientsPagination = payload.meta?.pagination || {
+                    page: Number(page || 1),
+                    per_page: Number(recipientsPagination.per_page || 50),
+                    total: (payload.data?.rows || []).length,
+                    total_pages: 1,
+                };
+                renderRecipients(payload.data);
+            })
+            .catch(() => showToast('Não foi possível carregar a mala direta.'));
     }
 
     function refreshTemplatesFromPayload(data) {
@@ -708,7 +890,9 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
                 }
 
                 const data = payload.data;
-                fillSelect('filterCity', data.cities || []);
+                companyCities = data.cities || [];
+                accountantCities = data.accountant_cities || [];
+                fillSelect('filterCity', companyCities);
                 fillSelect('filterActivity', data.activities || []);
                 fillSelect('filterRegime', data.regimes || []);
                 fillSelect('filterSize', data.company_sizes || []);
@@ -732,7 +916,21 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
                         });
                     });
                 }
-                loadRecipients();
+
+                document.getElementById('filterDestination')?.addEventListener('change', function () {
+                    const isEsc = this.value === 'escritorio';
+                    fillSelect('filterCity', isEsc ? accountantCities : companyCities);
+                    if (window.SindGSearchableSelect) {
+                        window.SindGSearchableSelect.enhance(document.getElementById('filterCity'), {
+                            placeholder: 'Buscar cidade',
+                            emptyText: 'Nenhum resultado encontrado.',
+                            allowClear: true,
+                        });
+                    }
+                    loadRecipients(1);
+                });
+
+                loadRecipients(1);
             })
             .catch(() => showToast('Não foi possível carregar filtros.'));
     }
@@ -747,7 +945,7 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
             element.value = '';
         });
         window.SindGSearchableSelect?.refreshAll();
-        loadRecipients();
+        loadRecipients(1);
     }
 
     function exportCsv() {
@@ -756,7 +954,10 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
             return;
         }
 
-        window.location.href = apiUrl('/api/mailing/export/');
+        const params = queryParams();
+        const dest = document.getElementById('filterDestination')?.value || 'contribuinte';
+        if (dest !== 'contribuinte') params.set('destination', dest);
+        window.location.href = `/api/mailing/export/?${params.toString()}`;
     }
 
     function printLabels() {
@@ -772,264 +973,14 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
             params.set('sort_dir', sortedTh.dataset.sortDir);
         }
 
+        const dest = document.getElementById('filterDestination')?.value || 'contribuinte';
+        if (dest !== 'contribuinte') params.set('destination', dest);
+
         const url = '/app/mala-direta/etiquetas/';
         window.open(params.toString() ? `${url}?${params.toString()}` : url, '_blank', 'noopener');
     }
 
-    function loadEmailTemplates(callback = null) {
-        if (!canEmailMailing) return;
-        fetch('/api/mailing/email-templates/')
-            .then((response) => response.json())
-            .then((payload) => {
-                if (!payload.success) {
-                    showToast(payload.message || 'Não foi possível carregar templates.');
-                    return;
-                }
-                emailTemplates = payload.data?.templates || [];
-                renderEmailTemplateList();
-                fillCampaignTemplateSelect();
-                if (callback) callback();
-            })
-            .catch(() => showToast('Não foi possível carregar templates.'));
-    }
 
-    function renderEmailTemplateList() {
-        const list = document.getElementById('emailTemplateList');
-        if (!list) return;
-        list.innerHTML = emailTemplates.length ? emailTemplates.map((template) => `
-            <button class="list-group-item list-group-item-action" type="button" data-email-template-id="${escapeHtml(template.id)}">
-                <div class="fw-bold">${escapeHtml(template.name)}</div>
-                <div class="text-muted small">${escapeHtml(template.subject)}${Number(template.is_default) === 1 ? ' · padrão' : ''}${Number(template.status) === 0 ? ' · inativo' : ''}</div>
-            </button>
-        `).join('') : '<div class="text-muted small p-2">Nenhum template.</div>';
-    }
-
-    function fillCampaignTemplateSelect() {
-        const select = document.getElementById('campaign_template');
-        if (!select) return;
-        const active = emailTemplates.filter((template) => Number(template.status) === 1);
-        select.innerHTML = active.map((template) => `<option value="${escapeHtml(template.id)}">${escapeHtml(template.name)}${Number(template.is_default) === 1 ? ' (padrão)' : ''}</option>`).join('');
-    }
-
-    function fillEmailTemplateForm(template = null) {
-        const data = template || {
-            id: '',
-            name: '',
-            subject: '',
-            body_html: '<p>Olá, {contribuinte}.</p>{mensagem}<p>Atenciosamente,<br>{sindicato}</p><p><a href="{opt_out_url}">Não desejo mais receber estes e-mails</a></p>',
-            body_text: 'Olá, {contribuinte}.\n\n{mensagem}\n\nAtenciosamente,\n{sindicato}\n\nDescadastro: {opt_out_url}',
-            is_default: 0,
-        };
-        document.getElementById('email_template_id').value = data.id || '';
-        document.getElementById('email_template_name').value = data.name || '';
-        document.getElementById('email_template_subject').value = data.subject || '';
-        document.getElementById('email_template_body_html').value = data.body_html || '';
-        document.getElementById('email_template_body_text').value = data.body_text || '';
-        document.getElementById('email_template_default').checked = Number(data.is_default || 0) === 1;
-        document.getElementById('deleteEmailTemplateButton').disabled = !data.id;
-    }
-
-    function saveEmailTemplate() {
-        const id = document.getElementById('email_template_id').value;
-        const method = id ? 'PUT' : 'POST';
-        const url = id ? `/api/mailing/email-templates/?id=${encodeURIComponent(id)}` : '/api/mailing/email-templates/';
-        fetch(url, {
-            method,
-            headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
-            body: JSON.stringify({
-                name: document.getElementById('email_template_name').value.trim(),
-                subject: document.getElementById('email_template_subject').value.trim(),
-                body_html: document.getElementById('email_template_body_html').value,
-                body_text: document.getElementById('email_template_body_text').value,
-                is_default: document.getElementById('email_template_default').checked ? 1 : 0,
-            }),
-        })
-            .then((response) => response.json())
-            .then((payload) => {
-                showToast(payload.message || 'Template salvo.');
-                if (payload.success) loadEmailTemplates();
-            })
-            .catch(() => showToast('Não foi possível salvar template.'));
-    }
-
-    function deleteEmailTemplate() {
-        const id = document.getElementById('email_template_id').value;
-        if (!id) return;
-        fetch(`/api/mailing/email-templates/?id=${encodeURIComponent(id)}`, {
-            method: 'DELETE',
-            headers: {'Accept': 'application/json'},
-        })
-            .then((response) => response.json())
-            .then((payload) => {
-                showToast(payload.message || 'Template inativado.');
-                if (payload.success) {
-                    fillEmailTemplateForm();
-                    loadEmailTemplates();
-                }
-            })
-            .catch(() => showToast('Não foi possível inativar template.'));
-    }
-
-    function loadCampaigns() {
-        if (!canEmailMailing) return;
-        fetch('/api/mailing/campaigns/')
-            .then((response) => response.json())
-            .then((payload) => {
-                const body = document.getElementById('campaignsBody');
-                if (!body) return;
-                if (!payload.success) {
-                    body.innerHTML = '<tr><td colspan="5" class="text-muted">Não foi possível carregar campanhas.</td></tr>';
-                    return;
-                }
-                const rows = payload.data?.campaigns || [];
-                body.innerHTML = rows.length ? rows.map((campaign) => `
-                    <tr>
-                        <td>${escapeHtml(campaign.name)}<div class="text-muted">${escapeHtml(campaign.subject)}</div></td>
-                        <td>${escapeHtml(campaign.status)}</td>
-                        <td>${escapeHtml(campaign.queued_count)}</td>
-                        <td>${escapeHtml(campaign.sent_count)}</td>
-                        <td>${escapeHtml(campaign.failed_count)}</td>
-                    </tr>
-                `).join('') : '<tr><td colspan="5" class="text-muted">Nenhuma campanha criada.</td></tr>';
-                const pager = window.SindGTablePager?.init(document.getElementById('campaignsTable'));
-                pager?.setPage(1);
-                pager?.refresh();
-            })
-            .catch(() => showToast('Não foi possível carregar campanhas.'));
-    }
-
-    function setCampaignPreview(data, sendable, ignored) {
-        campaignSendablePreview = sendable || [];
-        campaignIgnoredPreview = ignored || [];
-        const sendableCount = Number(data.will_send || campaignSendablePreview.length || 0);
-        const recipientCount = Number(data.recipient_count || 0);
-        const ignoredCount = Number(data.ignored_count || campaignIgnoredPreview.length || 0);
-        document.getElementById('campaignSendableCount').textContent = String(sendableCount);
-        document.getElementById('campaignRecipientCount').textContent = `${recipientCount} e-mail${recipientCount === 1 ? '' : 's'}`;
-        document.getElementById('campaignIgnoredCount').textContent = String(ignoredCount);
-        document.getElementById('campaignSendableDetailsBtn').disabled = campaignSendablePreview.length === 0;
-        document.getElementById('campaignIgnoredDetailsBtn').disabled = campaignIgnoredPreview.length === 0;
-    }
-
-    function loadCampaignPreview() {
-        const info = document.getElementById('campaignPreviewInfo');
-        const createButton = document.getElementById('createCampaignButton');
-        info.className = 'alert alert-info';
-        info.textContent = 'Verificando destinatários pelos filtros atuais...';
-        createButton.disabled = true;
-        setCampaignPreview({will_send: 0, recipient_count: 0, ignored_count: 0}, [], []);
-
-        fetch(apiUrl('/api/mailing/campaigns/preview/'), {headers: {'Accept': 'application/json'}})
-            .then((response) => response.json())
-            .then((payload) => {
-                if (!payload.success) {
-                    info.className = 'alert alert-warning';
-                    info.textContent = payload.message || 'Não foi possível verificar destinatários.';
-                    return;
-                }
-
-                const data = payload.data || {};
-                const toSend = Number(data.will_send || 0);
-                const recipientCount = Number(data.recipient_count || 0);
-                const ignored = Number(data.ignored_count || 0);
-                setCampaignPreview(data, data.sendable_preview || [], data.ignored_preview || []);
-
-                if (toSend === 0) {
-                    info.className = 'alert alert-warning';
-                    info.textContent = 'Nenhum destinatário com e-mail elegível e consentimento válido nos filtros atuais.';
-                    return;
-                }
-
-                info.className = 'alert alert-info';
-                info.textContent = `${toSend} destinatário(s), ${recipientCount} e-mail(s) elegível(is).${ignored > 0 ? ` ${ignored} contribuinte(s) serão ignorados; veja os motivos.` : ''}`;
-                createButton.disabled = false;
-            })
-            .catch(() => {
-                info.className = 'alert alert-warning';
-                info.textContent = 'Não foi possível verificar destinatários.';
-            });
-    }
-
-    function openCampaignDetails(kind) {
-        if (!emailCampaignDetailsModal) return;
-        const isIgnored = kind === 'ignored';
-        const data = isIgnored ? campaignIgnoredPreview : campaignSendablePreview;
-        const title = document.getElementById('emailCampaignDetailsTitle');
-        const head = document.getElementById('emailCampaignDetailsHead');
-        const rows = document.getElementById('emailCampaignDetailsRows');
-
-        title.textContent = isIgnored ? 'Destinatários ignorados na campanha' : 'Destinatários que receberão';
-        head.innerHTML = isIgnored
-            ? '<tr><th>Contribuinte</th><th>Cidade</th><th>Motivo</th><th>Ação</th></tr>'
-            : '<tr><th>Contribuinte</th><th>Cidade</th><th>E-mails</th></tr>';
-        rows.innerHTML = data.length ? data.map((row) => {
-            if (isIgnored) {
-                return `<tr>
-                    <td>${escapeHtml(row.contribuinte || '-')}<div class="text-muted">${escapeHtml(row.cnpj || '')}</div></td>
-                    <td>${escapeHtml(row.cidade || '-')}</td>
-                    <td>${escapeHtml(row.reason || '-')}</td>
-                    <td class="text-nowrap">
-                        ${row.company_id ? `<a class="btn btn-sm btn-outline-primary" href="/app/contribuintes/?edit_company_id=${encodeURIComponent(row.company_id)}">Contribuinte</a>` : ''}
-                        ${row.accountant_id ? `<a class="btn btn-sm btn-outline-secondary ms-1" href="/app/escritorios/?edit_accountant_id=${encodeURIComponent(row.accountant_id)}">Escritório</a>` : ''}
-                    </td>
-                </tr>`;
-            }
-
-            return `<tr>
-                <td>${escapeHtml(row.contribuinte || '-')}<div class="text-muted">${escapeHtml(row.cnpj || '')}</div></td>
-                <td>${escapeHtml(row.cidade || '-')}</td>
-                <td>${(row.recipients || []).map((recipient) => `<div>${escapeHtml(recipient.email || '')}</div>`).join('')}</td>
-            </tr>`;
-        }).join('') : '<tr><td colspan="4" class="text-muted">Nenhum item para exibir.</td></tr>';
-        const pager = window.SindGTablePager?.init(document.getElementById('emailCampaignDetailsTable'));
-        pager?.setPage(1);
-        pager?.refresh();
-        emailCampaignDetailsModal.show();
-    }
-
-    function createCampaign() {
-        const filters = Object.fromEntries(queryParams().entries());
-        const button = document.getElementById('createCampaignButton');
-        if (button) button.disabled = true;
-        fetch('/api/mailing/campaigns/', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
-            body: JSON.stringify({
-                name: document.getElementById('campaign_name').value.trim(),
-                template_id: Number(document.getElementById('campaign_template').value || 0),
-                campaign_message: document.getElementById('campaign_message').value.trim(),
-                filters,
-            }),
-        })
-            .then((response) => response.json())
-            .then((payload) => {
-                showToast(payload.message || 'Campanha criada.');
-                if (payload.success) {
-                    loadCampaigns();
-                    loadCampaignPreview();
-                    document.getElementById('campaign_message').value = '';
-                    return;
-                }
-                if (button) button.disabled = false;
-            })
-            .catch(() => {
-                if (button) button.disabled = false;
-                showToast('Não foi possível criar campanha.');
-            });
-    }
-
-    function processEmailQueue() {
-        fetch('/api/mailing/process/', {
-            method: 'POST',
-            headers: {'Accept': 'application/json'},
-        })
-            .then((response) => response.json())
-            .then((payload) => {
-                showToast(payload.message || 'Fila processada.');
-                loadCampaigns();
-            })
-            .catch(() => showToast('Não foi possível processar fila.'));
-    }
 
     function templateValue(id, fallback = '') {
         const element = document.getElementById(id);
@@ -1052,6 +1003,8 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
             label_height_mm: templateValue('template_height', '50'),
             gap_x_mm: templateValue('template_gap_x', '0'),
             gap_y_mm: templateValue('template_gap_y', '0'),
+            padding_inside_y_mm: templateValue('template_padding_y', '7'),
+            padding_inside_x_mm: templateValue('template_padding_x', '6'),
             margin_top_mm: templateValue('template_margin_top', '10'),
             margin_right_mm: templateValue('template_margin_right', '6'),
             margin_bottom_mm: templateValue('template_margin_bottom', '10'),
@@ -1080,6 +1033,8 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
             label_height_mm: 50,
             gap_x_mm: 0,
             gap_y_mm: 0,
+            padding_inside_y_mm: 7,
+            padding_inside_x_mm: 6,
             margin_top_mm: 10,
             margin_right_mm: 6,
             margin_bottom_mm: 10,
@@ -1105,6 +1060,8 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
         document.getElementById('template_height').value = data.label_height_mm ?? 50;
         document.getElementById('template_gap_x').value = data.gap_x_mm ?? 0;
         document.getElementById('template_gap_y').value = data.gap_y_mm ?? 0;
+        document.getElementById('template_padding_y').value = data.padding_inside_y_mm ?? 7;
+        document.getElementById('template_padding_x').value = data.padding_inside_x_mm ?? 6;
         document.getElementById('template_margin_top').value = data.margin_top_mm ?? 10;
         document.getElementById('template_margin_right').value = data.margin_right_mm ?? 6;
         document.getElementById('template_margin_bottom').value = data.margin_bottom_mm ?? 10;
@@ -1153,7 +1110,7 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
         const method = id ? 'PUT' : 'POST';
         const url = id ? `/api/mailing/templates/?id=${encodeURIComponent(id)}` : '/api/mailing/templates/';
 
-        fetch(url, {
+        return runWithLoading(() => fetch(url, {
             method,
             headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
             body: JSON.stringify(templatePayload()),
@@ -1165,7 +1122,7 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
                 refreshTemplatesFromPayload(payload.data || {});
                 fillTemplateForm(payload.data?.template || null);
             })
-            .catch(() => showToast('Não foi possível salvar o modelo.'));
+            .catch(() => showToast('Não foi possível salvar o modelo.')), 'Salvando modelo de etiqueta...');
     }
 
     function deleteTemplate() {
@@ -1190,7 +1147,9 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
         templateModal = new bootstrap.Modal(document.getElementById('templateModal'));
         document.getElementById('templatesButton')?.addEventListener('click', openTemplatesModal);
         document.getElementById('newTemplateButton')?.addEventListener('click', () => fillTemplateForm());
-        document.getElementById('saveTemplateButton')?.addEventListener('click', saveTemplate);
+        document.getElementById('saveTemplateButton')?.addEventListener('click', (event) => {
+            runButtonLoading(event.currentTarget, saveTemplate, 'Salvando modelo de etiqueta...');
+        });
         document.getElementById('deleteTemplateButton')?.addEventListener('click', deleteTemplate);
         document.getElementById('templateList')?.addEventListener('click', (event) => {
             const button = event.target.closest('[data-template-id]');
@@ -1200,41 +1159,9 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
         });
     }
 
-    if (canEmailMailing && document.getElementById('emailTemplateModal')) {
-        emailTemplateModal = new bootstrap.Modal(document.getElementById('emailTemplateModal'));
-        emailCampaignModal = new bootstrap.Modal(document.getElementById('emailCampaignModal'));
-        emailCampaignDetailsModal = new bootstrap.Modal(document.getElementById('emailCampaignDetailsModal'));
-        document.getElementById('emailTemplatesButton')?.addEventListener('click', () => {
-            loadEmailTemplates(() => {
-                fillEmailTemplateForm(emailTemplates.find((template) => Number(template.is_default) === 1) || emailTemplates[0] || null);
-                emailTemplateModal.show();
-            });
-        });
-        document.getElementById('emailCampaignButton')?.addEventListener('click', () => {
-            loadEmailTemplates(() => {
-                document.getElementById('campaign_name').value = `Mala Direta ${new Date().toLocaleDateString('pt-BR')}`;
-                loadCampaigns();
-                loadCampaignPreview();
-                emailCampaignModal.show();
-            });
-        });
-        document.getElementById('newEmailTemplateButton')?.addEventListener('click', () => fillEmailTemplateForm());
-        document.getElementById('saveEmailTemplateButton')?.addEventListener('click', saveEmailTemplate);
-        document.getElementById('deleteEmailTemplateButton')?.addEventListener('click', deleteEmailTemplate);
-        document.getElementById('createCampaignButton')?.addEventListener('click', createCampaign);
-        document.getElementById('campaignSendableDetailsBtn')?.addEventListener('click', () => openCampaignDetails('sendable'));
-        document.getElementById('campaignIgnoredDetailsBtn')?.addEventListener('click', () => openCampaignDetails('ignored'));
-        document.getElementById('processEmailQueueButton')?.addEventListener('click', processEmailQueue);
-        document.getElementById('emailTemplateList')?.addEventListener('click', (event) => {
-            const button = event.target.closest('[data-email-template-id]');
-            if (!button) return;
-            const template = emailTemplates.find((item) => String(item.id) === String(button.dataset.emailTemplateId));
-            if (template) fillEmailTemplateForm(template);
-        });
-        loadEmailTemplates();
-    }
-
-    document.getElementById('applyFiltersButton').addEventListener('click', loadRecipients);
+    document.getElementById('applyFiltersButton').addEventListener('click', (event) => {
+        runButtonLoading(event.currentTarget, () => loadRecipients(1), 'Carregando destinatários...');
+    });
     document.getElementById('clearFiltersButton').addEventListener('click', clearFilters);
     document.getElementById('exportButton')?.addEventListener('click', exportCsv);
     document.getElementById('labelsButton')?.addEventListener('click', printLabels);
@@ -1246,4 +1173,8 @@ $canEmailMailing = in_array('tenant.mailing.email', is_array($permissions) ? $pe
     });
 
     loadFormData();
+
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((el) => {
+        bootstrap.Tooltip.getOrCreateInstance(el);
+    });
 </script>

@@ -8,6 +8,8 @@ use App\Banking\BankingApiException;
 use App\Banking\ProviderFactory;
 use App\Core\Database;
 use App\Core\Logger;
+use App\Services\BoletoPaymentService;
+use App\Support\BankHistoryAmountParser;
 use PDO;
 use Throwable;
 
@@ -76,6 +78,7 @@ final class SyncApiBoletos
                 ba.agreement_code,
                 ba.wallet_code,
                 ba.wallet_variation,
+                ba.sicoob_contract,
                 ba.account_type,
                 ba.boleto_registration_enabled,
                 bb2.code_febraban AS bank_code_febraban,
@@ -90,7 +93,8 @@ final class SyncApiBoletos
              INNER JOIN bank_branches br  ON br.id = ba.branch_id
              INNER JOIN banks bb2         ON bb2.id = br.bank_id
              INNER JOIN tenants t         ON t.id  = b.tenant_id
-             WHERE b.status IN ("open", "partial")
+             WHERE b.deleted_at IS NULL
+               AND b.status IN ("open", "partial")
                AND b.bank_registration_method = "api"
                AND b.nosso_numero IS NOT NULL
                AND b.nosso_numero <> ""
@@ -131,12 +135,18 @@ final class SyncApiBoletos
 
             if ($normalized === 'paid' && in_array($currentStatus, ['open', 'partial'], true)) {
                 if (!$this->dryRun) {
-                    $this->pdo->prepare(
-                        'UPDATE boletos
-                         SET status = "paid", amount_paid = amount_original,
-                             paid_at = CURDATE(), payment_source = "bank_api"
-                         WHERE id = :id AND tenant_id = :tid AND status IN ("open","partial")'
-                    )->execute(['id' => $boletoId, 'tid' => $tenantId]);
+                    $valorPago = BankHistoryAmountParser::extractPaidAmount($bankStatus)
+                        ?? round((float) $row['amount_original'], 2);
+                    $paidAt = $this->parseDate((string) ($bankStatus['dataCredito'] ?? $bankStatus['dataPagamento'] ?? ''));
+                    (new BoletoPaymentService())->apply(
+                        $tenantId,
+                        $nossoNumero,
+                        $valorPago,
+                        $paidAt,
+                        'SyncApiBoletos',
+                        BankHistoryAmountParser::extractBankFee($bankStatus),
+                        BankHistoryAmountParser::extractBankFeeBreakdown($bankStatus)
+                    );
                 }
                 $this->paid++;
                 $this->log("  PAGO    boleto #{$boletoId} nosso:{$nossoNumero} tenant:{$tenantId}" . ($this->dryRun ? ' [dry]' : ''));
@@ -145,7 +155,7 @@ final class SyncApiBoletos
                 if (!$this->dryRun) {
                     $this->pdo->prepare(
                         'UPDATE boletos SET status = "cancelled"
-                         WHERE id = :id AND tenant_id = :tid AND status = "open"'
+                         WHERE id = :id AND tenant_id = :tid AND status = "open" AND deleted_at IS NULL'
                     )->execute(['id' => $boletoId, 'tid' => $tenantId]);
                 }
                 $this->cancelled++;
@@ -178,5 +188,15 @@ final class SyncApiBoletos
     private function log(string $message): void
     {
         echo '[' . date('Y-m-d H:i:s') . '] ' . $message . PHP_EOL;
+    }
+
+    private function parseDate(string $raw): string
+    {
+        $raw = trim($raw);
+        if ($raw !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw)) {
+            return $raw;
+        }
+
+        return date('Y-m-d');
     }
 }

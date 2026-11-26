@@ -154,7 +154,11 @@ final class BankApiErrorTranslator
         if (str_contains($text, 'token') || str_contains($text, 'oauth') || str_contains($text, 'client secret')) {
             return 'credential';
         }
-        if (str_contains($text, '30 minuto') || str_contains($text, 'processamento')) {
+        if (str_contains($text, '30 minuto')
+            || str_contains($text, 'processamento')
+            || str_contains($text, 'processo de baixa')
+            || str_contains($text, 'liquidação')
+            || str_contains($text, 'liquidacao')) {
             return 'processing_window';
         }
         if (str_contains($text, '"mensagem":"string"') || str_contains($text, "'mensagem':'string'")

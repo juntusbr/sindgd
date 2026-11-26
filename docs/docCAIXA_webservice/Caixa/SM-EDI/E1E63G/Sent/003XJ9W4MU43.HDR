@@ -1,0 +1,49 @@
+[HEADER]
+MsgId=EX-003XJ9W4MU43
+OrigMsgId=
+Dir=Out
+Type=MSG
+Priority=Normal
+Sensitivity=Normal
+Importance=Normal
+Originator=
+Subject=TCS.E1E63G.S2TCS.260710REM
+Time=10/07/2026 18:24:58
+SaveTime=10/07/2026 18:24:58
+Size=0
+BodyCount=1
+Status=Read
+NotifSent=None
+NotifTime=30/12/1899
+
+[TO]
+1=C=BR;A=SM-EDI;S=CAIXA;G=CENTRAL
+
+[TO.1]
+Name=
+DN=1
+NDN=1
+RN=1
+NRN=1
+Notif=RN
+DeliveryTime=10/07/2026 18:24:59
+ReadTime=10/07/2026 18:28:32
+NDReason=
+Extra=
+
+[ServerIds]
+1=BR.SM-EDI.20260710182459000814052399
+
+[BODY.1]
+Type=14
+Name=003XJ9W4MU43.1
+Display=C:\Caixa\SITCS\Remessa\sindg_remessa_caixa_sitcs_cnab240_13_000065_20260710_172619.REM.bin
+External=C:\Caixa\SITCS\Remessa\sindg_remessa_caixa_sitcs_cnab240_13_000065_20260710_172619.REM.bin
+Time=10/07/2026 18:24:58
+FileTime=10/07/2026 18:24:35
+NSAFebraban=900006
+Size=1936
+Zipped=0
+Encrypted=0
+InitialHash=5cbcb2796c18b46d5508d282d13a8dc531f3df52fafb300218db995e8b3f429cc125d8f18d6184727409a4c7ae62061acf953543fac84e548b037fa4604259af
+FinalHash=5cbcb2796c18b46d5508d282d13a8dc531f3df52fafb300218db995e8b3f429cc125d8f18d6184727409a4c7ae62061acf953543fac84e548b037fa4604259af

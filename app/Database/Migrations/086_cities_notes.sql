@@ -1,0 +1,2 @@
+ALTER TABLE cities
+    ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER status;

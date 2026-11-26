@@ -10,6 +10,8 @@ $canViewBoletoHistory = in_array('tenant.feature.boletos', $permissionList, true
     && in_array('tenant.boletos.view', $permissionList, true);
 $canGenerateBoletos = $canViewBoletoHistory
     && in_array('tenant.boletos.manage', $permissionList, true);
+$canGenerateGuias = $canGenerateBoletos
+    && in_array('tenant.boletos.remittance', $permissionList, true);
 ?>
 
 <style>
@@ -49,37 +51,6 @@ $canGenerateBoletos = $canViewBoletoHistory
         display: inline-flex;
         gap: .25rem;
         white-space: nowrap;
-    }
-
-    .company-actions .btn {
-        width: 2rem;
-        height: 2rem;
-        padding: 0;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    .details-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: .75rem 1rem;
-    }
-
-    .detail-item {
-        min-width: 0;
-    }
-
-    .detail-label {
-        color: var(--tblr-muted);
-        font-size: .75rem;
-        text-transform: uppercase;
-        letter-spacing: .02em;
-    }
-
-    .detail-value {
-        font-weight: 500;
-        overflow-wrap: anywhere;
     }
 
     .searchable-field {
@@ -156,10 +127,6 @@ $canGenerateBoletos = $canViewBoletoHistory
         .contribution-checkbox-grid {
             grid-template-columns: 1fr;
         }
-
-        .details-grid {
-            grid-template-columns: 1fr;
-        }
     }
 
     @media (max-width: 992px) {
@@ -191,23 +158,84 @@ $canGenerateBoletos = $canViewBoletoHistory
     <div class="container-xl">
         <div class="card">
             <div class="card-body border-bottom">
-                <div class="row g-2 align-items-end">
-                    <div class="col-md-6 col-lg-4">
+                <div class="sindg-filter-grid">
+                    <div>
                         <label class="form-label" for="companiesListSearch">Buscar</label>
-                        <input class="form-control" id="companiesListSearch" type="search" placeholder="Contribuinte, CNPJ, cidade ou CNAE">
+                        <input class="form-control" id="companiesListSearch" type="search" placeholder="Contribuinte, CNPJ, código externo, cidade ou CNAE">
+                    </div>
+                    <div>
+                        <label class="form-label" for="companiesStatusFilter">Status</label>
+                        <select class="form-select" id="companiesStatusFilter">
+                            <option value="1" selected>Ativos</option>
+                            <option value="0">Inativos</option>
+                            <option value="">Todos</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="companiesLegacyImportFilter">Origem</label>
+                        <select class="form-select" id="companiesLegacyImportFilter">
+                            <option value="">Todos</option>
+                            <option value="1">Importado de sistema legado</option>
+                            <option value="0">Cadastrado no SindG</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="companiesQualityFlagFilter">Flags cadastrais</label>
+                        <select class="form-select" id="companiesQualityFlagFilter">
+                            <option value="">Todos</option>
+                            <option value="cnpj_duplicate">Duplicado</option>
+                            <option value="cnpj_duplicate_all_active">Duplicado — todos ativos</option>
+                            <option value="duplicate_paid_collision_no_merge">Duplicado com pagamentos em ambos</option>
+                            <option value="cnpj_invalid_digit">Dígito inválido</option>
+                            <option value="cnpj_missing">Ausente</option>
+                            <option value="bank_boleto_invalid">Cadastro bancário inválido</option>
+                            <option value="bank_boleto_cnpj_invalid">CNPJ inválido para boleto</option>
+                            <option value="bank_boleto_zip_invalid">CEP inválido para boleto</option>
+                            <option value="bank_boleto_address_incomplete">Endereço incompleto para boleto</option>
+                            <option value="sitcs_invalid">Cadastro SITCS inválido</option>
+                            <option value="sitcs_cnpj_invalid">CNPJ inválido para guia SITCS</option>
+                            <option value="sitcs_address_invalid">Endereço incompleto para guia SITCS</option>
+                            <option value="sitcs_cnae_invalid">CNAE inválido para guia SITCS</option>
+                            <option value="sitcs_capital_invalid">Capital inválido para guia SITCS</option>
+                            <option value="sitcs_value_invalid">Valor inválido para guia SITCS</option>
+                            <option value="sitcs_due_date_invalid">Vencimento inválido para guia SITCS</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="companiesEmailStatusFilter">Situação de e-mail</label>
+                        <select class="form-select" id="companiesEmailStatusFilter">
+                            <option value="">Todos</option>
+                            <option value="incomunicavel">Incomunicável (sem e-mail próprio nem do escritório)</option>
+                            <option value="company_only">Só tem e-mail próprio (escritório sem e-mail)</option>
+                            <option value="accountant_only">Só tem e-mail do escritório (sem e-mail próprio)</option>
+                            <option value="shared_with_unlinked_accountant">E-mail igual ao de outro escritório (não vinculado)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="companiesCnpjLookupInput">
+                            Buscar CNPJ na Receita
+                            <span class="badge bg-secondary-lt text-secondary ms-1" role="img" tabindex="0" style="cursor: help;"
+                                  aria-label="BrasilAPI sem cota fixa publicada; CNPJJá público limitado a 5 consultas por minuto por IP e sujeito a defasagem de até 45 dias."
+                                  title="BrasilAPI sem cota fixa publicada; CNPJJá público limitado a 5 consultas por minuto por IP e sujeito a defasagem de até 45 dias."
+                                  data-bs-toggle="tooltip" data-bs-placement="top" data-bs-trigger="hover focus">?</span>
+                        </label>
+                        <div class="input-group">
+                            <input class="form-control" id="companiesCnpjLookupInput" type="text" placeholder="00.000.000/0000-00" maxlength="18">
+                            <button class="btn btn-outline-secondary" type="button" id="companiesCnpjLookupBtn">Buscar CNPJ</button>
+                        </div>
                     </div>
                 </div>
             </div>
             <div class="table-responsive table-card-spacious">
-                <table class="table table-vcenter card-table" id="companiesTable" data-sindg-paginated>
+                <table class="table table-vcenter card-table" id="companiesTable" data-page-size="50">
                     <thead>
                     <tr>
-                        <th>Contribuinte</th>
-                        <th>CNPJ</th>
-                        <th>Cidade/UF</th>
-                        <th>CNAE principal</th>
-                        <th>Enquadramento</th>
-                        <th>Status</th>
+                        <th data-sort-key="razao_social">Contribuinte</th>
+                        <th data-sort-key="cnpj">CNPJ</th>
+                        <th data-sort-key="city_name" class="d-none-until-1100">Cidade/UF</th>
+                        <th data-sort-key="main_activity_code" class="d-none-until-1200">CNAE principal</th>
+                        <th data-sort="false" class="d-none-until-1300">Enquadramento</th>
+                        <th data-sort-key="status">Status</th>
                         <th class="w-1">Ações</th>
                     </tr>
                     </thead>
@@ -249,6 +277,8 @@ $canGenerateBoletos = $canViewBoletoHistory
                                 <label class="form-label" for="cnpj">CNPJ <span class="text-danger">*</span></label>
                                 <input class="form-control" id="cnpj" name="cnpj" required maxlength="18">
                                 <div class="invalid-feedback" id="cnpjFeedback">Campo obrigatório.</div>
+                                <div id="cnpj_situacao_hint" class="form-text d-none"></div>
+                                <div class="form-hint">A busca usa fontes públicas intermediárias, pode sofrer limite temporário e não substitui o comprovante atual da Receita.</div>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label" for="ie">IE</label>
@@ -262,11 +292,13 @@ $canGenerateBoletos = $canViewBoletoHistory
                                 <label class="form-label" for="regime_id">Regime <span class="text-danger">*</span></label>
                                 <select class="form-select" id="regime_id" name="regime_id" required></select>
                                 <div class="invalid-feedback">Campo obrigatório.</div>
+                                <div id="regime_api_hint" class="form-text text-muted d-none"></div>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label" for="company_size_id">Porte <span class="text-danger">*</span></label>
                                 <select class="form-select" id="company_size_id" name="company_size_id" required></select>
                                 <div class="invalid-feedback">Campo obrigatório.</div>
+                                <div id="company_size_api_hint" class="form-text text-muted d-none"></div>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label" for="main_activity_id">CNAE Principal <span class="text-danger">*</span></label>
@@ -444,12 +476,16 @@ $canGenerateBoletos = $canViewBoletoHistory
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="row g-3 align-items-end mb-3">
-                        <div class="col-md-3">
+                    <div class="row g-2 align-items-end mb-3">
+                        <div class="col-md">
                             <label class="form-label" for="contributionFilterYear">Exercício</label>
                             <select class="form-select" id="contributionFilterYear"></select>
                         </div>
-                        <div class="col-md-3">
+                        <div class="col-md">
+                            <label class="form-label" for="contributionFilterType">Tipo</label>
+                            <select class="form-select" id="contributionFilterType"></select>
+                        </div>
+                        <div class="col-md">
                             <label class="form-label" for="contributionFilterStatus">Status</label>
                             <select class="form-select" id="contributionFilterStatus">
                                 <option value="">Todos</option>
@@ -459,15 +495,35 @@ $canGenerateBoletos = $canViewBoletoHistory
                                 <option value="cancelled">Cancelado</option>
                             </select>
                         </div>
-                        <div class="col-md-auto ms-auto">
+                        <div class="col-md-auto">
                             <div class="btn-list">
-                                <?php if ($canGenerateBoletos): ?>
-                                <button class="btn" id="generateBoletoForCompanyButton" type="button">Gerar boleto</button>
+                                <a class="btn btn-outline-secondary" id="openBoletosForCompanyButton" href="/app/boletos/"
+                                   data-bs-toggle="tooltip" data-bs-placement="bottom"
+                                   title="Abre a aba de Boletos filtrada por este contribuinte">Abrir em Boletos</a>
+                                <?php if ($canGenerateGuias): ?>
+                                <a class="btn btn-outline-secondary" id="openGuiasForCompanyButton" href="/app/boletos/"
+                                   data-bs-toggle="tooltip" data-bs-placement="bottom"
+                                   title="Abre a aba de Guias SITCS filtrada por este contribuinte">Abrir em Guias</a>
                                 <?php endif; ?>
-                                <a class="btn btn-orange" id="openBoletosForCompanyButton" href="/app/boletos/">Abrir em Boletos</a>
                             </div>
                         </div>
                     </div>
+                    <?php if ($canGenerateBoletos || $canGenerateGuias): ?>
+                    <div class="mb-3">
+                        <div class="btn-list">
+                            <?php if ($canGenerateBoletos): ?>
+                            <button class="btn" id="generateBoletoForCompanyButton" type="button"
+                                    data-bs-toggle="tooltip" data-bs-placement="bottom"
+                                    title="Gera boleto de contribuição patronal via API bancária">Gerar patronal</button>
+                            <?php endif; ?>
+                            <?php if ($canGenerateGuias): ?>
+                            <button class="btn" id="generateGuiasForCompanyButton" type="button"
+                                    data-bs-toggle="tooltip" data-bs-placement="bottom"
+                                    title="Gera guia de contribuição sindical via Caixa SITCS com remessa automática">Gerar sindical</button>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                    <?php endif; ?>
 
                     <div class="contribution-summary mb-3">
                         <div class="card"><div class="card-body p-3"><div class="text-muted small">Emitido</div><div class="h3 mb-0" id="summaryIssued">R$ 0,00</div></div></div>
@@ -478,7 +534,7 @@ $canGenerateBoletos = $canViewBoletoHistory
 
                     <div class="text-muted small mb-2" id="summaryCounts"></div>
                     <div class="table-responsive">
-                        <table class="table table-vcenter card-table">
+                        <table class="table table-vcenter card-table" id="contributionsHistoryTable" data-page-size="25">
                             <thead>
                             <tr>
                                 <th>Protocolo</th>
@@ -520,21 +576,52 @@ $canGenerateBoletos = $canViewBoletoHistory
     </div>
 </div>
 
+<div class="modal modal-blur fade" id="companiesCnpjLookupModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title">Consulta de CNPJ (Receita Federal)</h5>
+                    <div class="text-muted small">Dados intermediados por BrasilAPI e CNPJJá; podem divergir da consulta atual da Receita Federal.</div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div id="companiesCnpjLookupBody" aria-live="polite"></div>
+            </div>
+            <div class="modal-footer justify-content-start small text-muted">
+                CNPJJá público: 5 consultas/minuto por IP, com possível defasagem de até 45 dias. BrasilAPI: cota fixa não publicada e sujeita a HTTP 429.
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
     const canManageCompanies = <?= $canManage ? 'true' : 'false' ?>;
     const canManageMasterData = <?= $canManageMasterData ? 'true' : 'false' ?>;
     const canViewBoletoHistory = <?= $canViewBoletoHistory ? 'true' : 'false' ?>;
     const canGenerateBoletosFromCompany = <?= $canGenerateBoletos ? 'true' : 'false' ?>;
+    const canGenerateGuiasFromCompany = <?= $canGenerateGuias ? 'true' : 'false' ?>;
     const companiesTableBody = document.getElementById('companiesTableBody');
     const companiesListSearch = document.getElementById('companiesListSearch');
+    const companiesLegacyImportFilter = document.getElementById('companiesLegacyImportFilter');
+    const companiesStatusFilter = document.getElementById('companiesStatusFilter');
+    const companiesQualityFlagFilter = document.getElementById('companiesQualityFlagFilter');
+    const companiesEmailStatusFilter = document.getElementById('companiesEmailStatusFilter');
     const formData = {escritorios: [], cities: [], activities: [], regimes: [], company_sizes: [], contribution_types: []};
     let companies = [];
+    let companiesPagination = {page: 1, per_page: 50, total: 0, total_pages: 1};
     let companiesTablePager = null;
+    let companiesSortKey = '';
+    let companiesSortDir = 'desc';
+    let companiesSearchTimer = null;
     let companyModal = null;
     let statusModal = null;
     let contributionsModal = null;
+    let contributionHistoryPager = null;
     let companyDetailsModal = null;
     let contributionHistory = [];
+    let contributionTypeDefaultPending = false;
     let currentContributionCompany = null;
     let currentStep = 0;
     const searchableControls = {};
@@ -545,6 +632,7 @@ $canGenerateBoletos = $canViewBoletoHistory
     const cnpjAutoSelected = {
         activity: false,
         companySize: false,
+        regime: false,
     };
 
     function escapeHtml(value) {
@@ -616,6 +704,126 @@ $canGenerateBoletos = $canViewBoletoHistory
         `;
     }
 
+    function formatLookupDate(value, withTime = false) {
+        const text = String(value || '').trim();
+        if (!text) return '-';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+            const [year, month, day] = text.split('-');
+            return `${day}/${month}/${year}`;
+        }
+        const date = new Date(text);
+        if (Number.isNaN(date.getTime())) return text;
+        return date.toLocaleString('pt-BR', withTime ? {dateStyle: 'short', timeStyle: 'short'} : {dateStyle: 'short'});
+    }
+
+    function lookupSection(title, content) {
+        return `<section class="cnpj-lookup-section"><h6>${escapeHtml(title)}</h6>${content}</section>`;
+    }
+
+    function lookupGrid(items) {
+        return `<div class="details-grid">${items.join('')}</div>`;
+    }
+
+    function lookupStatusBadge(data) {
+        const code = Number(data.situacao_cadastral || 0);
+        const label = String(data.descricao_situacao_cadastral || 'Não informada');
+        const color = code === 2 ? 'success' : ([1, 3].includes(code) ? 'warning' : 'danger');
+        return `<span class="badge bg-${color}-lt">${escapeHtml(label)}</span>`;
+    }
+
+    function formatLookupPhone(phone) {
+        const digits = String(phone && phone.number ? phone.number : phone || '').replace(/\D/g, '');
+        if (digits.length === 11) return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+        if (digits.length === 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+        return digits || '-';
+    }
+
+    function renderCnpjLookup(result) {
+        const data = result.data || {};
+        const providers = result.providers || {};
+        const active = Number(data.situacao_cadastral || 0) === 2 || String(data.descricao_situacao_cadastral || '').toUpperCase() === 'ATIVA';
+        const reasonDescription = String(data.descricao_motivo_situacao_cadastral || '').trim();
+        const reasonCode = data.motivo_situacao_cadastral;
+        const reason = active
+            ? 'Sem motivo aplicável'
+            : (reasonDescription || (reasonCode !== null && reasonCode !== undefined && reasonCode !== '' ? `Código ${reasonCode}` : 'Não informado pelo provedor'));
+        const cnpj = window.SindGCnpjLookup.formatCnpj(data.cnpj || '');
+        const money = data.capital_social !== null && data.capital_social !== undefined && data.capital_social !== ''
+            ? Number(data.capital_social).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'})
+            : '-';
+        const emails = (data.emails || []).map((email) => {
+            const meta = [email.ownership, email.source].filter(Boolean).join(' · ');
+            return `${escapeHtml(email.address)}${meta ? ` <span class="text-muted small">(${escapeHtml(meta)})</span>` : ''}`;
+        });
+        const phones = (data.phones || []).map((phone) => {
+            const meta = [phone.type, phone.source].filter(Boolean).join(' · ');
+            return `${escapeHtml(formatLookupPhone(phone))}${meta ? ` <span class="text-muted small">(${escapeHtml(meta)})</span>` : ''}`;
+        });
+        const secondaryActivities = (data.cnaes_secundarios || []).map((activity) =>
+            `<li><strong>${escapeHtml(activity.codigo || activity.id || '')}</strong> — ${escapeHtml(activity.descricao || activity.text || '')}</li>`
+        );
+        const members = (data.qsa || []).map((member) => {
+            const meta = [member.cnpj_cpf_do_socio, member.faixa_etaria, member.pais, member.source].filter(Boolean).join(' · ');
+            return `<div class="border rounded p-2"><div class="fw-semibold">${escapeHtml(member.nome_socio || 'Sócio não identificado')}</div><div>${escapeHtml(member.qualificacao_socio || '-')}</div>${meta ? `<div class="text-muted small">${escapeHtml(meta)}</div>` : ''}${member.data_entrada_sociedade ? `<div class="text-muted small">Desde ${escapeHtml(formatLookupDate(member.data_entrada_sociedade))}</div>` : ''}</div>`;
+        });
+        const providerHtml = Object.entries({brasilapi: 'BrasilAPI', cnpja: 'CNPJJá público'}).map(([key, label]) => {
+            const provider = providers[key] || {};
+            const state = provider.ok ? '<span class="badge bg-success-lt">Respondido</span>'
+                : (provider.attempted ? '<span class="badge bg-warning-lt">Indisponível</span>' : '<span class="badge bg-secondary-lt">Não necessário</span>');
+            const detail = provider.updated_at ? ` · atualização ${formatLookupDate(provider.updated_at, true)}` : '';
+            const complement = provider.complement ? ' · usado como complemento' : '';
+            return `<div><strong>${escapeHtml(label)}</strong> ${state}<span class="text-muted small">${escapeHtml(detail + complement)}</span></div>`;
+        }).join('');
+        const warnings = (result.warnings || []).length
+            ? `<div class="alert alert-warning" role="alert"><div class="fw-semibold mb-1">Atenções da consulta</div><ul class="mb-0">${result.warnings.map((warning) => `<li>${escapeHtml(warning)}</li>`).join('')}</ul></div>`
+            : '';
+
+        return [
+            warnings,
+            lookupSection('Identificação e situação cadastral', lookupGrid([
+                detailItem('CNPJ', cnpj),
+                detailItem('Razão social', data.razao_social),
+                detailItem('Nome fantasia', data.nome_fantasia),
+                detailHtml('Situação cadastral', lookupStatusBadge(data)),
+                detailItem('Data da situação', formatLookupDate(data.data_situacao_cadastral)),
+                detailItem('Motivo da situação', reason),
+                detailItem('Código do motivo', active ? '-' : (reasonCode ?? '-')),
+                detailItem('Situação especial', data.situacao_especial || '-'),
+                detailItem('Data da situação especial', formatLookupDate(data.data_situacao_especial)),
+                detailItem('Início das atividades', formatLookupDate(data.data_inicio_atividade)),
+                detailItem('Matriz/filial', data.descricao_identificador_matriz_filial),
+                detailItem('Natureza jurídica', data.natureza_juridica),
+                detailItem('Porte', data.descricao_porte || data.porte),
+                detailItem('Capital social', money),
+            ])),
+            lookupSection('Contatos', lookupGrid([
+                detailHtml('E-mails', emails.length ? emails.join('<br>') : '-'),
+                detailHtml('Telefones', phones.length ? phones.join('<br>') : '-'),
+            ])),
+            lookupSection('Endereço', lookupGrid([
+                detailItem('Logradouro', data.logradouro), detailItem('Número', data.numero),
+                detailItem('Complemento', data.complemento), detailItem('Bairro', data.bairro),
+                detailItem('Cidade/UF', [data.municipio, data.uf].filter(Boolean).join('/')),
+                detailItem('CEP', data.cep), detailItem('País', data.pais),
+            ])),
+            lookupSection('Regime', lookupGrid([
+                detailItem('Simples Nacional', data.opcao_pelo_simples === null || data.opcao_pelo_simples === undefined ? '-' : (data.opcao_pelo_simples ? 'Sim' : 'Não')),
+                detailItem('Desde o Simples', formatLookupDate(data.data_opcao_pelo_simples)),
+                detailItem('MEI/SIMEI', data.opcao_pelo_mei === null || data.opcao_pelo_mei === undefined ? '-' : (data.opcao_pelo_mei ? 'Sim' : 'Não')),
+                detailItem('Desde o MEI', formatLookupDate(data.data_opcao_pelo_mei)),
+                detailItem('Histórico do Simples', (data.historico_simples || []).length ? `${data.historico_simples.length} registro(s)` : 'Nenhum histórico retornado'),
+                detailItem('Histórico do MEI', (data.historico_mei || []).length ? `${data.historico_mei.length} registro(s)` : 'Nenhum histórico retornado'),
+            ])),
+            lookupSection('Atividades econômicas', lookupGrid([
+                detailItem('CNAE principal', `${data.cnae_fiscal || ''}${data.cnae_fiscal_descricao ? ` — ${data.cnae_fiscal_descricao}` : ''}`),
+                detailHtml('CNAEs secundários', secondaryActivities.length ? `<ul class="mb-0 ps-3">${secondaryActivities.join('')}</ul>` : '-'),
+            ])),
+            lookupSection('Quadro societário', members.length ? `<div class="row g-2"><div class="col-12 d-grid gap-2">${members.join('')}</div></div>` : '<div class="text-muted">Nenhum sócio retornado.</div>'),
+            lookupSection('Fontes e atualização', `${providerHtml}${result.cache_hit ? '<div class="text-muted small mt-1">Resultado reutilizado do cache desta página.</div>' : ''}`),
+            '<div class="alert alert-info mb-0" role="note">CNPJJá público: até 5 consultas por minuto por IP e possível defasagem de 45 dias. BrasilAPI: cota fixa não publicada, sujeita a bloqueio temporário. Confirme dados críticos no comprovante atual da Receita Federal.</div>',
+        ].join('');
+    }
+
     function companyAddress(company) {
         const parts = [
             company.address,
@@ -647,6 +855,118 @@ $canGenerateBoletos = $canViewBoletoHistory
 
     function documentInline(value, label = 'CNPJ') {
         return window.SindGCopy ? window.SindGCopy.inlineDocument(value, label) : escapeHtml(value || '-');
+    }
+
+    const CNPJ_QUALITY_FLAGS = {
+        cnpj_duplicate: {
+            label: 'duplicado',
+            fallbackTitle: 'CNPJ duplicado: este número já está em uso por outro contribuinte no sistema (ativo ou do histórico legado). Revise e corrija o CNPJ correto.',
+            noteKeywords: ['duplicad', 'inativo(s) no legado', 'já pertence a um contribuinte ativo'],
+        },
+        cnpj_invalid_digit: {
+            label: 'dígito inválido',
+            fallbackTitle: 'CNPJ com dígito verificador inválido: o número não passa na validação oficial. Corrija o CNPJ com o valor correto.',
+            noteKeywords: ['dígito verificador inválido'],
+        },
+        cnpj_missing: {
+            label: 'ausente',
+            fallbackTitle: 'CNPJ ausente: este contribuinte não tem um CNPJ real cadastrado (campo vazio/zerado no momento da migração). Preencha o CNPJ quando disponível.',
+            noteKeywords: ['ausente/zerado', 'cnpj pendente'],
+        },
+        duplicate_paid_collision_no_merge: {
+            label: 'pagamentos em ambos',
+            fallbackTitle: 'Grupo mantido para conferência: há registros pagos em mais de um cadastro, então a união automática foi evitada para preservar o histórico financeiro.',
+            noteKeywords: ['registros pagos em ambos', 'mantido sem mesclagem automática'],
+        },
+        bank_boleto_invalid: {
+            label: 'boleto inválido',
+            fallbackTitle: 'Cadastro inválido para registro bancário: corrija os campos destacados pelas demais flags antes de gerar boletos via API bancária.',
+            noteKeywords: ['cadastro bancário inválido'],
+        },
+        bank_boleto_cnpj_invalid: {
+            label: 'CNPJ boleto',
+            fallbackTitle: 'CNPJ inválido para boleto via API bancária: o número não passa na validação oficial exigida no registro bancário.',
+            noteKeywords: ['cnpj inválido para boleto'],
+        },
+        bank_boleto_zip_invalid: {
+            label: 'CEP boleto',
+            fallbackTitle: 'CEP inválido para boleto via API bancária: informe um CEP com 8 dígitos.',
+            noteKeywords: ['cep inválido para boleto'],
+        },
+        bank_boleto_address_incomplete: {
+            label: 'endereço boleto',
+            fallbackTitle: 'Endereço incompleto para boleto via API bancária: confira razão social, logradouro/número, bairro, cidade e UF.',
+            noteKeywords: ['endereço incompleto para boleto'],
+        },
+        sitcs_invalid: {
+            label: 'SITCS inválido',
+            fallbackTitle: 'Cadastro inválido para guia Caixa SITCS: corrija as pendências específicas antes de gerar nova guia ou remessa.',
+            noteKeywords: ['sitcs', 'guia caixa'],
+        },
+        sitcs_cnpj_invalid: {
+            label: 'CNPJ SITCS',
+            fallbackTitle: 'CNPJ inválido para guia Caixa SITCS: o número não passa na validação local de dígito verificador.',
+            noteKeywords: ['cnpj', 'sitcs'],
+        },
+        sitcs_address_invalid: {
+            label: 'endereço SITCS',
+            fallbackTitle: 'Endereço incompleto para guia Caixa SITCS: confira razão social, logradouro/número, bairro, CEP, cidade e UF.',
+            noteKeywords: ['endereço', 'sitcs'],
+        },
+        sitcs_cnae_invalid: {
+            label: 'CNAE SITCS',
+            fallbackTitle: 'CNAE principal obrigatório para guia Caixa SITCS.',
+            noteKeywords: ['cnae', 'sitcs'],
+        },
+        sitcs_capital_invalid: {
+            label: 'capital SITCS',
+            fallbackTitle: 'Capital social obrigatório e não negativo para guia Caixa SITCS.',
+            noteKeywords: ['capital', 'sitcs'],
+        },
+        sitcs_value_invalid: {
+            label: 'valor SITCS',
+            fallbackTitle: 'Valor da guia fora das regras configuradas para a Caixa SITCS.',
+            noteKeywords: ['valor', 'sitcs'],
+        },
+        sitcs_due_date_invalid: {
+            label: 'vencimento SITCS',
+            fallbackTitle: 'Vencimento ou competência inválida para guia Caixa SITCS.',
+            noteKeywords: ['vencimento', 'sitcs'],
+        },
+    };
+
+    // Acha, dentro de notes (vários parágrafos separados por linha em branco), o trecho
+    // específico desta flag — assim o tooltip mostra exatamente qual registro foi mantido
+    // com o CNPJ real, em vez de só uma explicação genérica.
+    function findFlagNote(company, keywords) {
+        const notes = String(company.notes || '');
+        const lines = notes.split(/\n+/);
+        const match = lines.find((line) => {
+            const lower = line.toLowerCase();
+            return keywords.some((keyword) => lower.includes(keyword));
+        });
+        return match ? match.trim() : '';
+    }
+
+    function cnpjQualityBadges(company) {
+        const flags = Array.isArray(company.quality_flags) ? company.quality_flags : [];
+        return Object.keys(CNPJ_QUALITY_FLAGS)
+            .filter((flag) => flags.includes(flag))
+            .map((flag) => {
+                const {label, fallbackTitle, noteKeywords} = CNPJ_QUALITY_FLAGS[flag];
+                const title = findFlagNote(company, noteKeywords) || fallbackTitle;
+                return `<span class="badge bg-danger-lt ms-1" title="${escapeHtml(title)}" data-bs-toggle="tooltip" aria-label="${escapeHtml(title)}">${escapeHtml(label)}</span>`;
+            })
+            .join('');
+    }
+
+    function emailQualityBadge(company) {
+        if (Number(company.email_matches_unlinked_accountant) !== 1) {
+            return '';
+        }
+
+        const title = 'O e-mail cadastrado deste contribuinte é igual ao de um escritório diferente do que está vinculado a ele — confira se não foi copiado do escritório errado.';
+        return `<span class="badge bg-yellow-lt ms-1" title="${escapeHtml(title)}" data-bs-toggle="tooltip" aria-label="${escapeHtml(title)}">e-mail de outro escritório</span>`;
     }
 
     function normalizedDocument(value) {
@@ -745,36 +1065,36 @@ $canGenerateBoletos = $canViewBoletoHistory
     }
 
     function renderCompanies() {
-        const query = normalizeSearch(companiesListSearch?.value || '');
-        const rows = companies.filter((company) => {
-            if (!query) return true;
-
-            return normalizeSearch([
-                company.razao_social,
-                company.nome_fantasia,
-                company.cnpj,
-                company.cidade,
-                company.uf,
-                company.main_activity,
-                company.porte,
-                company.regime_apuracao,
-            ].join(' ')).includes(query);
-        });
-
-        if (rows.length === 0) {
+        if (companies.length === 0) {
             companiesTableBody.innerHTML = '<tr><td colspan="7" class="text-muted">Nenhum contribuinte encontrado.</td></tr>';
             initTooltips();
-            companiesTablePager?.refresh();
+            renderCompaniesPagination();
             return;
         }
 
-        companiesTableBody.innerHTML = rows.map((company) => `
+        const groupedByDuplicate = ['cnpj_duplicate', 'cnpj_duplicate_all_active'].includes(companiesQualityFlagFilter?.value);
+        let currentGroup = '';
+        const rows = [];
+
+        companies.forEach((company) => {
+            if (groupedByDuplicate && company.cnpj_duplicate_group !== currentGroup) {
+                currentGroup = company.cnpj_duplicate_group;
+                rows.push(`
+                    <tr class="cct-group-row">
+                        <td colspan="7">
+                            <div class="fw-semibold cct-group-title">Grupo de CNPJ duplicado — ${documentInline(currentGroup, 'CNPJ')}</div>
+                            <div class="small cct-group-subtitle">Linhas abaixo compartilham este CNPJ no legado. A primeira é quem manteve o cadastro com o CNPJ real; as demais foram flagadas para revisão.</div>
+                        </td>
+                    </tr>`);
+            }
+
+            rows.push(`
             <tr>
-                <td><div class="fw-semibold">${escapeHtml(company.razao_social)}</div><div class="text-muted small">${escapeHtml(company.nome_fantasia || '')}</div></td>
-                <td>${documentInline(company.cnpj, 'CNPJ')}</td>
-                <td>${escapeHtml(company.cidade || '-')}${company.uf ? `<div class="text-muted small">${escapeHtml(company.uf)}</div>` : ''}</td>
-                <td>${escapeHtml(company.main_activity || '-')}</td>
-                <td><div>${escapeHtml(company.porte || '-')}</div><div class="text-muted small">${escapeHtml(company.regime_apuracao || '-')}</div></td>
+                <td><div class="fw-semibold">${escapeHtml(company.razao_social)} ${Number(company.is_legacy_import) === 1 ? '<span class="badge bg-secondary-lt" title="Importado de sistema legado">legado</span>' : ''}${emailQualityBadge(company)}</div><div class="text-muted small">${escapeHtml(company.nome_fantasia || '')}</div></td>
+                <td>${documentInline(company.cnpj, 'CNPJ')}${cnpjQualityBadges(company)}</td>
+                <td class="d-none-until-1100">${escapeHtml(company.cidade || '-')}${company.uf ? `<div class="text-muted small">${escapeHtml(company.uf)}</div>` : ''}</td>
+                <td class="d-none-until-1200">${escapeHtml(company.main_activity || '-')}</td>
+                <td class="d-none-until-1300"><div>${escapeHtml(company.porte || '-')}</div><div class="text-muted small">${escapeHtml(company.regime_apuracao || '-')}</div></td>
                 <td>${statusBadge(company.status)}</td>
                 <td>
                     <div class="company-actions">
@@ -782,18 +1102,36 @@ $canGenerateBoletos = $canViewBoletoHistory
                         ${canManageCompanies ? `
                             ${iconButton('edit', company.id, '✎', 'Editar', 'btn-outline-secondary')}
                             ${iconButton('status', company.id, Number(company.status) === 1 ? '⏸' : '▶', Number(company.status) === 1 ? 'Inativar' : 'Ativar', 'btn-outline-warning', `data-status="${Number(company.status) === 1 ? 0 : 1}"`)}
-                            ${iconButton('delete', company.id, '×', 'Excluir', 'btn-outline-danger')}
+                            ${iconButton('delete', company.id, '×', 'Arquivar', 'btn-outline-danger')}
                         ` : ''}
                         ${canViewBoletoHistory ? iconButton('contributions', company.id, '$', 'Contribuições', 'btn-outline-teal') : ''}
                         ${iconButton('certificates', company.id, '✓', 'Certificados', 'btn-outline-secondary')}
                     </div>
                 </td>
             </tr>
-        `).join('');
+        `);
+        });
+
+        companiesTableBody.innerHTML = rows.join('');
 
         initTooltips();
-        companiesTablePager = window.SindGTablePager?.init(document.getElementById('companiesTable')) || companiesTablePager;
-        companiesTablePager?.refresh();
+        renderCompaniesPagination();
+    }
+
+    function renderCompaniesPagination() {
+        companiesTablePager = window.SindGTablePager?.init(document.getElementById('companiesTable'), {
+            serverSide: true,
+            onPageChange: (state) => {
+                companiesPagination.per_page = state.pageSize;
+                loadCompanies(state.page);
+            },
+            onSortChange: (state, th) => {
+                companiesSortKey = th.dataset.sortKey || '';
+                companiesSortDir = state.sortDir;
+                loadCompanies(1);
+            },
+        }) || companiesTablePager;
+        companiesTablePager?.setServerData(companiesPagination);
     }
 
     function fillSelect(select, items, labelFactory, selectedValues = [], placeholder = '') {
@@ -1117,6 +1455,26 @@ $canGenerateBoletos = $canViewBoletoHistory
         const select = document.getElementById('company_size_id');
         select.value = String(id || '');
         select.dispatchEvent(new Event('change', {bubbles: true}));
+        window.SindGSearchableSelect?.refreshAll();
+    }
+
+    function selectRegimeById(id) {
+        const select = document.getElementById('regime_id');
+        select.value = String(id || '');
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+        window.SindGSearchableSelect?.refreshAll();
+    }
+
+    function setApiHint(elementId, text) {
+        const el = document.getElementById(elementId);
+        if (!el) { return; }
+        if (text) {
+            el.textContent = `Receita Federal: ${text}`;
+            el.classList.remove('d-none');
+        } else {
+            el.textContent = '';
+            el.classList.add('d-none');
+        }
     }
 
     function formatMoneyInput(value) {
@@ -1353,8 +1711,48 @@ $canGenerateBoletos = $canViewBoletoHistory
         syncCityLabels();
     }
 
-    function loadCompanies() {
-        return fetch('/api/contribuintes/')
+    function companiesQueryString(page = companiesPagination.page || 1) {
+        const params = new URLSearchParams();
+        params.set('page', String(Math.max(1, Number(page || 1))));
+        params.set('per_page', String(companiesPagination.per_page || 50));
+
+        const query = (companiesListSearch?.value || '').trim();
+        if (query !== '') {
+            params.set('q', query);
+        }
+
+        const legacyImport = companiesLegacyImportFilter?.value || '';
+        if (legacyImport !== '') {
+            params.set('legacy_import', legacyImport);
+        }
+
+        const status = companiesStatusFilter?.value ?? '1';
+        if (status !== '') {
+            params.set('status', status);
+        }
+
+        const qualityFlag = companiesQualityFlagFilter?.value || '';
+        if (qualityFlag !== '') {
+            params.set('quality_flag', qualityFlag);
+        }
+
+        const emailStatus = companiesEmailStatusFilter?.value || '';
+        if (emailStatus !== '') {
+            params.set('email_status', emailStatus);
+        }
+
+        if (companiesSortKey !== '') {
+            params.set('order_by', companiesSortKey);
+            params.set('order_dir', companiesSortDir);
+        }
+
+        return params.toString();
+    }
+
+    function loadCompanies(page = companiesPagination.page || 1) {
+        companiesTableBody.innerHTML = '<tr><td colspan="7" class="text-muted">Carregando contribuintes...</td></tr>';
+
+        return fetch(`/api/contribuintes/?${companiesQueryString(page)}`)
             .then((response) => response.json())
             .then((payload) => {
                 if (!payload.success) {
@@ -1363,6 +1761,12 @@ $canGenerateBoletos = $canViewBoletoHistory
                 }
 
                 companies = payload.data;
+                companiesPagination = payload.meta?.pagination || {
+                    page: Number(page || 1),
+                    per_page: Number(companiesPagination.per_page || 50),
+                    total: companies.length,
+                    total_pages: 1,
+                };
                 renderCompanies();
             })
             .catch(() => showToast('Não foi possível carregar os contribuintes.'));
@@ -1370,10 +1774,15 @@ $canGenerateBoletos = $canViewBoletoHistory
 
     function currentContributionRows() {
         const year = document.getElementById('contributionFilterYear')?.value || '';
+        const typeId = document.getElementById('contributionFilterType')?.value || '';
         const status = document.getElementById('contributionFilterStatus')?.value || '';
 
         return contributionHistory.filter((item) => {
             if (year && String(item.exercise_year) !== year) {
+                return false;
+            }
+
+            if (typeId && String(item.contribution_type_id) !== typeId) {
                 return false;
             }
 
@@ -1394,6 +1803,54 @@ $canGenerateBoletos = $canViewBoletoHistory
 
         const years = Array.from(new Set(contributionHistory.map((item) => String(item.exercise_year || '')).filter(Boolean))).sort().reverse();
         select.innerHTML = '<option value="">Todos</option>' + years.map((year) => `<option value="${escapeHtml(year)}">${escapeHtml(year)}</option>`).join('');
+    }
+
+    function normalizeContributionTypeLabel(value) {
+        return String(value ?? '')
+            .trim()
+            .toLocaleLowerCase('pt-BR')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+    }
+
+    function renderContributionTypes() {
+        const select = document.getElementById('contributionFilterType');
+
+        if (!select) {
+            return;
+        }
+
+        const preservedTypeId = contributionTypeDefaultPending ? '' : String(select.value || '');
+
+        const types = new Map();
+        contributionHistory.forEach((item) => {
+            const id = String(item.contribution_type_id || '');
+
+            if (id === '') {
+                return;
+            }
+
+            types.set(id, item.contribution_type_description || `Tipo ${id}`);
+        });
+
+        const sortedTypes = Array.from(types.entries())
+            .sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'pt-BR'));
+
+        select.innerHTML = '<option value="">Todos</option>' + sortedTypes
+            .map(([id, label]) => `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`)
+            .join('');
+
+        if (contributionTypeDefaultPending) {
+            const patronal = sortedTypes.find(([, label]) => normalizeContributionTypeLabel(label) === 'contribuicao patronal');
+            select.value = patronal ? String(patronal[0]) : '';
+            contributionTypeDefaultPending = false;
+        } else {
+            select.value = preservedTypeId !== '' && sortedTypes.some(([id]) => String(id) === preservedTypeId)
+                ? preservedTypeId
+                : '';
+        }
+
+        window.SindGSearchableSelect?.refreshAll();
     }
 
     function renderContributionHistory() {
@@ -1467,6 +1924,7 @@ $canGenerateBoletos = $canViewBoletoHistory
             </tr>
         `).join('');
         window.SindGAction?.refresh(body);
+        contributionHistoryPager?.refresh();
     }
 
     function loadContributionHistoryForCompany(company) {
@@ -1474,22 +1932,39 @@ $canGenerateBoletos = $canViewBoletoHistory
             return;
         }
 
-        fetch(`/api/boletos/?company_id=${encodeURIComponent(company.id)}`)
+        const loadPage = (page = 1, rows = []) => fetch(`/api/boletos/?company_id=${encodeURIComponent(company.id)}&include_caixa=1&per_page=200&page=${encodeURIComponent(page)}`)
             .then((response) => response.json())
             .then((payload) => {
                 if (!payload.success) {
                     showToast(payload.message);
-                    contributionHistory = [];
-                    renderContributionYears();
-                    renderContributionHistory();
-                    return;
+                    return rows;
                 }
 
-                contributionHistory = payload.data || [];
+                const nextRows = rows.concat(payload.data || []);
+                const pagination = payload.meta?.pagination || {};
+                const totalPages = Number(pagination.total_pages || 1);
+
+                if (page < totalPages) {
+                    return loadPage(page + 1, nextRows);
+                }
+
+                return nextRows;
+            });
+
+        loadPage()
+            .then((rows) => {
+                contributionHistory = rows || [];
                 renderContributionYears();
+                renderContributionTypes();
                 renderContributionHistory();
             })
-            .catch(() => showToast('Não foi possível carregar o histórico de contribuições.'));
+            .catch(() => {
+                contributionHistory = [];
+                renderContributionYears();
+                renderContributionTypes();
+                renderContributionHistory();
+                showToast('Não foi possível carregar o histórico de contribuições.');
+            });
     }
 
     function openContributionsModal(company) {
@@ -1503,8 +1978,10 @@ $canGenerateBoletos = $canViewBoletoHistory
         document.getElementById('contributionsModalSubtitle').innerHTML = `${escapeHtml(company.razao_social)} | ${documentInline(company.cnpj, 'CNPJ')}`;
         window.SindGCopy?.refresh(document.getElementById('contributionsModalSubtitle'));
         document.getElementById('openBoletosForCompanyButton').href = `/app/boletos/?company_id=${encodeURIComponent(company.id)}`;
+        document.getElementById('openGuiasForCompanyButton')?.setAttribute('href', `/app/boletos/?tab=cnab&company_id=${encodeURIComponent(company.id)}`);
         document.getElementById('contributionFilterStatus').value = '';
         document.getElementById('contributionFilterYear').innerHTML = '<option value="">Todos</option>';
+        document.getElementById('contributionFilterType').innerHTML = '<option value="">Todos</option>';
         document.getElementById('contributionsTableBody').innerHTML = '<tr><td colspan="11" class="text-muted">Carregando contribuições...</td></tr>';
         document.getElementById('summaryIssued').textContent = money(0);
         document.getElementById('summaryReceived').textContent = money(0);
@@ -1512,6 +1989,7 @@ $canGenerateBoletos = $canViewBoletoHistory
         document.getElementById('summaryOverdue').textContent = money(0);
         document.getElementById('summaryCounts').textContent = 'Carregando histórico financeiro...';
         contributionsModal.show();
+        contributionTypeDefaultPending = true;
         loadContributionHistoryForCompany(company);
     }
 
@@ -1678,12 +2156,69 @@ $canGenerateBoletos = $canViewBoletoHistory
                         );
                     }
                 },
+                onFetched: (data, metadata) => {
+                    // Situação cadastral
+                    const situacao = Number(data.situacao_cadastral ?? 0);
+                    const descSituacao = String(data.descricao_situacao_cadastral || '').trim();
+                    const isAtiva = situacao === 2;
+                    const hintEl = document.getElementById('cnpj_situacao_hint');
+                    if (hintEl) {
+                        hintEl.textContent = descSituacao || (isAtiva ? 'ATIVA' : 'Situação não disponível');
+                        hintEl.className = `form-text ${isAtiva ? 'text-success' : 'text-danger fw-semibold'}`;
+                    }
+                    if (!isAtiva && descSituacao) {
+                        showToast(`Atenção: empresa com situação cadastral "${descSituacao}" na Receita Federal.`);
+                    }
+
+                    // Regime — derived from opcao_pelo_simples / opcao_pelo_mei
+                    const isMei = data.opcao_pelo_mei === true || String(data.opcao_pelo_mei || '').toUpperCase() === 'SIM';
+                    const isSimples = isMei || data.opcao_pelo_simples === true || String(data.opcao_pelo_simples || '').toUpperCase() === 'SIM';
+                    const regimeHint = isSimples ? 'Simples Nacional' : (data.opcao_pelo_simples === false ? 'Não optante pelo Simples' : null);
+
+                    if (regimeHint) {
+                        setApiHint('regime_api_hint', regimeHint);
+                    }
+
+                    if (isSimples && !document.getElementById('regime_id').value) {
+                        const simplesRegime = (formData.regimes || []).find((r) =>
+                            (r.name || '').toLowerCase().includes('simples')
+                        );
+                        if (simplesRegime) {
+                            selectRegimeById(simplesRegime.id);
+                            cnpjAutoSelected.regime = true;
+                        }
+                    } else if (data.opcao_pelo_simples === false
+                               && formData.tenant_config?.regime_normal_auto_select
+                               && !document.getElementById('regime_id').value) {
+                        const normalRegime = (formData.regimes || []).find((r) =>
+                            (r.name || '').toLowerCase().includes('normal')
+                        ) || (formData.regimes || []).find((r) =>
+                            (r.name || '').toLowerCase().includes('indefinido')
+                        );
+                        if (normalRegime) {
+                            selectRegimeById(normalRegime.id);
+                            cnpjAutoSelected.regime = true;
+                        }
+                    }
+
+                    // Porte hint — always show what the RF returned for reference
+                    const porteText = data.descricao_porte || data.porte || '';
+                    const meiLabel = isMei ? ' (MEI: Sim)' : '';
+                    if (porteText) {
+                        setApiHint('company_size_api_hint', `${porteText}${meiLabel}`);
+                    }
+
+                    if (metadata && metadata.warnings && metadata.warnings.length) {
+                        showToast(metadata.warnings[0]);
+                    }
+                },
                 resolveCompanySize: true,
                 onResolvedCompanySize: (size) => {
                     if (!document.getElementById('company_size_id').value) {
                         selectCompanySizeById(size.id);
                         cnpjAutoSelected.companySize = true;
                     }
+                    setApiHint('company_size_api_hint', null);
                 },
                 onCompanySizeNotFound: (message, meta) => {
                     if (!document.getElementById('company_size_id').value) {
@@ -1711,6 +2246,16 @@ $canGenerateBoletos = $canViewBoletoHistory
                         selectCompanySizeById('');
                         cnpjAutoSelected.companySize = false;
                     }
+
+                    if (cnpjAutoSelected.regime) {
+                        selectRegimeById('');
+                        cnpjAutoSelected.regime = false;
+                    }
+
+                    setApiHint('regime_api_hint', null);
+                    setApiHint('company_size_api_hint', null);
+                    const hintEl = document.getElementById('cnpj_situacao_hint');
+                    if (hintEl) { hintEl.textContent = ''; hintEl.classList.add('d-none'); }
 
                     if ((clearedSelectors || []).includes('#zip_code')) {
                         selectCityById('');
@@ -1801,7 +2346,7 @@ $canGenerateBoletos = $canViewBoletoHistory
                     showToast(payload.message);
                     if (payload.success) {
                         companyModal.hide();
-                        loadCompanies();
+                        loadCompanies(id ? companiesPagination.page : 1);
                     }
                 })
                 .catch(() => showToast('Não foi possível salvar o contribuinte.'))
@@ -1873,7 +2418,9 @@ $canGenerateBoletos = $canViewBoletoHistory
 
     if (canViewBoletoHistory) {
         contributionsModal = new bootstrap.Modal(document.getElementById('contributionsModal'));
+        contributionHistoryPager = window.SindGTablePager?.init(document.getElementById('contributionsHistoryTable'), {pageSize: 25, compact: true}) || null;
         document.getElementById('contributionFilterYear').addEventListener('change', renderContributionHistory);
+        document.getElementById('contributionFilterType').addEventListener('change', renderContributionHistory);
         document.getElementById('contributionFilterStatus').addEventListener('change', renderContributionHistory);
         document.getElementById('generateBoletoForCompanyButton')?.addEventListener('click', () => {
             if (!currentContributionCompany || !window.SindGBoletoGenerator) {
@@ -1881,6 +2428,20 @@ $canGenerateBoletos = $canViewBoletoHistory
             }
 
             window.SindGBoletoGenerator.open({
+                companyId: currentContributionCompany.id,
+                companyName: currentContributionCompany.razao_social || currentContributionCompany.nome_fantasia || 'contribuinte selecionado',
+                lockCompany: true,
+                onSuccess: () => loadContributionHistoryForCompany(currentContributionCompany),
+            });
+        });
+        document.getElementById('generateGuiasForCompanyButton')?.addEventListener('click', () => {
+            if (!currentContributionCompany || !window.SindGBoletoGenerator) {
+                return;
+            }
+
+            window.SindGBoletoGenerator.open({
+                mode: 'guias',
+                autoRemittance: true,
                 companyId: currentContributionCompany.id,
                 companyName: currentContributionCompany.razao_social || currentContributionCompany.nome_fantasia || 'contribuinte selecionado',
                 lockCompany: true,
@@ -1912,7 +2473,25 @@ $canGenerateBoletos = $canViewBoletoHistory
     }
 
     companyDetailsModal = new bootstrap.Modal(document.getElementById('companyDetailsModal'));
+    let companiesCnpjLookupModal = new bootstrap.Modal(document.getElementById('companiesCnpjLookupModal'));
     initTooltips();
+
+    document.getElementById('companiesCnpjLookupBtn')?.addEventListener('click', () => {
+        const input = document.getElementById('companiesCnpjLookupInput');
+        const body = document.getElementById('companiesCnpjLookupBody');
+        const raw = input?.value || '';
+
+        body.innerHTML = '<div class="text-muted">Consultando...</div>';
+        companiesCnpjLookupModal.show();
+
+        window.SindGCnpjLookup.lookupDetailed(raw)
+            .then((result) => {
+                body.innerHTML = renderCnpjLookup(result);
+            })
+            .catch((error) => {
+                body.innerHTML = `<div class="text-danger">${escapeHtml(error.message || 'Não foi possível consultar este CNPJ.')}</div>`;
+            });
+    });
 
     companiesTableBody.addEventListener('click', (event) => {
             const button = event.target.closest('button[data-action]');
@@ -1957,21 +2536,45 @@ $canGenerateBoletos = $canViewBoletoHistory
             }
 
             if (button.dataset.action === 'delete') {
-                fetch(`/api/contribuintes/?id=${id}`, {method: 'DELETE'})
-                    .then((response) => response.json())
-                    .then((payload) => {
-                        showToast(payload.message);
-                        if (payload.success) {
-                            loadCompanies();
-                        }
-                    })
-                    .catch(() => showToast('Não foi possível excluir o contribuinte.'));
+                const companyName = company?.razao_social ?? `#${id}`;
+                askCreateReference(
+                    'Arquivar contribuinte',
+                    `Tem certeza que deseja arquivar "${companyName}"? O registro será removido da listagem e não poderá ser recuperado facilmente.`,
+                    'Arquivar',
+                    () => {
+                        fetch(`/api/contribuintes/?id=${id}`, {method: 'DELETE'})
+                            .then((response) => response.json())
+                            .then((payload) => {
+                                showToast(payload.message);
+                                if (payload.success) {
+                                    loadCompanies();
+                                }
+                            })
+                            .catch(() => showToast('Não foi possível arquivar o contribuinte.'));
+                    }
+                );
             }
         });
 
     companiesListSearch?.addEventListener('input', () => {
-        renderCompanies();
-        companiesTablePager?.setPage(1);
+        window.clearTimeout(companiesSearchTimer);
+        companiesSearchTimer = window.setTimeout(() => loadCompanies(1), 350);
+    });
+
+    companiesLegacyImportFilter?.addEventListener('change', () => {
+        loadCompanies(1);
+    });
+
+    companiesStatusFilter?.addEventListener('change', () => {
+        loadCompanies(1);
+    });
+
+    companiesQualityFlagFilter?.addEventListener('change', () => {
+        loadCompanies(1);
+    });
+
+    companiesEmailStatusFilter?.addEventListener('change', () => {
+        loadCompanies(1);
     });
 
     function openCompanyFromQuery() {
@@ -1987,9 +2590,21 @@ $canGenerateBoletos = $canViewBoletoHistory
         const company = companies.find((item) => Number(item.id) === id);
         if (company) {
             openCompanyModal(company);
-        } else {
-            showToast('Contribuinte indicado para saneamento não foi encontrado.');
+            return;
         }
+
+        fetch(`/api/contribuintes/?id=${encodeURIComponent(id)}&per_page=1`)
+            .then((response) => response.json())
+            .then((payload) => {
+                const selected = Array.isArray(payload.data) ? payload.data[0] : null;
+                if (payload.success && selected) {
+                    openCompanyModal(selected);
+                    return;
+                }
+
+                showToast('Contribuinte indicado para saneamento não foi encontrado.');
+            })
+            .catch(() => showToast('Não foi possível carregar o contribuinte indicado para saneamento.'));
     }
 
     Promise.all([loadCompanyFormData(), loadCompanies()]).then(openCompanyFromQuery);

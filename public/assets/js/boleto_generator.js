@@ -96,14 +96,19 @@
                                         <input class="form-control" id="batch_due_date" type="date" required>
                                     </div>
                                     <div class="col-12">
-                                        <label class="form-label" for="batch_accountant_id">Escritório</label>
-                                        <select class="form-select" id="batch_accountant_id"></select>
-                                        <div class="form-hint">Ao selecionar um escritório, a geração fica limitada aos contribuintes da carteira dele.</div>
+                                        <label class="form-label" for="batch_accountant_ids">Escritórios</label>
+                                        <div class="d-flex flex-wrap gap-2 mb-2">
+                                            <button type="button" class="btn btn-sm btn-outline-secondary" id="batchAccountantSelectAll">Marcar todos</button>
+                                            <button type="button" class="btn btn-sm btn-outline-secondary" id="batchAccountantExceptOwnWriting">Todos exceto escrita própria</button>
+                                            <button type="button" class="btn btn-sm btn-outline-secondary" id="batchAccountantClear">Limpar</button>
+                                        </div>
+                                        <select class="form-select" id="batch_accountant_ids" multiple></select>
+                                        <div class="form-hint">Deixe vazio para incluir todos os escritórios. Selecione um ou mais para limitar a geração às carteiras escolhidas.</div>
                                     </div>
                                     <div class="col-12">
                                         <label class="form-label" for="batch_company_ids">Contribuintes</label>
                                         <select class="form-select" id="batch_company_ids" multiple></select>
-                                        <div class="form-hint" id="batch_company_hint">Deixe vazio para gerar para todos os contribuintes ativos vinculados ao tipo selecionado. Se um escritório for selecionado, o lote será limitado à carteira dele.</div>
+                                        <div class="form-hint" id="batch_company_hint">Deixe vazio para gerar para todos os contribuintes ativos vinculados ao tipo selecionado. Com escritórios selecionados, o lote fica limitado às carteiras marcadas.</div>
                                     </div>
                                 </div>
                                 <div id="batchConfirmContent" class="d-none"></div>
@@ -158,11 +163,31 @@
             typeSelect.addEventListener('change', refreshExerciseOptions);
         }
 
-        const accountantSelect = document.getElementById('batch_accountant_id');
+        const accountantSelect = document.getElementById('batch_accountant_ids');
         if (accountantSelect && !accountantSelect.dataset.sindgBoletoGeneratorAccountantBound) {
             accountantSelect.dataset.sindgBoletoGeneratorAccountantBound = '1';
             accountantSelect.addEventListener('change', () => refreshCompanyOptions(Boolean(currentOptions.lockCompany && currentOptions.companyId)));
         }
+
+        const bindBatchAccountantShortcut = (id, handler) => {
+            const button = document.getElementById(id);
+            if (button && !button.dataset.sindgBoletoGeneratorBound) {
+                button.dataset.sindgBoletoGeneratorBound = '1';
+                button.addEventListener('click', handler);
+            }
+        };
+        bindBatchAccountantShortcut('batchAccountantSelectAll', () => {
+            setBatchAccountantSelection((formData?.accountants || []).map((item) => Number(item.id || 0)).filter(Boolean));
+        });
+        bindBatchAccountantShortcut('batchAccountantExceptOwnWriting', () => {
+            setBatchAccountantSelection(
+                (formData?.accountants || [])
+                    .filter((item) => !isOwnWritingAccountant(item))
+                    .map((item) => Number(item.id || 0))
+                    .filter(Boolean)
+            );
+        });
+        bindBatchAccountantShortcut('batchAccountantClear', () => setBatchAccountantSelection([]));
 
         modalInstance = bootstrap.Modal.getOrCreateInstance(modal);
         return modal;
@@ -211,13 +236,48 @@
         return (formData?.contribution_type_years || {})[String(typeId || '')] || [];
     }
 
-    function companiesForAccountant(accountantId) {
-        const id = Number(accountantId || 0);
-        if (id <= 0) {
+    function normalizeAccountantName(value) {
+        return String(value || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase();
+    }
+
+    function isOwnWritingAccountant(item) {
+        return /escrita\s*propria/.test(normalizeAccountantName(item?.name));
+    }
+
+    function batchAccountantIdsSelected() {
+        const select = document.getElementById('batch_accountant_ids');
+        return select ? selectedValues(select) : [];
+    }
+
+    function appendAccountantIdsToSearchParams(params, accountantIds) {
+        (accountantIds || []).forEach((id) => params.append('accountant_ids[]', String(id)));
+    }
+
+    function companiesForAccountants(accountantIds) {
+        const ids = (accountantIds || []).map(Number).filter(Boolean);
+        if (ids.length === 0) {
             return formData?.companies || [];
         }
 
-        return (formData?.companies || []).filter((item) => Number(item.accountant_id || 0) === id);
+        const allowed = new Set(ids);
+        return (formData?.companies || []).filter((item) => allowed.has(Number(item.accountant_id || 0)));
+    }
+
+    function setBatchAccountantSelection(accountantIds) {
+        const select = document.getElementById('batch_accountant_ids');
+        if (!select) {
+            return;
+        }
+
+        const selected = new Set((accountantIds || []).map(String));
+        Array.from(select.options).forEach((option) => {
+            option.selected = selected.has(option.value);
+        });
+        window.SindGSearchableSelect?.refreshAll();
+        refreshCompanyOptions(Boolean(currentOptions.lockCompany && currentOptions.companyId));
     }
 
     function refreshExerciseOptions() {
@@ -288,9 +348,8 @@
 
     function refreshCompanyOptions(lockCompany) {
         const select = document.getElementById('batch_company_ids');
-        const accountantId = document.getElementById('batch_accountant_id')?.value || '';
         const selected = lockCompany ? [currentOptions.companyId] : selectedValues(select);
-        fillSelect(select, companiesForAccountant(accountantId), companyLabel, selected);
+        fillSelect(select, companiesForAccountants(batchAccountantIdsSelected()), companyLabel, selected);
         refreshCompanyControl(lockCompany);
     }
 
@@ -385,14 +444,14 @@
                         : 'Nenhum tipo habilitado para gerar boletos.');
                 }
                 fillSelect(document.getElementById('batch_contribution_type_id'), contributionTypes, (item) => `${typeLabel(item)} / ${accountLabel(item)}`);
-                fillSelectWithPlaceholder(document.getElementById('batch_accountant_id'), data.accountants || [], accountantLabel, 'Todos os escritórios');
+                fillSelect(document.getElementById('batch_accountant_ids'), data.accountants || [], accountantLabel);
                 refreshExerciseOptions();
                 refreshCompanyOptions(lockCompany);
                 if (window.SindGSearchableSelect) {
-                    accountantControl = window.SindGSearchableSelect.enhance(document.getElementById('batch_accountant_id'), {
-                        placeholder: 'Buscar escritório',
+                    accountantControl = window.SindGSearchableSelect.enhance(document.getElementById('batch_accountant_ids'), {
+                        placeholder: 'Buscar e marcar escritórios',
                         emptyText: 'Escritório não encontrado.',
-                        allowClear: true,
+                        multiple: true,
                     });
                 }
                 modalInstance.show();
@@ -642,7 +701,7 @@
             contribution_type_id: Number(document.getElementById('batch_contribution_type_id').value),
             exercise_year: Number(document.getElementById('batch_exercise_year').value),
             due_date: document.getElementById('batch_due_date').value,
-            accountant_id: Number(document.getElementById('batch_accountant_id')?.value || 0),
+            accountant_ids: batchAccountantIdsSelected(),
             company_ids: lockCompany ? [Number(currentOptions.companyId)] : selectedValues(select),
             registration_mode: isGuiasMode() ? 'cnab' : 'api',
         };
@@ -665,9 +724,7 @@
             exercise_year: String(payload.exercise_year),
             due_date: String(payload.due_date || ''),
         });
-        if (payload.accountant_id) {
-            diagParams.set('accountant_id', String(payload.accountant_id));
-        }
+        appendAccountantIdsToSearchParams(diagParams, payload.accountant_ids);
 
         fetch(`/api/boletos/generation-diagnostics/?${diagParams.toString()}`)
             .then((r) => r.json())

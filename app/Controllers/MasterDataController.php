@@ -7,6 +7,7 @@ namespace App\Controllers;
 use App\Core\Logger;
 use App\Repositories\MasterDataRepository;
 use App\Security\Permissions;
+use App\Services\CalendarService;
 use OpenApi\Attributes as OA;
 use PDOException;
 use Throwable;
@@ -31,6 +32,7 @@ final class MasterDataController extends Controller
         }
 
         $canManage = $this->hasPermission(Permissions::TENANT_MASTER_DATA_MANAGE, $user);
+        $shiftDueDate = (new CalendarService())->shiftsDueDateToBusinessDay($this->tenantId($user));
 
         $this->render('pages/master_data.php', [
             'title'      => 'Cadastros Base',
@@ -38,6 +40,7 @@ final class MasterDataController extends Controller
             'panel'      => 'tenant',
             'theme'      => 'light',
             'can_manage' => $canManage,
+            'shift_due_date_to_business_day' => $shiftDueDate,
         ]);
     }
 

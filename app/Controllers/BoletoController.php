@@ -37,6 +37,7 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use OpenApi\Attributes as OA;
 use PDO;
+use RuntimeException;
 use Throwable;
 
 final class BoletoController extends Controller
@@ -44,6 +45,7 @@ final class BoletoController extends Controller
     private const DEFAULT_EMAIL_BATCH_LIMIT = 300;
     private const TOOL_PRINT_LIMIT = 100;
     private const TOOL_PRINT_SCAN_LIMIT = 2000;
+    private const SITCS_DELETE_BLOCK_LIMIT = 40;
 
     private const STATUSES = ['open', 'paid', 'partial', 'cancelled', 'voided'];
 
@@ -188,6 +190,9 @@ final class BoletoController extends Controller
                 schema: new OA\Schema(type: 'integer', example: 2024)),
             new OA\Parameter(name: 'accountant_id',        in: 'query', required: false,
                 schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'accountant_ids',       in: 'query', required: false,
+                schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')),
+                description: 'Filtrar por um ou mais escritórios. Substitui accountant_id quando informado.'),
         ],
         responses: [
             new OA\Response(
@@ -238,7 +243,7 @@ final class BoletoController extends Controller
         $typeId = (int) ($_GET['contribution_type_id'] ?? 0);
         $exerciseYear = (int) ($_GET['exercise_year'] ?? 0);
         $dueDateForValidation = trim((string) ($_GET['due_date'] ?? ''));
-        $accountantId = (int) ($_GET['accountant_id'] ?? 0);
+        $accountantIds = $this->resolveAccountantIds($_GET);
         $statusFilter = (string) ($_GET['status'] ?? '');
         if (!in_array($statusFilter, ['generated', 'api_error', 'banking_invalid', 'missing', 'no_rate'], true)) {
             $statusFilter = '';
@@ -264,7 +269,7 @@ final class BoletoController extends Controller
         try {
             $pdo = Database::getInstance()->getConnection();
             $repo = new BoletoGenerationRepository();
-            $companies = $this->companiesForGenerationDiagnostics($tenantId, $typeId, $accountantId);
+            $companies = $this->companiesForGenerationDiagnostics($tenantId, $typeId, $accountantIds);
             $requiresBankingValidation = $registrationMode === 'api'
                 && $this->requiresSicoobPayerValidation($tenantId, $type);
             $account = $this->fetchCnabAccount((int) ($type['bank_account_id'] ?? 0), $tenantId);
@@ -426,7 +431,8 @@ final class BoletoController extends Controller
                         'monthly_interest_percent' => (float) ($type['monthly_interest_percent'] ?? 0),
                     ],
                     'exercise_year' => $exerciseYear,
-                    'accountant_id' => $accountantId,
+                    'accountant_id' => count($accountantIds) === 1 ? $accountantIds[0] : 0,
+                    'accountant_ids' => $accountantIds,
                 ],
                 'meta' => [
                     'pagination' => [
@@ -471,7 +477,9 @@ final class BoletoController extends Controller
                     new OA\Property(property: 'company_ids', type: 'array', items: new OA\Items(type: 'integer'),
                         description: 'IDs dos contribuintes. Vazio = todos os associados ao tipo.'),
                     new OA\Property(property: 'accountant_id', type: 'integer', nullable: true,
-                        description: 'Filtrar por escritório contábil.'),
+                        description: 'Filtrar por um escritório (legado; use accountant_ids para vários).'),
+                    new OA\Property(property: 'accountant_ids', type: 'array', items: new OA\Items(type: 'integer'),
+                        description: 'Filtrar por um ou mais escritórios contábeis. Vazio = todos.'),
                 ]
             )
         ),
@@ -519,7 +527,8 @@ final class BoletoController extends Controller
         $exerciseYear = (int) ($payload['exercise_year'] ?? date('Y'));
         $dueDate = trim((string) ($payload['due_date'] ?? ''));
         $companyIds = $this->normalizeIntList($payload['company_ids'] ?? []);
-        $accountantId = (int) ($payload['accountant_id'] ?? 0);
+        $accountantIds = $this->resolveAccountantIds($payload);
+        $accountantId = count($accountantIds) === 1 ? $accountantIds[0] : 0;
         $registrationMode = in_array(($payload['registration_mode'] ?? ''), ['api', 'cnab'], true)
             ? (string) $payload['registration_mode']
             : 'api';
@@ -547,7 +556,7 @@ final class BoletoController extends Controller
             return;
         }
 
-        $companies = $this->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantId);
+        $companies = $this->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantIds);
 
         if ($companies === []) {
             $this->respond(false, [], 'Nenhum contribuinte ativo e aplicável encontrado para geração.', 422);
@@ -1508,6 +1517,176 @@ final class BoletoController extends Controller
         Logger::write('Boleto removido da plataforma', 'INFO', ['id' => $id, 'tenant_id' => $tenantId] + $new);
 
         $this->respond(true, ['id' => $id], 'Boleto removido da plataforma. O título no banco não foi cancelado.');
+    }
+
+    #[OA\Post(
+        path: '/api/boletos/guias/delete-filtered',
+        operationId: 'boletosGuiasDeleteFiltered',
+        summary: 'Apagar guias Caixa SITCS do filtro',
+        description: 'Prévia ou exclusão física das guias Caixa SITCS do filtro, em todas as páginas. Exige tenant.boletos.manage e tenant.boletos.remittance.',
+        tags: ['Boletos'],
+        security: [['session' => []]],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['mode'],
+                properties: [
+                    new OA\Property(property: 'mode', type: 'string', enum: ['preview', 'execute']),
+                    new OA\Property(property: 'expected_total', type: 'integer', nullable: true),
+                    new OA\Property(property: 'status', type: 'string'),
+                    new OA\Property(property: 'overdue', type: 'string'),
+                    new OA\Property(property: 'exercise_year', type: 'integer'),
+                    new OA\Property(property: 'contribution_type_id', type: 'integer'),
+                    new OA\Property(property: 'billing_batch_id', type: 'integer'),
+                    new OA\Property(property: 'accountant_id', type: 'integer'),
+                    new OA\Property(property: 'company_id', type: 'integer'),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Prévia ou exclusão concluída.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Não autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissão.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'O total do filtro mudou desde a prévia.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Filtro sem escopo, guias bloqueadas ou total ausente.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function deleteFilteredGuias(): void
+    {
+        $user = $this->requireManage(true);
+        if ($user === null) {
+            return;
+        }
+        if (!$this->hasPermission(Permissions::TENANT_BOLETOS_REMITTANCE, $user)) {
+            $this->forbid(true);
+            return;
+        }
+
+        $payload = $this->jsonPayload();
+        $mode = (string) ($payload['mode'] ?? '');
+        if (!in_array($mode, ['preview', 'execute'], true)) {
+            $this->respond(false, [], 'Informe a prévia ou a execução da exclusão.', 422);
+            return;
+        }
+
+        $status = (string) ($payload['status'] ?? '');
+        if ($status !== '' && !in_array($status, self::STATUSES, true)) {
+            $this->respond(false, [], 'Status de filtro inválido.', 422);
+            return;
+        }
+
+        $filters = $this->guiasDeleteFilters($payload);
+        $repository = new BoletoListRepository();
+        if (!$repository->sitcsGuiasDeleteScopeValid($filters)) {
+            $this->respond(false, [], 'Informe ao menos um filtro de exercício, tipo, lote, escritório ou contribuinte. Status ou vencida, sozinhos, não delimitam a exclusão.', 422);
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $pdo = Database::getInstance()->getConnection();
+
+        if ($mode === 'preview') {
+            try {
+                $analysis = $this->analyzeSitcsGuiasDelete($pdo, $repository, $tenantId, $filters, false);
+            } catch (Throwable $exception) {
+                Logger::write('Erro ao consultar guias SITCS do filtro', 'ERROR', [
+                    'tenant_id' => $tenantId,
+                    'filters' => $filters,
+                    'error' => $exception->getMessage(),
+                ]);
+                $this->respond(false, [], 'Não foi possível consultar as guias do filtro.', 500);
+                return;
+            }
+
+            $this->respond(true, $this->sitcsGuiasDeletePublicData($analysis), $this->sitcsGuiasDeletePreviewMessage($analysis));
+            return;
+        }
+
+        $expectedTotal = $this->guiasDeleteExpectedTotal($payload['expected_total'] ?? null);
+        if ($expectedTotal === null) {
+            $this->respond(false, [], 'A execução exige o total conferido na prévia.', 422);
+            return;
+        }
+
+        if ($pdo->inTransaction()) {
+            $this->respond(false, [], 'Não foi possível apagar as guias do filtro.', 500);
+            return;
+        }
+
+        $unlinkedPaths = [];
+        try {
+            $pdo->beginTransaction();
+            $analysis = $this->analyzeSitcsGuiasDelete($pdo, $repository, $tenantId, $filters, true);
+            if ($analysis['total'] !== $expectedTotal) {
+                $pdo->rollBack();
+                $this->respond(false, [
+                    'total' => $analysis['total'],
+                    'expected_total' => $expectedTotal,
+                ], 'O total do filtro mudou desde a prévia. Consulte de novo antes de apagar.', 409);
+                return;
+            }
+            if ($analysis['blocked'] || $analysis['total'] === 0) {
+                $pdo->rollBack();
+                $message = $analysis['total'] === 0
+                    ? 'Nenhuma guia Caixa SITCS no filtro. Nada foi apagado.'
+                    : 'Há guias bloqueadas no filtro. Nada foi apagado.';
+                $this->respond(false, $this->sitcsGuiasDeletePublicData($analysis), $message, 422);
+                return;
+            }
+
+            $result = $this->hardDeleteSitcsGuias($pdo, $repository, $tenantId, $analysis, $unlinkedPaths);
+            $pdo->commit();
+        } catch (InvalidArgumentException $exception) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            Logger::write('Exclusão de guias SITCS recusada', 'WARN', [
+                'tenant_id' => $tenantId,
+                'filters' => $filters,
+                'error' => $exception->getMessage(),
+                'unlinked_before_rollback' => $unlinkedPaths,
+            ]);
+            $this->respond(false, [], $exception->getMessage() . ' Nada foi apagado.', 422);
+            return;
+        } catch (Throwable $exception) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            Logger::write('Erro ao apagar guias SITCS do filtro', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'filters' => $filters,
+                'error' => $exception->getMessage(),
+                'unlinked_before_rollback' => $unlinkedPaths,
+            ]);
+            $this->respond(false, [], 'Não foi possível apagar as guias do filtro. Nada foi confirmado.', 500);
+            return;
+        }
+
+        $deleted = (int) $result['deleted'];
+        $auditPayload = [
+            'filters' => $filters,
+            'quantity' => $deleted,
+            'boleto_ids' => $result['boleto_ids'],
+            'remittance_ids' => array_map(static fn (array $file): int => (int) $file['id'], $result['remittances_removed']),
+            'remittance_filenames' => array_map(static fn (array $file): string => (string) $file['filename'], $result['remittances_removed']),
+            'deleted_paths' => $result['deleted_paths'],
+            'missing_paths' => $result['missing_paths'],
+            'billing_batch_ids' => $result['batch_ids'],
+        ];
+        $this->auditLog('GUIAS_SITCS_FILTER_HARD_DELETED', 'boletos', null, [], $auditPayload, $tenantId);
+        Logger::write('Guias SITCS do filtro apagadas', 'INFO', ['tenant_id' => $tenantId] + $auditPayload);
+
+        $this->respond(true, [
+            'deleted' => $deleted,
+            'remittances_removed' => $result['remittances_removed'],
+        ], $deleted === 1
+            ? '1 guia apagada. A remessa local foi desfeita e a faixa foi liberada. Título já transmitido no SITCS não foi cancelado.'
+            : $deleted . ' guias apagadas. A remessa local foi desfeita e a faixa foi liberada. Título já transmitido no SITCS não foi cancelado.');
     }
 
     #[OA\Get(
@@ -6292,14 +6471,36 @@ final class BoletoController extends Controller
         return (int) $statement->fetchColumn();
     }
 
-    private function companiesForGeneration(int $tenantId, int $contributionTypeId, array $companyIds, int $accountantId = 0): array
+    /**
+     * @param array<int, int> $accountantIds
+     */
+    private function companiesForGeneration(int $tenantId, int $contributionTypeId, array $companyIds, array $accountantIds = []): array
     {
-        return (new BoletoGenerationRepository())->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantId);
+        return (new BoletoGenerationRepository())->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantIds);
     }
 
-    private function companiesForGenerationDiagnostics(int $tenantId, int $contributionTypeId, int $accountantId = 0): array
+    /**
+     * @param array<int, int> $accountantIds
+     */
+    private function companiesForGenerationDiagnostics(int $tenantId, int $contributionTypeId, array $accountantIds = []): array
     {
-        return (new BoletoGenerationRepository())->companiesForDiagnostics($tenantId, $contributionTypeId, $accountantId);
+        return (new BoletoGenerationRepository())->companiesForDiagnostics($tenantId, $contributionTypeId, $accountantIds);
+    }
+
+    /**
+     * @param array<string, mixed> $source
+     * @return array<int, int>
+     */
+    private function resolveAccountantIds(array $source): array
+    {
+        $ids = $this->normalizeIntList($source['accountant_ids'] ?? []);
+        if ($ids !== []) {
+            return $ids;
+        }
+
+        $single = (int) ($source['accountant_id'] ?? 0);
+
+        return $single > 0 ? [$single] : [];
     }
 
     /**
@@ -7243,6 +7444,14 @@ final class BoletoController extends Controller
             return;
         }
 
+        $cityId = (int) ($boleto['city_id'] ?? 0);
+        $effectiveDueDate = $this->effectiveDueDate(
+            new CalendarService(),
+            $newDueDate,
+            $cityId > 0 ? $cityId : null,
+            $tenantId
+        );
+
         $account = $this->fetchCnabAccount((int) $boleto['bank_account_id'], $tenantId);
         if ($account === null) {
             $this->respond(false, [], 'Conta bancária não encontrada.', 404);
@@ -7251,20 +7460,23 @@ final class BoletoController extends Controller
 
         try {
             $provider = ProviderFactory::for($account);
-            $provider->alterarVencimento($account, $nossoNumero, $newDueDate);
+            $provider->alterarVencimento($account, $nossoNumero, $effectiveDueDate);
 
             Database::getInstance()->getConnection()->prepare(
                 'UPDATE boletos SET due_date = :due_date
                  WHERE id = :id AND tenant_id = :tenant_id AND status = "open"'
-            )->execute(['due_date' => $newDueDate, 'id' => $id, 'tenant_id' => $tenantId]);
+            )->execute(['due_date' => $effectiveDueDate, 'id' => $id, 'tenant_id' => $tenantId]);
 
             $this->auditLog('API_UPDATE_DUE_DATE', 'boletos', $id,
                 ['due_date' => $boleto['due_date']],
-                ['due_date' => $newDueDate, 'nosso_numero' => $nossoNumero],
+                ['due_date' => $effectiveDueDate, 'nosso_numero' => $nossoNumero],
                 $tenantId
             );
 
-            $this->respond(true, ['new_due_date' => $newDueDate], 'Vencimento atualizado com sucesso via API bancária.');
+            $message = $effectiveDueDate === $newDueDate
+                ? 'Vencimento atualizado com sucesso via API bancária.'
+                : 'Vencimento prorrogado para o próximo dia útil e atualizado via API bancária.';
+            $this->respond(true, ['new_due_date' => $effectiveDueDate], $message);
         } catch (BankingApiException $e) {
             Logger::write('updateDueDate: erro bancário', 'WARN', [
                 'boleto_id' => $id,
@@ -7380,6 +7592,411 @@ final class BoletoController extends Controller
         ]);
 
         $this->renderSecondCopyHtml($data, []);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array{status:string, overdue:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, billing_batch_id:int, created_date:string, bank_febraban:string, include_caixa:bool}
+     */
+    private function guiasDeleteFilters(array $payload): array
+    {
+        $status = (string) ($payload['status'] ?? '');
+        $createdDate = (string) ($payload['created_date'] ?? '');
+        $overdue = $payload['overdue'] ?? false;
+
+        return [
+            'status' => in_array($status, self::STATUSES, true) ? $status : '',
+            'overdue' => $overdue === true || $overdue === 1 || $overdue === '1',
+            'exercise_year' => (int) ($payload['exercise_year'] ?? 0),
+            'contribution_type_id' => (int) ($payload['contribution_type_id'] ?? 0),
+            'company_id' => (int) ($payload['company_id'] ?? 0),
+            'accountant_id' => (int) ($payload['accountant_id'] ?? 0),
+            'billing_batch_id' => (int) ($payload['billing_batch_id'] ?? 0),
+            'created_date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $createdDate) === 1 ? $createdDate : '',
+            'bank_febraban' => '104',
+            'include_caixa' => false,
+        ];
+    }
+
+    private function guiasDeleteExpectedTotal(mixed $value): ?int
+    {
+        if (is_int($value) && $value >= 0) {
+            return $value;
+        }
+        if (is_string($value) && preg_match('/^\d+$/', $value) === 1) {
+            return (int) $value;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
+    private function analyzeSitcsGuiasDelete(
+        PDO $pdo,
+        BoletoListRepository $repository,
+        int $tenantId,
+        array $filters,
+        bool $forUpdate
+    ): array {
+        $rows = $repository->sitcsGuiasDeleteRows($pdo, $tenantId, $filters, $forUpdate);
+        $names = [];
+        $boletoIds = [];
+        $batchIds = [];
+        $idsByReason = [];
+
+        foreach ($rows as $row) {
+            $id = (int) $row['id'];
+            $boletoIds[] = $id;
+            $name = trim((string) ($row['razao_social'] ?? ''));
+            $names[$id] = $name !== '' ? $name : 'Contribuinte';
+            $batchId = (int) ($row['billing_batch_id'] ?? 0);
+            if ($batchId > 0) {
+                $batchIds[$batchId] = $batchId;
+            }
+
+            $amountPaid = (float) ($row['amount_paid'] ?? 0);
+            $paymentSource = trim((string) ($row['payment_source'] ?? ''));
+            if (
+                in_array((string) $row['status'], ['paid', 'partial'], true)
+                || $amountPaid > 0
+                || $paymentSource !== ''
+            ) {
+                $this->addSitcsDeleteBlock($idsByReason, 'Guia paga, parcial ou com pagamento registrado', $id);
+            }
+            if (trim((string) ($row['nosso_numero'] ?? '')) !== '') {
+                $this->addSitcsDeleteBlock($idsByReason, 'Nosso número preenchido', $id);
+            }
+            if ((string) ($row['category'] ?? '') === 'patronal') {
+                $this->addSitcsDeleteBlock($idsByReason, 'Contribuição patronal', $id);
+            }
+            $method = (string) ($row['bank_registration_method'] ?? '');
+            if ($method !== '' && $method !== 'caixa_sitcs') {
+                $this->addSitcsDeleteBlock($idsByReason, 'Registro por API bancária', $id);
+            }
+        }
+
+        foreach ([
+            ['cnab_return_items', 'boleto_id', 'Retorno ou confirmação SITCS vinculado'],
+            ['cnab_return_items', 'resolved_boleto_id', 'Retorno ou confirmação SITCS vinculado'],
+            ['cnab_instruction_items', 'boleto_id', 'Instrução bancária vinculada'],
+            ['bank_reconciliation_items', 'boleto_id', 'Conciliação bancária vinculada'],
+            ['api_retry_queue', 'boleto_id', 'Registro por API bancária'],
+            ['bank_api_logs', 'boleto_id', 'Registro por API bancária'],
+        ] as [$table, $column, $reason]) {
+            foreach ($repository->relatedBoletoIds($pdo, $table, $column, $tenantId, $boletoIds) as $id) {
+                if (isset($names[$id])) {
+                    $this->addSitcsDeleteBlock($idsByReason, $reason, $id);
+                }
+            }
+        }
+
+        $remittances = $this->sitcsRemittancesForDelete($pdo, $repository, $tenantId, $boletoIds, $names, $idsByReason, $forUpdate);
+        $blocks = $this->sitcsDeleteBlockGroups($names, $idsByReason);
+        $truncated = count($blocks) > self::SITCS_DELETE_BLOCK_LIMIT;
+        if ($truncated) {
+            $blocks = array_slice($blocks, 0, self::SITCS_DELETE_BLOCK_LIMIT);
+        }
+        $blockedIds = [];
+        foreach ($idsByReason as $ids) {
+            foreach ($ids as $id) {
+                $blockedIds[$id] = $id;
+            }
+        }
+        $blocked = $blockedIds !== [];
+
+        return [
+            'total' => count($boletoIds),
+            'boleto_ids' => $boletoIds,
+            'batch_ids' => array_values($batchIds),
+            'blocked' => $blocked,
+            'blocked_count' => count($blockedIds),
+            'can_confirm' => !$blocked && $boletoIds !== [],
+            'blocks' => $blocks,
+            'blocks_truncated' => $truncated,
+            'filters' => [
+                'status' => (string) $filters['status'],
+                'overdue' => (bool) $filters['overdue'],
+                'exercise_year' => (int) $filters['exercise_year'],
+                'contribution_type_id' => (int) $filters['contribution_type_id'],
+                'billing_batch_id' => (int) $filters['billing_batch_id'],
+                'accountant_id' => (int) $filters['accountant_id'],
+                'company_id' => (int) $filters['company_id'],
+                'bank_febraban' => '104',
+            ],
+            'remittances' => $blocked ? [] : $remittances,
+        ];
+    }
+
+    /**
+     * @param array<string, array<int, int>> $idsByReason
+     */
+    private function addSitcsDeleteBlock(array &$idsByReason, string $reason, int $id): void
+    {
+        $idsByReason[$reason][$id] = $id;
+    }
+
+    /**
+     * @param array<int, int> $boletoIds
+     * @param array<int, string> $names
+     * @param array<string, array<int, int>> $idsByReason
+     * @return array<int, array{id:int, filename:string, storage_path:string}>
+     */
+    private function sitcsRemittancesForDelete(
+        PDO $pdo,
+        BoletoListRepository $repository,
+        int $tenantId,
+        array $boletoIds,
+        array $names,
+        array &$idsByReason,
+        bool $forUpdate
+    ): array {
+        $links = $repository->remittanceLinksForBoletos($pdo, $tenantId, $boletoIds);
+        $fileIds = array_values(array_unique(array_map(
+            static fn (array $row): int => (int) $row['remittance_file_id'],
+            $links
+        )));
+        if ($fileIds === []) {
+            return [];
+        }
+
+        sort($fileIds);
+        if ($forUpdate) {
+            $repository->lockSitcsRemittanceRows($pdo, 'cnab_remittance_files', $tenantId, $fileIds);
+            $repository->lockSitcsRemittanceRows($pdo, 'cnab_remittance_items', $tenantId, $fileIds);
+        }
+
+        $set = array_fill_keys($boletoIds, true);
+        $outsideByFile = [];
+        $insideByFile = [];
+        foreach ($repository->remittanceLinksForFiles($pdo, $tenantId, $fileIds) as $link) {
+            $fileId = (int) $link['remittance_file_id'];
+            $boletoId = (int) $link['boleto_id'];
+            if (isset($set[$boletoId])) {
+                $insideByFile[$fileId][$boletoId] = $boletoId;
+            } else {
+                $outsideByFile[$fileId] = true;
+            }
+        }
+
+        $files = [];
+        foreach ($repository->remittanceFilesByIds($pdo, $tenantId, $fileIds) as $file) {
+            $files[(int) $file['id']] = $file;
+        }
+
+        $removable = [];
+        foreach ($fileIds as $fileId) {
+            $file = $files[$fileId] ?? null;
+            if ($file === null) {
+                throw new RuntimeException('Remessa da guia não foi encontrada.');
+            }
+            $filename = (string) $file['filename'];
+            if (!empty($outsideByFile[$fileId])) {
+                $reason = 'Remessa compartilhada com guia fora do filtro (' . $filename . ')';
+                foreach ($insideByFile[$fileId] ?? [] as $boletoId) {
+                    $this->addSitcsDeleteBlock($idsByReason, $reason, $boletoId);
+                }
+                continue;
+            }
+            if (($insideByFile[$fileId] ?? []) === []) {
+                continue;
+            }
+            $removable[] = [
+                'id' => $fileId,
+                'filename' => $filename,
+                'storage_path' => (string) $file['storage_path'],
+            ];
+        }
+
+        usort($removable, static fn (array $a, array $b): int => strcmp($a['filename'], $b['filename']));
+
+        return $removable;
+    }
+
+    /**
+     * @param array<int, string> $names
+     * @param array<string, array<int, int>> $idsByReason
+     * @return array<int, array{company:string, reason:string, count:int}>
+     */
+    private function sitcsDeleteBlockGroups(array $names, array $idsByReason): array
+    {
+        $groups = [];
+        foreach ($idsByReason as $reason => $ids) {
+            $counts = [];
+            foreach ($ids as $id) {
+                $company = $names[$id] ?? 'Contribuinte';
+                $counts[$company] = ($counts[$company] ?? 0) + 1;
+            }
+            foreach ($counts as $company => $count) {
+                $groups[] = [
+                    'company' => $company,
+                    'reason' => $reason,
+                    'count' => $count,
+                ];
+            }
+        }
+
+        usort($groups, static function (array $left, array $right): int {
+            $company = strcmp($left['company'], $right['company']);
+
+            return $company !== 0 ? $company : strcmp($left['reason'], $right['reason']);
+        });
+
+        return $groups;
+    }
+
+    /**
+     * @param array<string, mixed> $analysis
+     * @return array<string, mixed>
+     */
+    private function sitcsGuiasDeletePublicData(array $analysis): array
+    {
+        return [
+            'total' => $analysis['total'],
+            'blocked' => $analysis['blocked'],
+            'can_confirm' => $analysis['can_confirm'],
+            'blocked_count' => $analysis['blocked_count'],
+            'blocks' => $analysis['blocks'],
+            'blocks_truncated' => $analysis['blocks_truncated'],
+            'filters' => $analysis['filters'],
+            'remittances' => array_map(static fn (array $file): array => [
+                'id' => (int) $file['id'],
+                'filename' => (string) $file['filename'],
+            ], $analysis['remittances']),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $analysis
+     */
+    private function sitcsGuiasDeletePreviewMessage(array $analysis): string
+    {
+        $total = (int) $analysis['total'];
+        if ($total === 0) {
+            return 'Nenhuma guia Caixa SITCS encontrada no filtro.';
+        }
+        if ($analysis['blocked']) {
+            return 'Há guias bloqueadas no filtro. A exclusão não pode continuar.';
+        }
+
+        return $total === 1
+            ? '1 guia será apagada, em todas as páginas do filtro.'
+            : $total . ' guias serão apagadas, em todas as páginas do filtro.';
+    }
+
+    /**
+     * @param array<string, mixed> $analysis
+     * @param array<int, string> $unlinkedPaths
+     * @return array{deleted:int, boleto_ids:array<int, int>, batch_ids:array<int, int>, remittances_removed:array<int, array{id:int, filename:string}>, deleted_paths:array<int, string>, missing_paths:array<int, string>}
+     */
+    private function hardDeleteSitcsGuias(
+        PDO $pdo,
+        BoletoListRepository $repository,
+        int $tenantId,
+        array $analysis,
+        array &$unlinkedPaths
+    ): array {
+        $ids = $analysis['boleto_ids'];
+        $files = [];
+        foreach ($analysis['remittances'] as $file) {
+            $files[] = [
+                'id' => (int) $file['id'],
+                'filename' => (string) $file['filename'],
+                'storage_path' => (string) $file['storage_path'],
+                'absolute_path' => $this->sitcsRemittanceAbsolutePath((string) $file['storage_path']),
+            ];
+        }
+
+        $repository->deleteRowsForSitcsGuias($pdo, 'cnab_remittance_items', $tenantId, $ids);
+        foreach ($files as $file) {
+            if ($repository->remittanceFileItemCount($pdo, $tenantId, $file['id']) !== 0) {
+                throw new RuntimeException('A remessa ainda tem guia fora do filtro.');
+            }
+        }
+
+        $removed = [];
+        $deletedPaths = [];
+        $missingPaths = [];
+        foreach ($files as $file) {
+            $existed = is_file($file['absolute_path']);
+            $this->deleteWrittenFile($file['absolute_path']);
+            if ($existed) {
+                if (is_file($file['absolute_path'])) {
+                    throw new RuntimeException('Não foi possível apagar o arquivo de remessa.');
+                }
+                $unlinkedPaths[] = $file['storage_path'];
+                $deletedPaths[] = $file['storage_path'];
+            } else {
+                $missingPaths[] = $file['storage_path'];
+            }
+            if ($repository->deleteRemittanceFile($pdo, $tenantId, $file['id']) !== 1) {
+                throw new RuntimeException('Não foi possível apagar o registro da remessa.');
+            }
+            $removed[] = [
+                'id' => $file['id'],
+                'filename' => $file['filename'],
+            ];
+        }
+
+        $repository->deleteRowsForSitcsGuias($pdo, 'boleto_public_tokens', $tenantId, $ids);
+        $deleted = $repository->deleteRowsForSitcsGuias($pdo, 'boletos', $tenantId, $ids);
+        if ($deleted !== count($ids)) {
+            throw new RuntimeException('A quantidade de guias apagadas não confere.');
+        }
+
+        foreach ($analysis['batch_ids'] as $batchId) {
+            if (!$repository->recalculateBillingBatchTotals($pdo, $tenantId, (int) $batchId)) {
+                throw new RuntimeException('Não foi possível recalcular o lote interno.');
+            }
+        }
+
+        return [
+            'deleted' => $deleted,
+            'boleto_ids' => $ids,
+            'batch_ids' => $analysis['batch_ids'],
+            'remittances_removed' => $removed,
+            'deleted_paths' => $deletedPaths,
+            'missing_paths' => $missingPaths,
+        ];
+    }
+
+    private function sitcsRemittanceAbsolutePath(string $storagePath): string
+    {
+        $normalized = str_replace('\\', '/', trim($storagePath));
+        if (
+            $normalized === ''
+            || str_contains($normalized, "\0")
+            || str_contains($normalized, '..')
+            || str_starts_with($normalized, '/')
+            || !str_starts_with($normalized, 'storage/cnab/remessas/')
+        ) {
+            throw new InvalidArgumentException('Caminho de remessa inválido.');
+        }
+
+        $absolute = BASE_PATH . '/' . $normalized;
+        $root = BASE_PATH . '/storage/cnab/remessas';
+        $rootReal = realpath($root);
+        if (is_file($absolute)) {
+            $real = realpath($absolute);
+            if (
+                $real === false
+                || $rootReal === false
+                || !str_starts_with($real, $rootReal . DIRECTORY_SEPARATOR)
+            ) {
+                throw new InvalidArgumentException('Caminho de remessa inválido.');
+            }
+
+            return $real;
+        }
+
+        $parent = realpath(dirname($absolute));
+        if ($parent !== false && $rootReal !== false && !str_starts_with($parent, $rootReal)) {
+            throw new InvalidArgumentException('Caminho de remessa inválido.');
+        }
+
+        return $absolute;
     }
 
     private function generatePublicToken(int $tenantId, int $boletoId): string

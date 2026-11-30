@@ -1649,6 +1649,16 @@ final class ShzAdminController extends Controller
             ? $payload['contribution_type_ids']
             : []
         )));
+        $currentExerciseYearProvided = array_key_exists('current_exercise_year', $payload);
+        $currentExerciseYear = null;
+        if ($currentExerciseYearProvided) {
+            $parsedExerciseYear = PublicBoletoPortalRepository::parseCurrentExerciseYear($payload['current_exercise_year']);
+            if (!$parsedExerciseYear['valid']) {
+                $this->respond(false, [], $parsedExerciseYear['message'], 422);
+                return;
+            }
+            $currentExerciseYear = $parsedExerciseYear['year'];
+        }
 
         try {
             $old = [
@@ -1659,7 +1669,12 @@ final class ShzAdminController extends Controller
                 )),
             ];
 
-            $this->publicBoletoPortalRepository()->saveSettings($tenantId, $enabled, $captchaEnabled, $privacyLinkEnabled, $typeIds, $antiBotProvider, $antiBotProviderId);
+            if (!$currentExerciseYearProvided) {
+                $existingYear = $old['settings']['current_exercise_year'] ?? null;
+                $currentExerciseYear = is_int($existingYear) ? $existingYear : null;
+            }
+
+            $this->publicBoletoPortalRepository()->saveSettings($tenantId, $enabled, $captchaEnabled, $privacyLinkEnabled, $typeIds, $antiBotProvider, $antiBotProviderId, $currentExerciseYear);
 
             $this->auditLog('UPDATE_PUBLIC_BOLETO_PORTAL', 'tenant_public_boleto_portal_settings', $tenantId, $old, [
                 'enabled' => $enabled ? 1 : 0,
@@ -1668,6 +1683,7 @@ final class ShzAdminController extends Controller
                 'anti_bot_provider_id' => $antiBotProviderId,
                 'privacy_link_enabled' => $privacyLinkEnabled ? 1 : 0,
                 'contribution_type_ids' => $typeIds,
+                'current_exercise_year' => $currentExerciseYear,
             ], $tenantId);
 
             $this->respond(true, [], 'Portal público de boletos atualizado.');
@@ -1676,7 +1692,10 @@ final class ShzAdminController extends Controller
                 'tenant_id' => $tenantId,
                 'error' => $exception->getMessage(),
             ], 'shz');
-            $this->respond(false, [], 'Não foi possível salvar a configuração do portal público.', 500);
+            $message = str_contains($exception->getMessage(), '137_public_boleto_portal_current_exercise_year')
+                ? 'Aplique a migration do exercício vigente antes de salvar este campo.'
+                : 'Não foi possível salvar a configuração do portal público.';
+            $this->respond(false, [], $message, 500);
         }
     }
 

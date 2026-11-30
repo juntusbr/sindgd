@@ -348,6 +348,11 @@ $canResetTenantUserPassword = (bool) ($can_reset_tenant_user_password ?? false);
                                     <button class="btn btn-sm btn-outline-primary" type="button" id="copyPublicPortalLinkButton">Copiar link</button>
                                 </div>
                             </div>
+                            <div class="col-md-3">
+                                <label class="form-label" for="publicPortalCurrentExerciseYear">Exercício vigente</label>
+                                <input class="form-control" id="publicPortalCurrentExerciseYear" type="number" inputmode="numeric" min="1990" max="2100" step="1" placeholder="Ex.: 2026">
+                                <div class="form-hint">Preenchido, o portal lista somente este ano. Em branco, mantém todos os exercícios.</div>
+                            </div>
                         </div>
                         <div class="table-responsive">
                             <table class="table table-vcenter">
@@ -1375,6 +1380,7 @@ $canResetTenantUserPassword = (bool) ($can_reset_tenant_user_password ?? false);
                 document.getElementById('publicPortalEnabled').checked = Number(settings.enabled || 0) === 1;
                 renderPublicPortalAntiBotOptions(antiBotProviders, settings);
                 document.getElementById('publicPortalPrivacyLinkEnabled').checked = Number(settings.privacy_link_enabled || 0) === 1;
+                document.getElementById('publicPortalCurrentExerciseYear').value = settings.current_exercise_year ? String(settings.current_exercise_year) : '';
 
                 const link = document.getElementById('publicPortalLink');
                 link.href = data.portal_url || data.pretty_portal_url || '#';
@@ -1406,6 +1412,13 @@ $canResetTenantUserPassword = (bool) ($can_reset_tenant_user_password ?? false);
             .map((checkbox) => Number(checkbox.value || 0))
             .filter((id) => id > 0);
         const antiBotValue = document.getElementById('publicPortalAntiBotProvider').value;
+        const currentExerciseYear = document.getElementById('publicPortalCurrentExerciseYear').value.trim();
+        if (currentExerciseYear !== '' && (!/^\d{4}$/.test(currentExerciseYear) || Number(currentExerciseYear) < 1990 || Number(currentExerciseYear) > 2100)) {
+            showToast('Informe um exercício vigente entre 1990 e 2100, ou deixe em branco para listar todos os anos.');
+            button.classList.remove('btn-loading');
+            button.disabled = false;
+            return;
+        }
 
         fetch(`/admin/shz/api/sindicato/public-boleto-portal/?id=${tenantId}`, {
             method: 'POST',
@@ -1416,6 +1429,7 @@ $canResetTenantUserPassword = (bool) ($can_reset_tenant_user_password ?? false);
                 anti_bot_provider_id: antiBotValue.startsWith('provider:') ? Number(antiBotValue.replace('provider:', '')) : null,
                 privacy_link_enabled: document.getElementById('publicPortalPrivacyLinkEnabled').checked,
                 contribution_type_ids: contributionTypeIds,
+                current_exercise_year: currentExerciseYear,
             }),
         })
             .then((response) => response.json())

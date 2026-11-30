@@ -53,7 +53,8 @@ final class BoletoListRepository
                     boletos.pix_location_id, boletos.pix_status, boletos.pix_paid_at,
                     boletos.pix_end_to_end_id,
                     boletos.status, boletos.created_at,
-                    companies.razao_social, companies.cnpj, companies.email_1, companies.email_2, companies.email_3,
+                    companies.razao_social, companies.cnpj, companies.capital_social,
+                    companies.email_1, companies.email_2, companies.email_3,
                     COALESCE(
                         (SELECT ac.email FROM accountant_contacts ac
                          WHERE ac.accountant_id = companies.id_contador
@@ -186,5 +187,317 @@ final class BoletoListRepository
         }
 
         return [$fromSql, $params];
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{0:string, 1:array<string, int|string>}
+     */
+    public function filterFromSql(int $tenantId, array $filters): array
+    {
+        return $this->listBaseSql($tenantId, $this->normalizeListFilters($filters));
+    }
+
+    /**
+     * Status ou vencida, sozinhos, não delimitam a exclusão das guias.
+     *
+     * @param array<string, mixed> $filters
+     */
+    public function sitcsGuiasDeleteScopeValid(array $filters): bool
+    {
+        return (int) ($filters['exercise_year'] ?? 0) > 0
+            || (int) ($filters['contribution_type_id'] ?? 0) > 0
+            || (int) ($filters['billing_batch_id'] ?? 0) > 0
+            || (int) ($filters['accountant_id'] ?? 0) > 0
+            || (int) ($filters['company_id'] ?? 0) > 0;
+    }
+
+    /**
+     * Mesmo WHERE da listagem, restrito a guias Caixa SITCS que não são patronais.
+     *
+     * @param array<string, mixed> $filters
+     * @return array{0:string, 1:array<string, int|string>}
+     */
+    public function sitcsGuiasDeleteFromSql(int $tenantId, array $filters): array
+    {
+        $filters['bank_febraban'] = '104';
+        $filters['include_caixa'] = false;
+        [$fromSql, $params] = $this->listBaseSql($tenantId, $this->normalizeListFilters($filters));
+        $fromSql .= ' AND bank_accounts.caixa_sitcs_enabled = 1'
+            . ' AND (boletos.bank_registration_method IS NULL OR boletos.bank_registration_method = "caixa_sitcs")'
+            . ' AND (contribution_types.category IS NULL OR contribution_types.category <> "patronal")';
+
+        return [$fromSql, $params];
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     * @return array<int, array<string, mixed>>
+     */
+    public function sitcsGuiasDeleteRows(PDO $pdo, int $tenantId, array $filters, bool $forUpdate): array
+    {
+        [$fromSql, $params] = $this->sitcsGuiasDeleteFromSql($tenantId, $filters);
+        $sql = 'SELECT boletos.id, boletos.company_id, boletos.billing_batch_id,
+                    boletos.status, boletos.amount_paid, boletos.payment_source,
+                    boletos.nosso_numero, boletos.bank_registration_method,
+                    companies.razao_social, contribution_types.category'
+            . $fromSql
+            . ' ORDER BY boletos.id ASC';
+        if ($forUpdate) {
+            $sql .= ' FOR UPDATE';
+        }
+
+        $statement = $pdo->prepare($sql);
+        $statement->execute($params);
+
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * @param array<int, int> $boletoIds
+     * @return array<int, int>
+     */
+    public function relatedBoletoIds(PDO $pdo, string $table, string $column, int $tenantId, array $boletoIds): array
+    {
+        $allowed = [
+            'cnab_return_items' => ['boleto_id', 'resolved_boleto_id'],
+            'cnab_instruction_items' => ['boleto_id'],
+            'bank_reconciliation_items' => ['boleto_id'],
+            'api_retry_queue' => ['boleto_id'],
+            'bank_api_logs' => ['boleto_id'],
+        ];
+        if (!isset($allowed[$table]) || !in_array($column, $allowed[$table], true)) {
+            throw new \InvalidArgumentException('Vínculo de bloqueio inválido.');
+        }
+
+        $found = [];
+        foreach ($this->idChunks($boletoIds) as $chunk) {
+            [$holders, $params] = $this->idParams($chunk);
+            $sql = 'SELECT DISTINCT ' . $column . ' AS boleto_id FROM ' . $table
+                . ' WHERE tenant_id = :tenant_id AND ' . $column . ' IN (' . implode(', ', $holders) . ')';
+            $statement = $pdo->prepare($sql);
+            $statement->execute($params + ['tenant_id' => $tenantId]);
+            foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $id) {
+                $id = (int) $id;
+                if ($id > 0) {
+                    $found[$id] = $id;
+                }
+            }
+        }
+
+        return array_values($found);
+    }
+
+    /**
+     * @param array<int, int> $boletoIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function remittanceLinksForBoletos(PDO $pdo, int $tenantId, array $boletoIds): array
+    {
+        return $this->fetchByIds(
+            $pdo,
+            'SELECT remittance_file_id, boleto_id FROM cnab_remittance_items WHERE tenant_id = :tenant_id AND boleto_id IN (',
+            $tenantId,
+            $boletoIds
+        );
+    }
+
+    /**
+     * @param array<int, int> $fileIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function remittanceLinksForFiles(PDO $pdo, int $tenantId, array $fileIds): array
+    {
+        return $this->fetchByIds(
+            $pdo,
+            'SELECT remittance_file_id, boleto_id FROM cnab_remittance_items WHERE tenant_id = :tenant_id AND remittance_file_id IN (',
+            $tenantId,
+            $fileIds
+        );
+    }
+
+    /**
+     * @param array<int, int> $fileIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function remittanceFilesByIds(PDO $pdo, int $tenantId, array $fileIds): array
+    {
+        return $this->fetchByIds(
+            $pdo,
+            'SELECT id, filename, storage_path FROM cnab_remittance_files WHERE tenant_id = :tenant_id AND id IN (',
+            $tenantId,
+            $fileIds
+        );
+    }
+
+    /**
+     * @param array<int, int> $ids
+     */
+    public function lockSitcsRemittanceRows(PDO $pdo, string $table, int $tenantId, array $ids): void
+    {
+        $column = match ($table) {
+            'cnab_remittance_files' => 'id',
+            'cnab_remittance_items' => 'remittance_file_id',
+            default => throw new \InvalidArgumentException('Tabela de remessa não permitida.'),
+        };
+
+        foreach ($this->idChunks($ids) as $chunk) {
+            [$holders, $params] = $this->idParams($chunk);
+            $sql = 'SELECT id FROM ' . $table
+                . ' WHERE tenant_id = :tenant_id AND ' . $column . ' IN (' . implode(', ', $holders) . ')'
+                . ' ORDER BY id FOR UPDATE';
+            $statement = $pdo->prepare($sql);
+            $statement->execute($params + ['tenant_id' => $tenantId]);
+            $statement->fetchAll(PDO::FETCH_COLUMN);
+        }
+    }
+
+    /**
+     * @param array<int, int> $ids
+     */
+    public function deleteRowsForSitcsGuias(PDO $pdo, string $table, int $tenantId, array $ids): int
+    {
+        $columns = [
+            'cnab_remittance_items' => 'boleto_id',
+            'boleto_public_tokens' => 'boleto_id',
+            'boletos' => 'id',
+        ];
+        if (!isset($columns[$table])) {
+            throw new \InvalidArgumentException('Tabela não permitida para exclusão de guias.');
+        }
+
+        $column = $columns[$table];
+        $deleted = 0;
+        foreach ($this->idChunks($ids) as $chunk) {
+            [$holders, $params] = $this->idParams($chunk);
+            $statement = $pdo->prepare(
+                'DELETE FROM ' . $table
+                . ' WHERE tenant_id = :tenant_id AND ' . $column . ' IN (' . implode(', ', $holders) . ')'
+            );
+            $statement->execute($params + ['tenant_id' => $tenantId]);
+            $deleted += $statement->rowCount();
+        }
+
+        return $deleted;
+    }
+
+    public function remittanceFileItemCount(PDO $pdo, int $tenantId, int $fileId): int
+    {
+        $statement = $pdo->prepare(
+            'SELECT COUNT(*) FROM cnab_remittance_items WHERE tenant_id = :tenant_id AND remittance_file_id = :id'
+        );
+        $statement->execute(['tenant_id' => $tenantId, 'id' => $fileId]);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    public function deleteRemittanceFile(PDO $pdo, int $tenantId, int $fileId): int
+    {
+        $statement = $pdo->prepare(
+            'DELETE FROM cnab_remittance_files WHERE id = :id AND tenant_id = :tenant_id'
+        );
+        $statement->execute(['id' => $fileId, 'tenant_id' => $tenantId]);
+
+        return $statement->rowCount();
+    }
+
+    public function recalculateBillingBatchTotals(PDO $pdo, int $tenantId, int $batchId): bool
+    {
+        $exists = $pdo->prepare(
+            'SELECT id FROM billing_batches WHERE id = :id AND tenant_id = :tenant_id'
+        );
+        $exists->execute(['id' => $batchId, 'tenant_id' => $tenantId]);
+        if ($exists->fetchColumn() === false) {
+            return false;
+        }
+
+        $update = $pdo->prepare(
+            'UPDATE billing_batches
+             SET total_boletos = (
+                    SELECT COUNT(*) FROM boletos
+                    WHERE boletos.billing_batch_id = billing_batches.id
+                      AND boletos.tenant_id = billing_batches.tenant_id
+                ),
+                total_amount = (
+                    SELECT COALESCE(SUM(boletos.amount_original), 0) FROM boletos
+                    WHERE boletos.billing_batch_id = billing_batches.id
+                      AND boletos.tenant_id = billing_batches.tenant_id
+                )
+             WHERE billing_batches.id = :id
+               AND billing_batches.tenant_id = :tenant_id'
+        );
+        $update->execute(['id' => $batchId, 'tenant_id' => $tenantId]);
+
+        return true;
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{status:string, overdue:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, billing_batch_id:int, created_date:string, bank_febraban:string, include_caixa:bool}
+     */
+    private function normalizeListFilters(array $filters): array
+    {
+        return [
+            'status' => (string) ($filters['status'] ?? ''),
+            'overdue' => ($filters['overdue'] ?? false) === true,
+            'exercise_year' => (int) ($filters['exercise_year'] ?? 0),
+            'contribution_type_id' => (int) ($filters['contribution_type_id'] ?? 0),
+            'company_id' => (int) ($filters['company_id'] ?? 0),
+            'accountant_id' => (int) ($filters['accountant_id'] ?? 0),
+            'billing_batch_id' => (int) ($filters['billing_batch_id'] ?? 0),
+            'created_date' => (string) ($filters['created_date'] ?? ''),
+            'bank_febraban' => (string) ($filters['bank_febraban'] ?? ''),
+            'include_caixa' => ($filters['include_caixa'] ?? false) === true,
+        ];
+    }
+
+    /**
+     * @param array<int, int> $ids
+     * @return array<int, array<int, int>>
+     */
+    private function idChunks(array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(
+            array_map(static fn (mixed $id): int => (int) $id, $ids),
+            static fn (int $id): bool => $id > 0
+        )));
+
+        return $ids === [] ? [] : array_chunk($ids, 400);
+    }
+
+    /**
+     * @param array<int, int> $ids
+     * @return array{0:array<int, string>, 1:array<string, int>}
+     */
+    private function idParams(array $ids): array
+    {
+        $holders = [];
+        $params = [];
+        foreach (array_values($ids) as $index => $id) {
+            $key = 'gid' . $index;
+            $holders[] = ':' . $key;
+            $params[$key] = $id;
+        }
+
+        return [$holders, $params];
+    }
+
+    /**
+     * @param array<int, int> $ids
+     * @return array<int, array<string, mixed>>
+     */
+    private function fetchByIds(PDO $pdo, string $sqlPrefix, int $tenantId, array $ids): array
+    {
+        $rows = [];
+        foreach ($this->idChunks($ids) as $chunk) {
+            [$holders, $params] = $this->idParams($chunk);
+            $statement = $pdo->prepare($sqlPrefix . implode(', ', $holders) . ')');
+            $statement->execute($params + ['tenant_id' => $tenantId]);
+            foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $rows[] = $row;
+            }
+        }
+
+        return $rows;
     }
 }

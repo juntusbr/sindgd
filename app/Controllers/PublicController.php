@@ -88,6 +88,9 @@ final class PublicController extends Controller
             ? $this->privacyUrl((string) ($tenant['subdominio'] ?? ''))
             : '';
 
+        $currentExerciseYear = $settings['current_exercise_year'] ?? null;
+        $exerciseYearLocked = is_int($currentExerciseYear);
+
         $this->render('public/boleto_portal.php', [
             'title' => 'Portal do Contribuinte',
             'tenant' => $tenant,
@@ -96,7 +99,10 @@ final class PublicController extends Controller
             'captcha' => $captcha,
             'antiBot' => $antiBot,
             'privacyUrl' => $privacyUrl,
-            'exerciseYears' => $this->boletoPortalRepository()->availableExerciseYears((int) $tenant['id']),
+            'exerciseYearLocked' => $exerciseYearLocked,
+            'exerciseYears' => $exerciseYearLocked
+                ? [$currentExerciseYear]
+                : $this->boletoPortalRepository()->availableExerciseYears((int) $tenant['id']),
         ], 'public.php');
     }
 
@@ -166,7 +172,10 @@ final class PublicController extends Controller
         }
 
         $publishedTypeIds = $this->boletoPortalRepository()->publishedTypeIds($tenantId);
-        $exerciseYear = $this->normalizeExerciseYear($payload['exercise_year'] ?? null);
+        $configuredExerciseYear = $settings['current_exercise_year'] ?? null;
+        $exerciseYear = is_int($configuredExerciseYear)
+            ? $configuredExerciseYear
+            : $this->normalizeExerciseYear($payload['exercise_year'] ?? null);
         $rows = $this->boletoPortalRepository()->boletosForCompany(
             $tenantId,
             (int) ($companyResult['company']['id'] ?? 0),

@@ -157,6 +157,15 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                             Perfil do Sindicato
                         </a>
                     </li>
+                    <li class="nav-item" role="presentation">
+                        <a href="#tab-portal"
+                           class="nav-link"
+                           data-bs-toggle="tab"
+                           role="tab"
+                           aria-selected="false">
+                            Portal Público
+                        </a>
+                    </li>
                     <?php endif; ?>
                     <?php if ($hasEquipe): ?>
                     <li class="nav-item" role="presentation">
@@ -347,61 +356,6 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                             <div class="col-12">
                                 <div class="card">
                                     <div class="card-header">
-                                        <div>
-                                            <h3 class="card-title">Portal público</h3>
-                                            <div class="card-subtitle">Link público para consulta de boletos disponibilizados pela SHZ.</div>
-                                        </div>
-                                    </div>
-                                    <div class="card-body">
-                                        <div class="d-flex flex-column flex-md-row gap-3 align-items-md-center justify-content-between mb-3">
-                                            <div>
-                                                <div class="text-secondary small mb-1" id="publicPortalStatusLabel">Carregando status do portal...</div>
-                                                <a href="#" id="tenantPublicPortalLink" target="_blank" rel="noopener" class="text-break d-none"></a>
-                                            </div>
-                                            <div class="d-flex gap-2">
-                                                <button class="btn btn-outline-primary btn-sm d-none" type="button" id="copyTenantPublicPortalLinkButton">Copiar link</button>
-                                                <a class="btn btn-primary btn-sm d-none" href="#" target="_blank" rel="noopener" id="openTenantPublicPortalLinkButton">Abrir portal</a>
-                                            </div>
-                                        </div>
-                                        <div class="row g-3 align-items-end">
-                                            <div class="col-md-4">
-                                                <label class="form-label" for="publicPortalContactEmailMode">E-mails exibidos no portal</label>
-                                                <select class="form-select" id="publicPortalContactEmailMode">
-                                                    <option value="none">Não exibir e-mails</option>
-                                                    <option value="institutional">Apenas e-mail institucional</option>
-                                                    <option value="contribution">Apenas e-mail de contribuições</option>
-                                                    <option value="both">Exibir os dois e-mails</option>
-                                                </select>
-                                                <div class="form-hint">Não altera SMTP/remetente de envio.</div>
-                                            </div>
-                                            <div class="col-md-5">
-                                                <label class="form-label">Dados de contato exibidos no rodapé</label>
-                                                <div class="d-flex flex-wrap gap-3">
-                                                    <label class="form-check mb-0">
-                                                        <input class="form-check-input" id="publicPortalShowAddress" type="checkbox">
-                                                        <span class="form-check-label">Endereço</span>
-                                                    </label>
-                                                    <label class="form-check mb-0">
-                                                        <input class="form-check-input" id="publicPortalShowPhone" type="checkbox">
-                                                        <span class="form-check-label">Telefone</span>
-                                                    </label>
-                                                    <label class="form-check mb-0">
-                                                        <input class="form-check-input" id="publicPortalShowMobile" type="checkbox">
-                                                        <span class="form-check-label">Celular</span>
-                                                    </label>
-                                                </div>
-                                            </div>
-                                            <div class="col-md-3">
-                                                <button class="btn btn-outline-primary w-100" type="button" id="savePublicPortalDisplaySettingsButton">Salvar exibição</button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="col-12">
-                                <div class="card">
-                                    <div class="card-header">
                                         <h3 class="card-title">Identidade visual</h3>
                                         <div class="card-options">
                                             <button class="btn btn-sm institutional-section-toggle" type="button" data-sindg-section-toggle aria-expanded="false">Expandir</button>
@@ -449,6 +403,82 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                 </div>
                             </div>
 
+                        </div>
+                    </div>
+                    <?php endif; ?>
+
+                    <?php if ($hasPerfil): ?>
+                    <!-- ── ABA: Portal Público ──────────────────────────────────────── -->
+                    <div class="tab-pane" id="tab-portal" role="tabpanel">
+                        <div id="publicPortalAlert" class="alert d-none mb-3" role="alert"></div>
+
+                        <div class="institutional-tab-toolbar">
+                            <div>
+                                <div class="fw-semibold">Portal público de boletos</div>
+                                <div class="text-secondary small">Esse ano é o único exercício exibido no portal público de boletos; em branco, o portal mostra todos.</div>
+                            </div>
+                            <?php if ($canManageProfile): ?>
+                            <button class="btn btn-primary btn-sm" id="savePublicPortalDisplaySettingsButton" type="button">Salvar portal</button>
+                            <?php endif; ?>
+                        </div>
+
+                        <div class="row row-cards">
+                            <div class="col-12">
+                                <div class="card">
+                                    <div class="card-header">
+                                        <div>
+                                            <h3 class="card-title">Link e exibição</h3>
+                                            <div class="card-subtitle">Link público para consulta de boletos disponibilizados pela SHZ.</div>
+                                        </div>
+                                    </div>
+                                    <div class="card-body">
+                                        <div class="d-flex flex-column flex-md-row gap-3 align-items-md-center justify-content-between mb-3">
+                                            <div>
+                                                <div class="text-secondary small mb-1" id="publicPortalStatusLabel">Carregando status do portal...</div>
+                                                <a href="#" id="tenantPublicPortalLink" target="_blank" rel="noopener" class="text-break d-none"></a>
+                                            </div>
+                                            <div class="d-flex gap-2">
+                                                <button class="btn btn-outline-primary btn-sm d-none" type="button" id="copyTenantPublicPortalLinkButton">Copiar link</button>
+                                                <a class="btn btn-primary btn-sm d-none" href="#" target="_blank" rel="noopener" id="openTenantPublicPortalLinkButton">Abrir portal</a>
+                                            </div>
+                                        </div>
+                                        <div class="row g-3 align-items-end">
+                                            <div class="col-md-4">
+                                                <label class="form-label" for="publicPortalContactEmailMode">E-mails exibidos no portal</label>
+                                                <select class="form-select" id="publicPortalContactEmailMode">
+                                                    <option value="none">Não exibir e-mails</option>
+                                                    <option value="institutional">Apenas e-mail institucional</option>
+                                                    <option value="contribution">Apenas e-mail de contribuições</option>
+                                                    <option value="both">Exibir os dois e-mails</option>
+                                                </select>
+                                                <div class="form-hint">Não altera SMTP/remetente de envio.</div>
+                                            </div>
+                                            <div class="col-md-3">
+                                                <label class="form-label" for="publicPortalCurrentExerciseYear">Exercício vigente</label>
+                                                <input class="form-control" id="publicPortalCurrentExerciseYear" type="number" inputmode="numeric" min="1990" max="2100" step="1" placeholder="Ex.: 2026">
+                                                <div class="form-hint">De 1990 a 2100. Deixe vazio para limpar.</div>
+                                            </div>
+                                            <div class="col-md-5">
+                                                <label class="form-label">Dados de contato exibidos no rodapé</label>
+                                                <div class="d-flex flex-wrap gap-3">
+                                                    <label class="form-check mb-0">
+                                                        <input class="form-check-input" id="publicPortalShowAddress" type="checkbox">
+                                                        <span class="form-check-label">Endereço</span>
+                                                    </label>
+                                                    <label class="form-check mb-0">
+                                                        <input class="form-check-input" id="publicPortalShowPhone" type="checkbox">
+                                                        <span class="form-check-label">Telefone</span>
+                                                    </label>
+                                                    <label class="form-check mb-0">
+                                                        <input class="form-check-input" id="publicPortalShowMobile" type="checkbox">
+                                                        <span class="form-check-label">Celular</span>
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
                     <?php endif; ?>
@@ -1125,6 +1155,10 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
             smtpSettingsAlert.scrollIntoView({behavior: 'smooth', block: 'nearest'});
         }
 
+        function showPublicPortalNotice(message, type) {
+            showSettingsToast(message, document.getElementById('publicPortalAlert'), type);
+        }
+
         function showSettingsToast(message, fallbackAlert, type = 'info') {
             if (typeof showToast === 'function') {
                 showToast(message);
@@ -1200,6 +1234,7 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                 openButton.href = enabled ? url : '#';
             }
             fill('publicPortalContactEmailMode', portal?.contact_email_mode || 'contribution');
+            fill('publicPortalCurrentExerciseYear', portal?.current_exercise_year || '');
             setChecked('publicPortalShowAddress', portal?.show_address || 0);
             setChecked('publicPortalShowPhone', portal?.show_phone || 0);
             setChecked('publicPortalShowMobile', portal?.show_mobile || 0);
@@ -1211,6 +1246,14 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
             btn.disabled = true;
             btn.textContent = 'Salvando...';
 
+            const currentExerciseYear = val('publicPortalCurrentExerciseYear');
+            if (currentExerciseYear !== '' && (!/^\d{4}$/.test(currentExerciseYear) || Number(currentExerciseYear) < 1990 || Number(currentExerciseYear) > 2100)) {
+                showPublicPortalNotice('Informe um exercício vigente entre 1990 e 2100, ou deixe em branco para listar todos os anos.', 'danger');
+                btn.disabled = false;
+                btn.textContent = 'Salvar portal';
+                return;
+            }
+
             fetch('/api/settings/public-portal/', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
@@ -1219,25 +1262,27 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                     show_address: checked('publicPortalShowAddress'),
                     show_phone: checked('publicPortalShowPhone'),
                     show_mobile: checked('publicPortalShowMobile'),
+                    current_exercise_year: currentExerciseYear,
                 }),
             })
                 .then((r) => r.json())
                 .then((payload) => {
                     if (payload.success) {
-                        showProfileAlert(payload.message || 'Preferências do portal salvas.', 'success');
+                        showPublicPortalNotice(payload.message || 'Preferências do portal salvas.', 'success');
                         const current = payload.data || {};
                         fill('publicPortalContactEmailMode', current.contact_email_mode || 'contribution');
+                        fill('publicPortalCurrentExerciseYear', current.current_exercise_year || '');
                         setChecked('publicPortalShowAddress', current.show_address || 0);
                         setChecked('publicPortalShowPhone', current.show_phone || 0);
                         setChecked('publicPortalShowMobile', current.show_mobile || 0);
                     } else {
-                        showProfileAlert(payload.message || 'Não foi possível salvar as preferências do portal.', 'danger');
+                        showPublicPortalNotice(payload.message || 'Não foi possível salvar as preferências do portal.', 'danger');
                     }
                 })
-                .catch(() => showProfileAlert('Falha na comunicação com o servidor.', 'danger'))
+                .catch(() => showPublicPortalNotice('Falha na comunicação com o servidor.', 'danger'))
                 .finally(() => {
                     btn.disabled = false;
-                    btn.textContent = 'Salvar exibição';
+                    btn.textContent = 'Salvar portal';
                 });
         }
 
@@ -1698,7 +1743,7 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                 .catch(() => showProfileAlert('Não foi possível carregar o perfil.', 'danger'));
         }
 
-        document.querySelectorAll('#tab-perfil input, #tab-perfil select, #tab-perfil textarea, #tab-boletos input, #tab-boletos select, #tab-boletos textarea, #tab-email input, #tab-email select, #tab-email textarea').forEach((field) => {
+        document.querySelectorAll('#tab-perfil input, #tab-perfil select, #tab-perfil textarea, #tab-portal input, #tab-portal select, #tab-portal textarea, #tab-boletos input, #tab-boletos select, #tab-boletos textarea, #tab-email input, #tab-email select, #tab-email textarea').forEach((field) => {
             if (!canManageProfile) {
                 field.disabled = true;
             }
@@ -2061,8 +2106,8 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
             const descriptions = {
                 'tenant.admin': 'Libera visão administrativa ampla do sindicato. Use para quem precisa administrar módulos, equipe e operações sensíveis.',
                 'tenant.dashboard.view': 'Página Dashboard: permite ver KPIs, arrecadação do período, contribuintes ativos/pagantes e gráficos de governança.',
-                'tenant.settings.view': 'Configurações > Institucional: permite consultar perfil do sindicato, equipe, SMTP/e-mail e links públicos, conforme abas liberadas.',
-                'tenant.settings.manage': 'Configurações > Institucional: permite salvar alterações no perfil, identidade visual, textos de boleto, equipe e SMTP quando a aba estiver disponível.',
+                'tenant.settings.view': 'Configurações > Institucional: permite consultar perfil do sindicato, portal público, equipe, SMTP/e-mail e links públicos, conforme abas liberadas.',
+                'tenant.settings.manage': 'Configurações > Institucional: permite salvar alterações no perfil, portal público, identidade visual, textos de boleto, equipe e SMTP quando a aba estiver disponível.',
                 'tenant.configuracoes.api_banking': 'Configurações > Contas/Integrações Bancárias: permite configurar providers BB, Sicoob e Caixa, credenciais, ambiente e testes de conexão.',
                 'tenant.master_data.view': 'Cadastros > Cadastros Base: permite consultar cidades/base, CNAEs, regimes, portes, feriados, bancos, agências, contas e tipos de contribuição.',
                 'tenant.master_data.manage': 'Cadastros > Cadastros Base: permite criar, editar e inativar registros base que alimentam contribuintes, CCT, boletos, guias e relatórios.',

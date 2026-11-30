@@ -11,9 +11,10 @@ final class BoletoGenerationRepository
 {
     /**
      * @param array<int, int> $companyIds
+     * @param array<int, int> $accountantIds
      * @return array<int, array<string, mixed>>
      */
-    public function companiesForGeneration(int $tenantId, int $contributionTypeId, array $companyIds, int $accountantId = 0): array
+    public function companiesForGeneration(int $tenantId, int $contributionTypeId, array $companyIds, array $accountantIds = []): array
     {
         $params = [];
         $companyClause = '';
@@ -25,9 +26,14 @@ final class BoletoGenerationRepository
             array_push($params, ...$companyIds);
         }
 
-        if ($accountantId > 0) {
-            $accountantClause = ' AND companies.id_contador = ?';
-            $params[] = $accountantId;
+        $accountantIds = array_values(array_unique(array_filter(
+            array_map(static fn (mixed $id): int => (int) $id, $accountantIds),
+            static fn (int $id): bool => $id > 0
+        )));
+        if ($accountantIds !== []) {
+            $placeholders = implode(',', array_fill(0, count($accountantIds), '?'));
+            $accountantClause = " AND companies.id_contador IN ({$placeholders})";
+            array_push($params, ...$accountantIds);
         }
 
         $statement = Database::getInstance()->getConnection()->prepare(
@@ -63,7 +69,10 @@ final class BoletoGenerationRepository
     /**
      * @return array<int, array<string, mixed>>
      */
-    public function companiesForDiagnostics(int $tenantId, int $contributionTypeId, int $accountantId = 0): array
+    /**
+     * @param array<int, int> $accountantIds
+     */
+    public function companiesForDiagnostics(int $tenantId, int $contributionTypeId, array $accountantIds = []): array
     {
         $params = [
             'tenant_id' => $tenantId,
@@ -71,9 +80,18 @@ final class BoletoGenerationRepository
         ];
         $accountantClause = '';
 
-        if ($accountantId > 0) {
-            $accountantClause = ' AND companies.id_contador = :accountant_id';
-            $params['accountant_id'] = $accountantId;
+        $accountantIds = array_values(array_unique(array_filter(
+            array_map(static fn (mixed $id): int => (int) $id, $accountantIds),
+            static fn (int $id): bool => $id > 0
+        )));
+        if ($accountantIds !== []) {
+            $named = [];
+            foreach ($accountantIds as $index => $accountantId) {
+                $key = 'accountant_id_' . $index;
+                $named[] = ':' . $key;
+                $params[$key] = $accountantId;
+            }
+            $accountantClause = ' AND companies.id_contador IN (' . implode(',', $named) . ')';
         }
 
         $statement = Database::getInstance()->getConnection()->prepare(

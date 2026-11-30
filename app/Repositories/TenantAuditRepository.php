@@ -180,6 +180,7 @@ final class TenantAuditRepository
             'BOLETO_PAYMENT_VOIDED' => 'Baixa desconsiderada',
             'BOLETO_PAYMENT_VOID_RESTORED' => 'Baixa restaurada',
             'STATUS_CHANGE_BATCH_CANCEL' => 'Cancelamento em lote',
+            'GUIAS_SITCS_FILTER_HARD_DELETED' => 'Guias SITCS apagadas do filtro',
             'SECOND_COPY_PREVIEW' => 'Segunda via visualizada',
             'SECOND_COPY_PRINT' => 'Boleto impresso',
             'BOLETO_BATCH_PRINT' => 'Impressão em lote',

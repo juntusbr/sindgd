@@ -317,6 +317,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                         </div>
                         <div class="btn-list">
                             <button class="btn" type="button" id="applyGuiasFiltersButton">Filtrar</button>
+                            <?php if ($canManage && $canRemittance): ?>
+                            <button class="btn btn-outline-danger" type="button" id="deleteGuiasBatchButton">Deletar filtrados</button>
+                            <?php endif; ?>
                             <?php if ($canEmail): ?>
                             <button class="btn btn-outline-secondary" type="button" id="emailGuiasBatchButton" title="Envia apenas guias dos filtros atuais">
                                 ✉ Enviar filtrados
@@ -374,6 +377,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                             <th class="d-none-until-900">Exerc&iacute;cio</th>
                             <th>Nosso N&uacute;mero</th>
                             <th>Vencimento</th>
+                            <th class="d-none-until-1100">Capital social</th>
                             <th>Valor</th>
                             <th>Status</th>
                             <th class="d-none-until-1000">Pagamento</th>
@@ -607,14 +611,19 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                             <input class="form-control" id="batch_due_date" type="date" required>
                         </div>
                         <div class="col-12">
-                            <label class="form-label" for="batch_accountant_id">Escritório</label>
-                            <select class="form-select" id="batch_accountant_id"></select>
-                            <div class="form-hint">Ao selecionar um escritório, a geração fica limitada aos contribuintes da carteira dele.</div>
+                            <label class="form-label" for="batch_accountant_ids">Escritórios</label>
+                            <div class="d-flex flex-wrap gap-2 mb-2">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="batchAccountantSelectAll">Marcar todos</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="batchAccountantExceptOwnWriting">Todos exceto escrita própria</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="batchAccountantClear">Limpar</button>
+                            </div>
+                            <select class="form-select" id="batch_accountant_ids" multiple></select>
+                            <div class="form-hint" id="batch_accountant_hint">Deixe vazio para incluir todos os escritórios. Selecione um ou mais para limitar a geração às carteiras escolhidas.</div>
                         </div>
                         <div class="col-12">
                             <label class="form-label" for="batch_company_ids">Contribuintes</label>
                             <select class="form-select" id="batch_company_ids" multiple></select>
-                            <div class="form-hint" id="batch_company_hint">Deixe vazio para gerar para todos os contribuintes ativos vinculados ao tipo selecionado. Se um escritório for selecionado, o lote será limitado à carteira dele.</div>
+                            <div class="form-hint" id="batch_company_hint">Deixe vazio para gerar para todos os contribuintes ativos vinculados ao tipo selecionado. Com escritórios selecionados, o lote fica limitado às carteiras marcadas.</div>
                         </div>
                     </div>
                     <div id="batchConfirmContent" class="d-none"></div>
@@ -774,6 +783,44 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 <div class="modal-footer">
                     <button type="button" class="btn" data-bs-dismiss="modal">Voltar</button>
                     <button type="submit" class="btn btn-outline-danger">Cancelar boletos elegíveis</button>
+                </div>
+            </form>
+        </div>
+    </div>
+<?php endif; ?>
+
+<?php if ($canManage && $canRemittance): ?>
+    <div class="modal modal-blur fade" id="deleteGuiasBatchModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable" role="document">
+            <form class="modal-content" id="deleteGuiasBatchForm">
+                <div class="modal-header">
+                    <h5 class="modal-title">Deletar guias filtradas</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="deleteGuiasBatchLoading" class="text-muted">Consultando o filtro em todas as páginas...</div>
+                    <div id="deleteGuiasBatchBody" class="d-none">
+                        <p class="mb-2" id="deleteGuiasBatchCount"></p>
+                        <div class="mb-3">
+                            <div class="fw-semibold">Filtros ativos</div>
+                            <ul class="mb-0" id="deleteGuiasBatchFilters"></ul>
+                        </div>
+                        <div class="mb-3">
+                            <div class="fw-semibold">Arquivos .REM que serão removidos</div>
+                            <ul class="mb-0" id="deleteGuiasBatchRemittances"></ul>
+                        </div>
+                        <div class="alert alert-warning">
+                            A remessa local será desfeita, a faixa ficará liberada para gerar de novo o mesmo contribuinte, tipo e exercício, e o SindG não cancela título já transmitido no SITCS.
+                        </div>
+                        <div id="deleteGuiasBatchBlocks" class="d-none">
+                            <div class="alert alert-danger">Há guias bloqueadas. Nada será apagado.</div>
+                            <ul class="mb-0" id="deleteGuiasBatchBlockList"></ul>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn" data-bs-dismiss="modal">Voltar</button>
+                    <button type="submit" class="btn btn-outline-danger" id="deleteGuiasBatchConfirm" disabled>Apagar guias do filtro</button>
                 </div>
             </form>
         </div>
@@ -1276,6 +1323,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     const canEmailBoletos = <?= $canEmail ? 'true' : 'false' ?>;
     const canSecondCopyBoletos = <?= $canSecondCopy ? 'true' : 'false' ?>;
     const boletoEmailDefaults = <?= json_encode($boletoEmailDefaults ?? ['default_subject' => 'Boleto de Contribuição — Vcto {vencimento}', 'intro_text' => null], JSON_UNESCAPED_UNICODE) ?>;
+    const shiftDueDateToBusinessDay = <?= !empty($shiftDueDateToBusinessDay) ? 'true' : 'false' ?>;
     const boletosTableBody = document.getElementById('boletosTableBody');
     const boletoFormData = {companies: [], accountants: [], contribution_types: [], contribution_type_years: {}};
     let boletos = [];
@@ -1315,6 +1363,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     let reconcileModal = null;
     let editDueDateModal = null;
     let cancelBatchModal = null;
+    let deleteGuiasBatchModal = null;
+    let deleteGuiasSnapshot = null;
+    let deleteGuiasExpectedTotal = null;
     let emailBoletoModal = null;
     let emailBatchModal = null;
     let emailBatchDetailsModal = null;
@@ -1448,13 +1499,48 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         return `${item.name || '-'}${doc ? ` (${doc})` : ''}`;
     }
 
-    function companiesForAccountant(accountantId) {
-        const id = Number(accountantId || 0);
-        if (id <= 0) {
+    function normalizeAccountantName(value) {
+        return String(value || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase();
+    }
+
+    function isOwnWritingAccountant(item) {
+        return /escrita\s*propria/.test(normalizeAccountantName(item?.name));
+    }
+
+    function batchAccountantIdsSelected() {
+        const select = document.getElementById('batch_accountant_ids');
+        return select ? selectedValues(select) : [];
+    }
+
+    function appendAccountantIdsToSearchParams(params, accountantIds) {
+        (accountantIds || []).forEach((id) => params.append('accountant_ids[]', String(id)));
+    }
+
+    function companiesForAccountants(accountantIds) {
+        const ids = (accountantIds || []).map(Number).filter(Boolean);
+        if (ids.length === 0) {
             return boletoFormData.companies || [];
         }
 
-        return (boletoFormData.companies || []).filter((item) => Number(item.accountant_id || 0) === id);
+        const allowed = new Set(ids);
+        return (boletoFormData.companies || []).filter((item) => allowed.has(Number(item.accountant_id || 0)));
+    }
+
+    function setBatchAccountantSelection(accountantIds) {
+        const select = document.getElementById('batch_accountant_ids');
+        if (!select) {
+            return;
+        }
+
+        const selected = new Set((accountantIds || []).map(String));
+        Array.from(select.options).forEach((option) => {
+            option.selected = selected.has(option.value);
+        });
+        window.SindGSearchableSelect?.refreshAll();
+        refreshBatchCompanies();
     }
 
     function yearsForContributionType(typeId) {
@@ -1900,7 +1986,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     function loadGuias(page = guiasPagination.page || 1) {
         const body = document.getElementById('guiasTableBody');
         if (!body) return Promise.resolve();
-        body.innerHTML = '<tr><td colspan="9" class="text-muted">Carregando guias...</td></tr>';
+        body.innerHTML = '<tr><td colspan="10" class="text-muted">Carregando guias...</td></tr>';
         const query = filterGuiasQuery(page);
         return fetch(`/api/boletos/?${query}`)
             .then((r) => r.json())
@@ -1923,7 +2009,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (!body) return;
         const trashIcon = '<svg xmlns="http://www.w3.org/2000/svg" class="icon icon-sm" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></svg>';
         if (guias.length === 0) {
-            body.innerHTML = '<tr><td colspan="9" class="text-muted">Nenhuma guia encontrada.</td></tr>';
+            body.innerHTML = '<tr><td colspan="10" class="text-muted">Nenhuma guia encontrada.</td></tr>';
             renderGuiasPagination();
             return;
         }
@@ -1939,6 +2025,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 <td class="d-none-until-900">${escapeHtml(String(item.exercise_year))}</td>
                 <td><span class="text-muted">${escapeHtml(item.nosso_numero || '—')}</span></td>
                 <td>${dateLabel(item.due_date)}</td>
+                <td class="d-none-until-1100">${item.capital_social === null || item.capital_social === undefined || item.capital_social === '' ? '—' : money(item.capital_social)}</td>
                 <td>${money(totalDue)}</td>
                 <td>${statusBadge(item.status)}</td>
                 <td class="d-none-until-1000">${item.paid_at ? `${dateLabel(item.paid_at)}<div class="text-muted small">${money(item.amount_paid)}</div>` : '—'}</td>
@@ -3068,14 +3155,14 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             return;
         }
         fillSelect(document.getElementById('batch_contribution_type_id'), apiTypes, (item) => `${typeLabel(item)} / ${accountLabel(item)}`);
-        fillSelect(document.getElementById('batch_accountant_id'), boletoFormData.accountants || [], accountantLabel, [], 'Todos os escritórios');
+        fillSelect(document.getElementById('batch_accountant_ids'), boletoFormData.accountants || [], accountantLabel);
         refreshBatchExerciseOptions();
         refreshBatchCompanies();
         if (window.SindGSearchableSelect) {
-            window.SindGSearchableSelect.enhance(document.getElementById('batch_accountant_id'), {
-                placeholder: 'Buscar escritório',
+            window.SindGSearchableSelect.enhance(document.getElementById('batch_accountant_ids'), {
+                placeholder: 'Buscar e marcar escritórios',
                 emptyText: 'Escritório não encontrado.',
-                allowClear: true,
+                multiple: true,
             });
             window.SindGSearchableSelect.enhance(document.getElementById('batch_company_ids'), {
                 placeholder: 'Buscar e adicionar contribuintes',
@@ -3103,16 +3190,16 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const modalTitle = document.querySelector('#batchModal .modal-title');
         if (modalTitle) modalTitle.textContent = 'Gerar sindical';
         fillSelect(document.getElementById('batch_contribution_type_id'), sitcsTypes, (item) => `${typeLabel(item)} / ${accountLabel(item)}`);
-        fillSelect(document.getElementById('batch_accountant_id'), boletoFormData.accountants || [], accountantLabel, [], 'Todos os escritórios');
+        fillSelect(document.getElementById('batch_accountant_ids'), boletoFormData.accountants || [], accountantLabel);
         refreshBatchExerciseOptions();
         refreshBatchCompanies();
         const saveBatchButton = document.getElementById('saveBatchButton');
         if (saveBatchButton) saveBatchButton.disabled = document.getElementById('batch_exercise_year')?.disabled ?? true;
         if (window.SindGSearchableSelect) {
-            window.SindGSearchableSelect.enhance(document.getElementById('batch_accountant_id'), {
-                placeholder: 'Buscar escritório',
+            window.SindGSearchableSelect.enhance(document.getElementById('batch_accountant_ids'), {
+                placeholder: 'Buscar e marcar escritórios',
                 emptyText: 'Escritório não encontrado.',
-                allowClear: true,
+                multiple: true,
             });
             window.SindGSearchableSelect.enhance(document.getElementById('batch_company_ids'), {
                 placeholder: 'Buscar e adicionar contribuintes',
@@ -3189,8 +3276,15 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     }
 
     function refreshBatchCompanies() {
-        const accountantId = document.getElementById('batch_accountant_id')?.value || '';
-        fillSelect(document.getElementById('batch_company_ids'), companiesForAccountant(accountantId), companyLabel, [], '', (c) => normalizeDocument(c.cnpj || ''));
+        const accountantIds = batchAccountantIdsSelected();
+        fillSelect(
+            document.getElementById('batch_company_ids'),
+            companiesForAccountants(accountantIds),
+            companyLabel,
+            [],
+            '',
+            (c) => normalizeDocument(c.cnpj || '')
+        );
         window.SindGSearchableSelect?.refreshAll();
     }
 
@@ -3220,11 +3314,15 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const dueDateText = payload.due_date
             ? new Date(payload.due_date + 'T12:00:00').toLocaleDateString('pt-BR')
             : '-';
+        const accountantIds = Array.isArray(payload.accountant_ids) ? payload.accountant_ids : [];
+        const accountantRow = accountantIds.length > 0
+            ? `<tr><th>Escritórios</th><td>${escapeHtml(String(accountantIds.length))} selecionado(s)</td></tr>`
+            : '';
         const today = new Date().toISOString().slice(0, 10);
         const isPastDue = payload.due_date && payload.due_date < today;
-        const isWeekend = payload.due_date && (() => { const d = new Date(payload.due_date + 'T12:00:00'); return d.getDay() === 0 || d.getDay() === 6; })();
+        const isWeekend = shiftDueDateToBusinessDay && payload.due_date && (() => { const d = new Date(payload.due_date + 'T12:00:00'); return d.getDay() === 0 || d.getDay() === 6; })();
         const warnings = [
-            isAllEligible ? `<strong>Nenhum contribuinte selecionado.</strong> Serão gerados boletos para <strong>todos</strong> os ${escapeHtml(String(count))} contribuintes elegíveis do tipo selecionado.` : '',
+            isAllEligible ? `<strong>Nenhum contribuinte selecionado.</strong> Serão gerados boletos para <strong>todos</strong> os ${escapeHtml(String(count))} contribuintes elegíveis${accountantIds.length ? ' nas carteiras selecionadas' : ' do tipo selecionado'}.` : '',
             isPastDue ? `<strong>Vencimento anterior a hoje.</strong> Os boletos serão gerados já vencidos.` : '',
             isWeekend ? `<strong>Vencimento em fim de semana.</strong> O sistema adiará automaticamente para o próximo dia útil (feriados também são considerados por empresa).` : '',
         ].filter(Boolean).map((msg) => `<div class="form-hint text-warning mt-2">${msg}</div>`).join('');
@@ -3237,6 +3335,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     <tr><th class="w-40">Tipo</th><td>${escapeHtml(typeText)}</td></tr>
                     <tr><th>Exercício</th><td>${escapeHtml(String(payload.exercise_year))}</td></tr>
                     <tr><th>Vencimento</th><td>${escapeHtml(dueDateText)}</td></tr>
+                    ${accountantRow}
                     <tr><th>${generatedLabel}</th><td><strong>${escapeHtml(String(count))}</strong></td><td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary" id="btnBatchPreview">Ver</button></td></tr>
                 </tbody>
             </table>${warnings}${autoRemittanceHint}`;
@@ -3250,15 +3349,18 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const toGenerate = batchDiagnosticRows.filter((r) => r.status === 'missing');
         const excluded   = batchDiagnosticRows.filter((r) => r.status !== 'missing');
         const rawDueDate = batchPendingPayload?.due_date || '';
+        const weekendDueDate = Boolean(rawDueDate && (() => { const d = new Date(rawDueDate + 'T12:00:00'); return d.getDay() === 0 || d.getDay() === 6; })());
         const effectiveDueDateStr = (() => {
             if (!rawDueDate) return '-';
             const d = new Date(rawDueDate + 'T12:00:00');
-            const day = d.getDay();
-            if (day === 0) d.setDate(d.getDate() + 1); // domingo → segunda
-            if (day === 6) d.setDate(d.getDate() + 2); // sábado → segunda
+            if (shiftDueDateToBusinessDay && weekendDueDate) {
+                const day = d.getDay();
+                if (day === 0) d.setDate(d.getDate() + 1); // domingo → segunda
+                if (day === 6) d.setDate(d.getDate() + 2); // sábado → segunda
+            }
             return d.toLocaleDateString('pt-BR');
         })();
-        const dueDateLabel = effectiveDueDateStr + (rawDueDate && (() => { const d = new Date(rawDueDate + 'T12:00:00'); return d.getDay() === 0 || d.getDay() === 6; })() ? ' <span class="text-muted small">(ajustado)</span>' : '');
+        const dueDateLabel = effectiveDueDateStr + (shiftDueDateToBusinessDay && weekendDueDate ? ' <span class="text-muted small">(ajustado)</span>' : '');
 
         const statusBadge = (status) => {
             const map = {
@@ -3741,7 +3843,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             contribution_type_id: Number(document.getElementById('batch_contribution_type_id').value || 0),
             exercise_year: Number(document.getElementById('batch_exercise_year').value || 0),
             due_date: document.getElementById('batch_due_date').value,
-            accountant_id: Number(document.getElementById('batch_accountant_id').value || 0),
+            accountant_ids: batchAccountantIdsSelected(),
             company_ids: selectedValues(document.getElementById('batch_company_ids')),
             registration_mode: document.getElementById('batchForm')?.dataset.forcedRegistrationMode
                 || document.getElementById('batch_registration_mode')?.value || 'api',
@@ -3757,7 +3859,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 due_date: String(payload.due_date || ''),
                 all: '1',
             });
-            if (payload.accountant_id) diagParamsSpec.set('accountant_id', String(payload.accountant_id));
+            appendAccountantIdsToSearchParams(diagParamsSpec, payload.accountant_ids);
             if (payload.registration_mode) diagParamsSpec.set('registration_mode', String(payload.registration_mode));
             fetch(`/api/boletos/generation-diagnostics/?${diagParamsSpec.toString()}`)
                 .then((r) => r.json())
@@ -3795,7 +3897,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             due_date: String(payload.due_date || ''),
             all: '1',
         });
-        if (payload.accountant_id) diagParams.set('accountant_id', String(payload.accountant_id));
+        appendAccountantIdsToSearchParams(diagParams, payload.accountant_ids);
         if (payload.registration_mode) diagParams.set('registration_mode', String(payload.registration_mode));
 
         fetch(`/api/boletos/generation-diagnostics/?${diagParams.toString()}`)
@@ -4990,6 +5092,208 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (button.dataset.action === 'delete') { deleteBoleto(id); }
     });
 
+    function guiasDeleteRequestBody(mode, expectedTotal) {
+        const params = new URLSearchParams(filterGuiasQuery());
+        params.delete('page');
+        params.delete('per_page');
+        const body = {mode};
+        params.forEach((value, key) => {
+            body[key] = value;
+        });
+        if (expectedTotal !== undefined && expectedTotal !== null) {
+            body.expected_total = expectedTotal;
+        }
+        return body;
+    }
+
+    function selectedGuiasFilterLabel(id) {
+        const select = document.getElementById(id);
+        const text = select?.selectedOptions?.[0]?.textContent?.trim() || '';
+        return text || 'Todos';
+    }
+
+    function guiasFilterSummary() {
+        return [
+            ['Status', selectedGuiasFilterLabel('filterGuiasStatus')],
+            ['Tipo', selectedGuiasFilterLabel('filterGuiasType')],
+            ['Exercício', selectedGuiasFilterLabel('filterGuiasYear')],
+            ['Lote', selectedGuiasFilterLabel('filterGuiasLote')],
+            ['Escritório', selectedGuiasFilterLabel('filterGuiasAccountant')],
+            ['Contribuinte', selectedGuiasFilterLabel('filterGuiasCompany')],
+        ];
+    }
+
+    function renderDeleteGuiasState(message, canConfirm) {
+        document.getElementById('deleteGuiasBatchLoading')?.classList.add('d-none');
+        document.getElementById('deleteGuiasBatchBody')?.classList.remove('d-none');
+        const count = document.getElementById('deleteGuiasBatchCount');
+        if (count) count.textContent = message;
+        if (!canConfirm) {
+            const remittances = document.getElementById('deleteGuiasBatchRemittances');
+            if (remittances) remittances.innerHTML = '<li>Nenhum arquivo .REM será removido.</li>';
+            document.getElementById('deleteGuiasBatchBlocks')?.classList.add('d-none');
+        }
+        const confirmButton = document.getElementById('deleteGuiasBatchConfirm');
+        if (confirmButton) confirmButton.disabled = !canConfirm;
+        deleteGuiasExpectedTotal = canConfirm ? deleteGuiasExpectedTotal : null;
+    }
+
+    function renderDeleteGuiasPreview(payload) {
+        const data = payload?.data || {};
+        const total = Number(data.total || 0);
+        document.getElementById('deleteGuiasBatchLoading')?.classList.add('d-none');
+        document.getElementById('deleteGuiasBatchBody')?.classList.remove('d-none');
+        const count = document.getElementById('deleteGuiasBatchCount');
+        if (!payload?.success) {
+            if (count) count.textContent = payload?.message || 'Não foi possível consultar o filtro.';
+            const filters = document.getElementById('deleteGuiasBatchFilters');
+            if (filters) {
+                filters.innerHTML = (deleteGuiasSnapshot?.labels || [])
+                    .map(([label, value]) => `<li><span class="fw-semibold">${escapeHtml(label)}:</span> ${escapeHtml(value)}</li>`)
+                    .join('');
+            }
+            const remittances = document.getElementById('deleteGuiasBatchRemittances');
+            if (remittances) remittances.innerHTML = '<li>Nenhum arquivo .REM será removido.</li>';
+            document.getElementById('deleteGuiasBatchBlocks')?.classList.add('d-none');
+            const confirmButton = document.getElementById('deleteGuiasBatchConfirm');
+            if (confirmButton) confirmButton.disabled = true;
+            deleteGuiasExpectedTotal = null;
+            return;
+        }
+
+        if (count) {
+            const quantity = total.toLocaleString('pt-BR');
+            if (total === 0) {
+                count.textContent = 'Nenhuma guia Caixa SITCS no filtro. A consulta vale para todas as páginas.';
+            } else if (data.blocked) {
+                count.textContent = total === 1
+                    ? '1 guia está no filtro. A contagem vale para todas as páginas, mas a exclusão está bloqueada.'
+                    : `${quantity} guias estão no filtro. A contagem vale para todas as páginas, mas a exclusão está bloqueada.`;
+            } else {
+                count.textContent = total === 1
+                    ? '1 guia será apagada. Vale para todas as páginas do filtro, não só a página atual.'
+                    : `${quantity} guias serão apagadas. Vale para todas as páginas do filtro, não só a página atual.`;
+            }
+        }
+        document.getElementById('deleteGuiasBatchFilters').innerHTML = (deleteGuiasSnapshot?.labels || [])
+            .map(([label, value]) => `<li><span class="fw-semibold">${escapeHtml(label)}:</span> ${escapeHtml(value)}</li>`)
+            .join('');
+        const files = Array.isArray(data.remittances) ? data.remittances : [];
+        document.getElementById('deleteGuiasBatchRemittances').innerHTML = files.length
+            ? files.map((file) => `<li>${escapeHtml(file.filename || '')}</li>`).join('')
+            : '<li>Nenhum arquivo .REM será removido.</li>';
+        const blocks = Array.isArray(data.blocks) ? data.blocks : [];
+        const blocksWrap = document.getElementById('deleteGuiasBatchBlocks');
+        if (data.blocked) {
+            blocksWrap?.classList.remove('d-none');
+            const items = blocks.map((block) => `<li>${escapeHtml(block.company)} — ${escapeHtml(block.reason)} (${Number(block.count || 0).toLocaleString('pt-BR')})</li>`).join('');
+            const extra = data.blocks_truncated ? '<li>Há mais bloqueios além dos listados.</li>' : '';
+            document.getElementById('deleteGuiasBatchBlockList').innerHTML = items + extra;
+        } else {
+            blocksWrap?.classList.add('d-none');
+            document.getElementById('deleteGuiasBatchBlockList').innerHTML = '';
+        }
+        const canConfirm = Boolean(data.can_confirm) && total > 0;
+        deleteGuiasExpectedTotal = canConfirm ? total : null;
+        const confirmButton = document.getElementById('deleteGuiasBatchConfirm');
+        if (confirmButton) confirmButton.disabled = !canConfirm;
+    }
+
+    function openDeleteGuiasModal() {
+        if (!deleteGuiasBatchModal) return;
+        deleteGuiasSnapshot = {
+            body: guiasDeleteRequestBody('preview'),
+            labels: guiasFilterSummary(),
+        };
+        deleteGuiasExpectedTotal = null;
+        document.getElementById('deleteGuiasBatchLoading')?.classList.remove('d-none');
+        document.getElementById('deleteGuiasBatchBody')?.classList.add('d-none');
+        const confirmButton = document.getElementById('deleteGuiasBatchConfirm');
+        if (confirmButton) confirmButton.disabled = true;
+        deleteGuiasBatchModal.show();
+        fetch('/api/boletos/guias/delete-filtered', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(deleteGuiasSnapshot.body),
+        })
+            .then((response) => response.json().then((payload) => payload).catch(() => null))
+            .then((payload) => {
+                if (!payload) {
+                    renderDeleteGuiasState('Não foi possível consultar as guias do filtro.', false);
+                    return;
+                }
+                renderDeleteGuiasPreview(payload);
+            })
+            .catch(() => renderDeleteGuiasState('Não foi possível consultar as guias do filtro.', false));
+    }
+
+    function submitDeleteGuias(event) {
+        event.preventDefault();
+        const confirmButton = document.getElementById('deleteGuiasBatchConfirm');
+        if (!deleteGuiasSnapshot || deleteGuiasExpectedTotal === null || confirmButton?.disabled) {
+            return;
+        }
+        const body = Object.assign({}, deleteGuiasSnapshot.body, {
+            mode: 'execute',
+            expected_total: deleteGuiasExpectedTotal,
+        });
+        runButtonLoading(confirmButton, () => fetch('/api/boletos/guias/delete-filtered', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body),
+        })
+            .then((response) => response.json().then((payload) => ({status: response.status, payload})).catch(() => ({status: response.status, payload: null})))
+            .then(({status, payload}) => {
+                if (!payload) {
+                    showToast('Não foi possível apagar as guias do filtro.');
+                    return;
+                }
+                if (payload.success) {
+                    deleteGuiasBatchModal?.hide();
+                    showToast(payload.message || 'Guias apagadas.');
+                    return Promise.all([
+                        loadGuias(1),
+                        refreshGuiasBatchOptions(),
+                        canRemittanceBoletos ? refreshRemittancePanel() : Promise.resolve(),
+                    ]);
+                }
+                const blocked = Array.isArray(payload.data?.blocks) && payload.data.blocks.length > 0;
+                if (blocked) {
+                    renderDeleteGuiasPreview({
+                        success: true,
+                        data: Object.assign({}, payload.data, {can_confirm: false, blocked: true}),
+                    });
+                } else {
+                    renderDeleteGuiasState(payload.message || (status === 409
+                        ? 'O total do filtro mudou. Consulte de novo antes de apagar.'
+                        : 'Não foi possível apagar as guias do filtro.'), false);
+                }
+                showToast(payload.message || 'Não foi possível apagar as guias do filtro.');
+            })
+            .catch(() => showToast('Não foi possível apagar as guias do filtro.')), 'Apagando guias do filtro...');
+    }
+
+    function refreshGuiasBatchOptions() {
+        return fetch('/api/boletos/form-data/')
+            .then((response) => response.json())
+            .then((payload) => {
+                if (!payload.success) return;
+                const select = document.getElementById('filterGuiasLote');
+                if (!select) return;
+                const current = select.value;
+                const batches = payload.data.billing_batches_guias || [];
+                boletoFormData.billing_batches_guias = batches;
+                fillSelect(
+                    select,
+                    batches,
+                    (batch) => `${batch.contribution_type_description} ${batch.exercise_year} — venc. ${dateLabel(batch.due_date)} (${Number(batch.total_boletos).toLocaleString('pt-BR')} guias)`,
+                    current ? [Number(current)] : [],
+                    'Todos'
+                );
+            })
+            .catch(() => {});
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         boletoDetailsModal = new bootstrap.Modal(document.getElementById('boletoDetailsModal'));
         batchModal = canManageBoletos ? new bootstrap.Modal(document.getElementById('batchModal')) : null;
@@ -5002,6 +5306,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         reconcileModal = canReconcileBoletos ? new bootstrap.Modal(document.getElementById('reconcileModal')) : null;
         editDueDateModal = canManageBoletos ? new bootstrap.Modal(document.getElementById('editDueDateModal')) : null;
         cancelBatchModal = canManageBoletos ? new bootstrap.Modal(document.getElementById('cancelBatchModal')) : null;
+        deleteGuiasBatchModal = document.getElementById('deleteGuiasBatchModal')
+            ? new bootstrap.Modal(document.getElementById('deleteGuiasBatchModal'))
+            : null;
+        document.getElementById('deleteGuiasBatchButton')?.addEventListener('click', openDeleteGuiasModal);
+        document.getElementById('deleteGuiasBatchForm')?.addEventListener('submit', submitDeleteGuias);
         emailBoletoModal = canEmailBoletos ? new bootstrap.Modal(document.getElementById('emailBoletoModal')) : null;
         emailBatchModal = canEmailBoletos ? new bootstrap.Modal(document.getElementById('emailBatchModal')) : null;
         emailBatchDetailsModal = canEmailBoletos ? new bootstrap.Modal(document.getElementById('emailBatchDetailsModal')) : null;
@@ -5059,7 +5368,21 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 button.disabled = !event.target.value || document.getElementById('batch_exercise_year')?.disabled;
             }
         });
-        document.getElementById('batch_accountant_id')?.addEventListener('change', refreshBatchCompanies);
+        document.getElementById('batch_accountant_ids')?.addEventListener('change', refreshBatchCompanies);
+        document.getElementById('batchAccountantSelectAll')?.addEventListener('click', () => {
+            const accountants = boletoFormData.accountants || [];
+            setBatchAccountantSelection(accountants.map((item) => Number(item.id || 0)).filter(Boolean));
+        });
+        document.getElementById('batchAccountantExceptOwnWriting')?.addEventListener('click', () => {
+            const accountants = boletoFormData.accountants || [];
+            setBatchAccountantSelection(
+                accountants
+                    .filter((item) => !isOwnWritingAccountant(item))
+                    .map((item) => Number(item.id || 0))
+                    .filter(Boolean)
+            );
+        });
+        document.getElementById('batchAccountantClear')?.addEventListener('click', () => setBatchAccountantSelection([]));
         document.getElementById('second_copy_reference_date').addEventListener('change', loadSecondCopyPreview);
         document.getElementById('secondCopyPixCopyButton')?.addEventListener('click', () => {
             const value = document.getElementById('secondCopyPixCopyPaste').value;

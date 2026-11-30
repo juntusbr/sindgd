@@ -559,6 +559,7 @@ $router->patch('/api/boletos/void', static fn (): mixed => $boletoController->vo
 $router->patch('/api/boletos/void/restore', static fn (): mixed => $boletoController->restoreVoidedPayment([]));
 $router->patch('/api/boletos/status', static fn (): mixed => $boletoController->status([]));
 $router->post('/api/boletos/delete', static fn (): mixed => $boletoController->softDelete([]));
+$router->post('/api/boletos/guias/delete-filtered', [$boletoController, 'deleteFilteredGuias']);
 $router->patch('/api/boletos/due-date', static fn (): mixed => $boletoController->updateDueDate());
 $router->get('/api/boletos/second-copy', [$boletoController, 'secondCopy']);
 $router->get('/api/boletos/remittances', [$boletoController, 'remittances']);
@@ -696,6 +697,8 @@ $router->get('/api/master-data/holidays', [$holidayController, 'holidaysList']);
 $router->post('/api/master-data/holidays', [$holidayController, 'store']);
 $router->put('/api/master-data/holidays', static fn (): mixed => $holidayController->update([]));
 $router->delete('/api/master-data/holidays', static fn (): mixed => $holidayController->destroy([]));
+$router->get('/api/master-data/calendar-settings', [$holidayController, 'calendarSettings']);
+$router->put('/api/master-data/calendar-settings', [$holidayController, 'saveCalendarSettings']);
 
 $router->get('/app/importacao-csv', [$csvImportController, 'page']);
 $router->get('/api/csv-import/template', [$csvImportController, 'template']);

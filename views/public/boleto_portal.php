@@ -9,6 +9,7 @@ $privacyUrl = (string) ($privacyUrl ?? '');
 $captcha = is_array($captcha ?? null) ? $captcha : ['question' => ''];
 $antiBot = is_array($antiBot ?? null) ? $antiBot : ['provider' => 'simple', 'site_key' => ''];
 $exerciseYears = is_array($exerciseYears ?? null) ? $exerciseYears : [];
+$exerciseYearLocked = (bool) ($exerciseYearLocked ?? false);
 
 $tenantName = (string) ($tenant['name'] ?? 'Sindicato');
 $logo = (string) (($tenant['logo_boleto'] ?? '') ?: (($tenant['logo_report'] ?? '') ?: ($tenant['logo'] ?? '')));
@@ -96,44 +97,60 @@ if ((int) ($settings['show_address'] ?? 0) === 1 && $tenantAddress !== '') {
                     </section>
                 <?php else: ?>
                     <section class="sindg-public-section py-4">
-                        <form id="publicBoletoSearchForm" class="row g-3 align-items-end">
+                        <?php
+                        $hasCaptchaColumn = $antiBotProvider === 'simple'
+                            || (in_array($antiBotProvider, ['recaptcha', 'turnstile'], true) && $antiBotSiteKey !== '');
+                        $cnpjColClass = $hasCaptchaColumn ? 'col-12 col-md-4' : 'col-12 col-md-7';
+                        ?>
+                        <form id="publicBoletoSearchForm" class="row g-3 align-items-stretch">
                             <input type="hidden" id="publicTenantSlug" value="<?= htmlspecialchars((string) ($tenant['subdominio'] ?? '')) ?>">
-                            <div class="col-md-5">
+                            <div class="<?= $cnpjColClass ?> d-flex flex-column">
                                 <label class="form-label" for="publicCnpj">CNPJ</label>
-                                <input class="form-control" id="publicCnpj" name="cnpj" inputmode="text" autocomplete="off" placeholder="00.000.000/0000-00" required>
+                                <input class="form-control mt-auto" id="publicCnpj" name="cnpj" inputmode="text" autocomplete="off" placeholder="00.000.000/0000-00" required>
                             </div>
-                            <div class="col-md-3">
+                            <div class="col-12 col-md-3 d-flex flex-column">
                                 <label class="form-label" for="publicExerciseYear">
                                     Exercício
-                                    <span data-bs-toggle="tooltip" data-bs-placement="top"
-                                          title="Mude o exercício (ano) caso queira ver outras pendências."
-                                          style="cursor:help;font-size:.8em;opacity:.6;">&#9432;</span>
+                                    <?php if (!$exerciseYearLocked): ?>
+                                        <span data-bs-toggle="tooltip" data-bs-placement="top"
+                                              title="Mude o exercício (ano) caso queira ver outras pendências."
+                                              style="cursor:help;font-size:.8em;opacity:.6;">&#9432;</span>
+                                    <?php endif; ?>
                                 </label>
-                                <select class="form-select" id="publicExerciseYear" name="exercise_year">
-                                    <option value="">Todos</option>
-                                    <?php foreach ($exerciseYears as $i => $year): ?>
-                                        <option value="<?= (int) $year ?>"<?= $i === 0 ? ' selected' : '' ?>><?= (int) $year ?></option>
-                                    <?php endforeach; ?>
-                                </select>
+                                <div class="mt-auto">
+                                    <select class="form-select" id="publicExerciseYear" name="exercise_year"<?= $exerciseYearLocked ? ' data-searchable="0"' : '' ?>>
+                                        <?php if ($exerciseYearLocked): ?>
+                                            <?php $lockedYear = (int) ($exerciseYears[0] ?? 0); ?>
+                                            <?php if ($lockedYear > 0): ?>
+                                                <option value="<?= $lockedYear ?>" selected><?= $lockedYear ?></option>
+                                            <?php endif; ?>
+                                        <?php else: ?>
+                                            <option value="">Todos</option>
+                                            <?php foreach ($exerciseYears as $i => $year): ?>
+                                                <option value="<?= (int) $year ?>"<?= $i === 0 ? ' selected' : '' ?>><?= (int) $year ?></option>
+                                            <?php endforeach; ?>
+                                        <?php endif; ?>
+                                    </select>
+                                </div>
                             </div>
                             <?php if ($antiBotProvider === 'simple'): ?>
-                                <div class="col-md-2">
+                                <div class="col-12 col-md-3 d-flex flex-column">
                                     <label class="form-label" for="publicCaptcha">Quanto é <?= htmlspecialchars((string) ($captcha['question'] ?? '')) ?>?</label>
-                                    <input class="form-control" id="publicCaptcha" name="captcha" inputmode="numeric" autocomplete="off" required>
+                                    <input class="form-control mt-auto" id="publicCaptcha" name="captcha" inputmode="numeric" autocomplete="off" required>
                                 </div>
                             <?php elseif ($antiBotProvider === 'recaptcha' && $antiBotSiteKey !== ''): ?>
-                                <div class="col-md-3">
+                                <div class="col-12 col-md-3 d-flex flex-column">
                                     <label class="form-label">Segurança</label>
-                                    <div class="form-control-plaintext text-secondary">Proteção reCAPTCHA ativa.</div>
+                                    <div class="form-control-plaintext text-secondary mt-auto mb-0">Proteção reCAPTCHA ativa.</div>
                                 </div>
                             <?php elseif ($antiBotProvider === 'turnstile' && $antiBotSiteKey !== ''): ?>
-                                <div class="col-md-3">
+                                <div class="col-12 col-md-3 d-flex flex-column">
                                     <label class="form-label">Segurança</label>
-                                    <div class="cf-turnstile" data-sitekey="<?= htmlspecialchars($antiBotSiteKey) ?>"></div>
+                                    <div class="cf-turnstile mt-auto" data-sitekey="<?= htmlspecialchars($antiBotSiteKey) ?>"></div>
                                 </div>
                             <?php endif; ?>
-                            <div class="col-md-2">
-                                <button class="btn btn-primary w-100" type="submit" id="publicSearchButton">Consultar</button>
+                            <div class="col-12 col-md-2 d-flex flex-column">
+                                <button class="btn btn-primary w-100 mt-auto" type="submit" id="publicSearchButton">Consultar</button>
                             </div>
                         </form>
                     </section>
@@ -238,12 +255,13 @@ if ((int) ($settings['show_address'] ?? 0) === 1 && $tenantAddress !== '') {
     const tabs = document.getElementById('publicBoletoTabs');
     const antiBotProvider = <?= json_encode($antiBotProvider) ?>;
     const antiBotSiteKey = <?= json_encode($antiBotSiteKey) ?>;
+    const exerciseYearLocked = <?= $exerciseYearLocked ? 'true' : 'false' ?>;
     let boletosPager = null;
     let guiasPager = null;
 
     document.addEventListener('DOMContentLoaded', () => {
         document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((el) => new bootstrap.Tooltip(el));
-        if (window.SindGSearchableSelect) {
+        if (window.SindGSearchableSelect && !exerciseYearLocked) {
             window.SindGSearchableSelect.enhance(
                 document.getElementById('publicExerciseYear'),
                 {placeholder: 'Todos os exercícios', allowClear: true, emptyText: 'Nenhum exercício encontrado.'}

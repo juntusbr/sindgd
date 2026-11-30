@@ -303,6 +303,99 @@ final class HolidayController extends Controller
         $this->respond(true, [], 'Feriado excluído com sucesso.');
     }
 
+    #[OA\Get(
+        path: '/api/master-data/calendar-settings',
+        operationId: 'calendarSettingsShow',
+        summary: 'Consulta se o vencimento é prorrogado para o próximo dia útil',
+        tags: ['Feriados'],
+        security: [['session' => []]],
+        responses: [
+            new OA\Response(response: 200, description: 'Configuração retornada.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function calendarSettings(): void
+    {
+        $user = $this->requireView(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $enabled = (new CalendarService())->shiftsDueDateToBusinessDay($this->tenantId($user));
+
+        $this->respond(true, [
+            'shift_due_date_to_business_day' => $enabled ? 1 : 0,
+        ], 'Configuração de vencimento carregada.');
+    }
+
+    #[OA\Put(
+        path: '/api/master-data/calendar-settings',
+        operationId: 'calendarSettingsSave',
+        summary: 'Salva se o vencimento é prorrogado para o próximo dia útil',
+        tags: ['Feriados'],
+        security: [['session' => []]],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['shift_due_date_to_business_day'],
+                properties: [
+                    new OA\Property(property: 'shift_due_date_to_business_day', type: 'boolean'),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(response: 200, description: 'Configuração salva.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 401, description: 'Nao autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissao.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Dados invalidos.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ]
+    )]
+    public function saveCalendarSettings(): void
+    {
+        $user = $this->requireManage(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $payload = $this->jsonPayload();
+
+        if (!array_key_exists('shift_due_date_to_business_day', $payload)) {
+            $this->respond(false, [], 'Informe se o vencimento deve ser prorrogado.', 422);
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $calendar = new CalendarService();
+        $before = $calendar->shiftsDueDateToBusinessDay($tenantId) ? 1 : 0;
+        $after = $this->booleanFlag($payload['shift_due_date_to_business_day']) ? 1 : 0;
+        $calendar->saveShiftDueDateToBusinessDay($tenantId, $after === 1);
+        CalendarService::clearCache();
+
+        $this->auditLog('UPDATE_SETTINGS', 'tenants', $tenantId, [
+            'shift_due_date_to_business_day' => $before,
+        ], [
+            'shift_due_date_to_business_day' => $after,
+        ], $tenantId);
+        Logger::write('Prorrogação de vencimento atualizada', 'INFO', [
+            'tenant_id' => $tenantId,
+            'shift_due_date_to_business_day' => $after,
+        ]);
+
+        $this->respond(true, [
+            'shift_due_date_to_business_day' => $after,
+        ], 'Configuração de vencimento salva.');
+    }
+
     private function requireView(bool $json = false): ?array
     {
         if ($this->requireTenantPanelContext($json) === null) {
@@ -353,6 +446,19 @@ final class HolidayController extends Controller
         }
 
         return true;
+    }
+
+    private function booleanFlag(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if (is_int($value)) {
+            return $value === 1;
+        }
+
+        return in_array(strtolower(trim((string) $value)), ['1', 'true', 'on', 'yes'], true);
     }
 
     private function validDate(string $date): bool

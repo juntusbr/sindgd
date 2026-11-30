@@ -18,6 +18,7 @@ use App\Repositories\TenantSmtpRepository;
 use App\Security\CredentialService;
 use App\Security\Permissions;
 use App\Security\Roles;
+use App\Services\CalendarService;
 use App\Services\SmtpMailerService;
 use OpenApi\Attributes as OA;
 use PDO;
@@ -486,12 +487,15 @@ final class TenantModuleController extends Controller
             return;
         }
 
+        $tenantId = $this->tenantId($user);
+
         $this->render('pages/boletos.php', [
             'title'               => 'Guias e Boletos',
             'user'                => $user,
             'panel'               => 'tenant',
             'theme'               => 'light',
-            'boletoEmailDefaults' => (new BoletoEmailRepository())->settings($this->tenantId($user)),
+            'boletoEmailDefaults' => (new BoletoEmailRepository())->settings($tenantId),
+            'shiftDueDateToBusinessDay' => (new CalendarService())->shiftsDueDateToBusinessDay($tenantId),
         ]);
     }
 
@@ -867,6 +871,7 @@ final class TenantModuleController extends Controller
             'show_address' => (int) ($portalSettings['show_address'] ?? 0),
             'show_phone' => (int) ($portalSettings['show_phone'] ?? 0),
             'show_mobile' => (int) ($portalSettings['show_mobile'] ?? 0),
+            'current_exercise_year' => $portalSettings['current_exercise_year'] ?? null,
         ];
 
         $this->respond(true, $tenant, 'Configurações carregadas.');
@@ -894,15 +899,31 @@ final class TenantModuleController extends Controller
             return;
         }
 
+        $currentExerciseYearProvided = array_key_exists('current_exercise_year', $payload);
+        $currentExerciseYear = null;
+        if ($currentExerciseYearProvided) {
+            $parsedExerciseYear = PublicBoletoPortalRepository::parseCurrentExerciseYear($payload['current_exercise_year']);
+            if (!$parsedExerciseYear['valid']) {
+                $this->respond(false, [], $parsedExerciseYear['message'], 422);
+                return;
+            }
+            $currentExerciseYear = $parsedExerciseYear['year'];
+        }
+
         try {
             $before = $repository->settings($tenantId);
+            if (!$currentExerciseYearProvided) {
+                $existingYear = $before['current_exercise_year'] ?? null;
+                $currentExerciseYear = is_int($existingYear) ? $existingYear : null;
+            }
 
             $repository->saveContactVisibility(
                 $tenantId,
                 $contactEmailMode,
                 (bool) ($payload['show_address'] ?? false),
                 (bool) ($payload['show_phone'] ?? false),
-                (bool) ($payload['show_mobile'] ?? false)
+                (bool) ($payload['show_mobile'] ?? false),
+                $currentExerciseYear
             );
 
             $after = $repository->settings($tenantId);
@@ -912,10 +933,14 @@ final class TenantModuleController extends Controller
                 'show_address' => (int) ($after['show_address'] ?? 0),
                 'show_phone' => (int) ($after['show_phone'] ?? 0),
                 'show_mobile' => (int) ($after['show_mobile'] ?? 0),
+                'current_exercise_year' => $after['current_exercise_year'] ?? null,
             ], 'Preferências do portal público salvas.');
         } catch (\Throwable $exception) {
             $this->logError('Erro ao salvar preferências do portal público', $exception);
-            $this->respond(false, [], 'Não foi possível salvar as preferências do portal público.', 500);
+            $message = str_contains($exception->getMessage(), '137_public_boleto_portal_current_exercise_year')
+                ? 'Aplique a migration do exercício vigente antes de salvar este campo.'
+                : 'Não foi possível salvar as preferências do portal público.';
+            $this->respond(false, [], $message, 500);
         }
     }
 

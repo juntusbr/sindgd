@@ -313,7 +313,8 @@
                 {
                     label: 'Feriados',
                     sections: [
-                        ['Objetivo', 'Feriados alimentam o calendário bancário usado para prorrogar vencimentos para o próximo dia útil.'],
+                        ['Objetivo', 'Feriados alimentam o calendário do sindicato. A prorrogação de vencimento só usa esse calendário quando a opção da aba está ligada.'],
+                        ['Prorrogar vencimento', 'A opção Prorrogar vencimento em fim de semana ou feriado fica nesta aba. Ligada, o vencimento vai para o próximo dia útil. Desligada, o vencimento permanece no dia definido, mesmo em sábado, domingo ou feriado. Boletos já emitidos não são recalculados.'],
                         ['Nacionais', 'Feriados nacionais sincronizados aparecem como somente leitura e valem para todos os municípios.'],
                         ['Municipais', 'Feriados municipais são cadastrados por cidade do tenant e valem somente para aquela cidade. Não devem afetar boletos de outras cidades.'],
                         ['Replicar ano anterior', 'Quando não houver feriados municipais no ano selecionado, o sistema pode sugerir replicar o ano anterior. Revise as datas depois, pois feriados móveis podem mudar.'],
@@ -386,7 +387,7 @@
                 {
                     label: 'Boletos',
                     sections: [
-                        ['Geração', 'Gerar patronal cria boletos para contribuintes ativos vinculados ao tipo de contribuição, respeitando CCT ativa, exercício, vencimento, escritório e contribuintes selecionados. Sem CCT ativa para o exercício, a geração fica bloqueada.'],
+                        ['Geração', 'Gerar patronal cria boletos para contribuintes ativos vinculados ao tipo de contribuição, respeitando CCT ativa, exercício, vencimento, escritórios marcados e contribuintes selecionados. No modal, use Marcar todos, Todos exceto escrita própria ou selecione escritórios manualmente; vazio inclui todas as carteiras. Sem CCT ativa para o exercício, a geração fica bloqueada. O aviso de adiamento e a marca "(ajustado)" no preview só aparecem quando Prorrogar vencimento em fim de semana ou feriado está ligada em Cadastros Base > Feriados. Desligada, a data exibida é a data informada.'],
                         ['Filtros', 'Status, exercício, tipo, contribuinte, escritório, lote interno e dia gerado afetam a lista, impressão em lote, envio por e-mail e cancelamento em lote. Escritório filtra a carteira do contador.'],
                         ['Segunda via', 'Disponível para boletos em aberto ou parciais. O preview recalcula encargos para a data de referência sem gravar esses valores no boleto.'],
                         ['API bancária', 'Boletos registrados via API podem sincronizar status, alterar vencimento e receber Bolepix quando a conta estiver configurada. Alteração de vencimento só atualiza localmente se o banco aceitar.'],
@@ -675,6 +676,14 @@
                         ['Código sindical', 'Formato XXX.YYY.ZZZ.SSSSS-S: XXX é a Central Sindical (zeros para patronal), YYY a Confederação, ZZZ a Federação e SSSSS-S o número do Sindicato com dígito verificador. O campo aplica a máscara automaticamente ao digitar.'],
                         ['Controle SHZ', 'CNPJ, subdomínio operacional e vigência do acesso são governança SHZ/contrato e ficam somente leitura para o sindicato.'],
                         ['Identidade visual', 'Logo do sistema, relatórios e boletos são do sindicato. Logo bancária da ficha de compensação é global SHZ por FEBRABAN.'],
+                    ],
+                },
+                {
+                    label: 'Portal Público',
+                    sections: [
+                        ['Exercício vigente', 'O ano preenchido é o único exercício exibido no portal público de boletos. Em branco, o portal mostra todos os anos.'],
+                        ['Quem habilita', 'A SHZ liga ou desliga o portal e escolhe os tipos de contribuição publicados. O sindicato ajusta o ano, os e-mails e os contatos exibidos.'],
+                        ['Link', 'Com o portal habilitado, a aba mostra o endereço público para copiar ou abrir.'],
                     ],
                 },
                 {

@@ -276,7 +276,7 @@ declare(strict_types=1);
         mailing_label_templates: ['Modelos de etiqueta', 'Modelos usados na impressão de etiquetas.'],
         mailing_email_templates: ['Templates de e-mail', 'Modelos de texto usados nas campanhas.'],
         mailing_email_campaigns: ['Campanhas de e-mail', 'Campanhas criadas para comunicação em massa.'],
-        holidays: ['Feriados', 'Calendário usado no ajuste de vencimentos.'],
+        holidays: ['Feriados', 'Calendário consultado quando a prorrogação de vencimento está ligada.'],
         repis_authorizations: ['REPIS', 'Validações, autorizações e decisões manuais de REPIS.'],
         repis_settings: ['Configurações REPIS', 'Critérios usados para análise de elegibilidade REPIS.'],
         repis_eligibility: ['Elegibilidade REPIS', 'Consultas de elegibilidade REPIS feitas pela integração de certificados.'],
@@ -311,6 +311,7 @@ declare(strict_types=1);
         BOLETO_PAYMENT_VOIDED: ['Baixa desconsiderada', 'Uma baixa manual foi retirada dos totais, mantendo histórico.'],
         BOLETO_PAYMENT_VOID_RESTORED: ['Baixa restaurada', 'Uma baixa desconsiderada voltou a valer.'],
         STATUS_CHANGE_BATCH_CANCEL: ['Cancelamento em lote', 'Mais de uma cobrança foi cancelada por filtro.'],
+        GUIAS_SITCS_FILTER_HARD_DELETED: ['Guias SITCS apagadas do filtro', 'Guias Caixa SITCS do filtro foram apagadas de verdade. A remessa local foi desfeita e a faixa liberada. Título já transmitido no SITCS não é cancelado.'],
         API_UPDATE_DUE_DATE: ['Vencimento alterado no banco', 'Alteração de vencimento foi aceita pela API bancária.'],
         API_CANCEL_BOLETO: ['Boleto cancelado no banco', 'Cancelamento foi enviado e aceito pela API bancária.'],
         API_CANCEL_BOLETOS: ['Cancelamento via banco', 'Cancelamento bancário em lote foi solicitado.'],
@@ -525,6 +526,14 @@ declare(strict_types=1);
             open_mode: 'Visão de abertos',
             company_order: 'Ordenação de contribuintes',
             filters: 'Filtros usados',
+            quantity: 'Quantidade',
+            boleto_ids: 'Guias apagadas',
+            remittance_ids: 'Remessas removidas',
+            remittance_filenames: 'Arquivos .REM removidos',
+            deleted_paths: 'Arquivos apagados do disco',
+            missing_paths: 'Arquivos de remessa já ausentes',
+            billing_batch_ids: 'Lotes recalculados',
+            billing_batch_id: 'Lote interno',
             sort: 'Ordenação',
             column: 'Coluna',
             index: 'Índice da coluna',
@@ -684,6 +693,15 @@ declare(strict_types=1);
 
     function auditActionNature(event) {
         const action = String(event.evento || '');
+        if (action === 'GUIAS_SITCS_FILTER_HARD_DELETED') {
+            return {
+                label: 'Remoção',
+                sectionTitle: 'Guias apagadas do filtro',
+                mode: 'values',
+                values: auditHasObjectValues(event.new_values) ? event.new_values : event.old_values,
+                emptyText: 'Guias Caixa SITCS do filtro foram apagadas. A faixa foi liberada. Título já transmitido no SITCS não é cancelado.',
+            };
+        }
         const hasChanges = auditChangeRows(event.old_values, event.new_values).length > 0;
         const readActions = new Set([
             'LOGIN',

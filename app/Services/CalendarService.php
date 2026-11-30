@@ -15,6 +15,9 @@ final class CalendarService
     /** @var array<string, array<string, string>> */
     private static array $holidayCache = [];
 
+    /** @var array<int, bool> */
+    private static array $shiftDueDateCache = [];
+
     public function __construct(private ?PDO $pdo = null)
     {
     }
@@ -22,6 +25,7 @@ final class CalendarService
     public static function clearCache(): void
     {
         self::$holidayCache = [];
+        self::$shiftDueDateCache = [];
     }
 
     public function isBusinessDay(DateTimeInterface $date, ?int $cityId, int $tenantId): bool
@@ -36,9 +40,47 @@ final class CalendarService
         return !$this->isHoliday($day, $cityId, $tenantId);
     }
 
+    public function shiftsDueDateToBusinessDay(int $tenantId): bool
+    {
+        if (array_key_exists($tenantId, self::$shiftDueDateCache)) {
+            return self::$shiftDueDateCache[$tenantId];
+        }
+
+        $statement = $this->connection()->prepare(
+            'SELECT shift_due_date_to_business_day
+             FROM tenants
+             WHERE id = :tenant_id
+             LIMIT 1'
+        );
+        $statement->execute(['tenant_id' => $tenantId]);
+        $enabled = (int) $statement->fetchColumn() === 1;
+        self::$shiftDueDateCache[$tenantId] = $enabled;
+
+        return $enabled;
+    }
+
+    public function saveShiftDueDateToBusinessDay(int $tenantId, bool $enabled): void
+    {
+        $this->connection()->prepare(
+            'UPDATE tenants
+             SET shift_due_date_to_business_day = :enabled
+             WHERE id = :tenant_id'
+        )->execute([
+            'enabled' => $enabled ? 1 : 0,
+            'tenant_id' => $tenantId,
+        ]);
+
+        unset(self::$shiftDueDateCache[$tenantId]);
+    }
+
     public function getEffectiveDueDate(DateTimeInterface $date, ?int $cityId, int $tenantId): DateTimeImmutable
     {
         $original = DateTimeImmutable::createFromInterface($date);
+
+        if (!$this->shiftsDueDateToBusinessDay($tenantId)) {
+            return $original;
+        }
+
         $effective = $original;
         $guard = 0;
 

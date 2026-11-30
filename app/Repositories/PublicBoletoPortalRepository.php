@@ -10,18 +10,63 @@ use PDO;
 
 final class PublicBoletoPortalRepository
 {
+    public const CURRENT_EXERCISE_YEAR_MIN = 1990;
+    public const CURRENT_EXERCISE_YEAR_MAX = 2100;
+
+    /**
+     * Ano do exercício vigente, ou null para limpar.
+     * Valor vazio é válido e limpa a configuração. Fora de 1990–2100 é inválido.
+     *
+     * @return array{valid:bool,year:?int,message:string}
+     */
+    public static function parseCurrentExerciseYear(mixed $value): array
+    {
+        $invalid = [
+            'valid' => false,
+            'year' => null,
+            'message' => 'Informe um exercício vigente entre 1990 e 2100, ou deixe em branco para listar todos os anos.',
+        ];
+
+        if ($value === null || $value === false) {
+            return ['valid' => true, 'year' => null, 'message' => ''];
+        }
+
+        if (is_string($value)) {
+            $value = trim($value);
+            if ($value === '') {
+                return ['valid' => true, 'year' => null, 'message' => ''];
+            }
+            if (!preg_match('/^\d{4}$/', $value)) {
+                return $invalid;
+            }
+            $year = (int) $value;
+        } elseif (is_int($value)) {
+            $year = $value;
+        } else {
+            return $invalid;
+        }
+
+        if ($year < self::CURRENT_EXERCISE_YEAR_MIN || $year > self::CURRENT_EXERCISE_YEAR_MAX) {
+            return $invalid;
+        }
+
+        return ['valid' => true, 'year' => $year, 'message' => ''];
+    }
+
     /** @return array<string, mixed> */
     public function settings(int $tenantId): array
     {
+        $yearSelect = $this->hasCurrentExerciseYearColumn() ? ', current_exercise_year' : '';
         $stmt = Database::getInstance()->getConnection()->prepare(
             'SELECT enabled, captcha_enabled, anti_bot_provider, anti_bot_provider_id, privacy_link_enabled,
-                    contact_email_mode, show_address, show_phone, show_mobile
+                    contact_email_mode, show_address, show_phone, show_mobile' . $yearSelect . '
              FROM tenant_public_boleto_portal_settings
              WHERE tenant_id = :tenant_id
              LIMIT 1'
         );
         $stmt->execute(['tenant_id' => $tenantId]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        $parsedYear = self::parseCurrentExerciseYear(is_array($row) ? ($row['current_exercise_year'] ?? null) : null);
 
         return [
             'enabled' => (int) ($row['enabled'] ?? 0),
@@ -35,6 +80,7 @@ final class PublicBoletoPortalRepository
             'show_address' => (int) ($row['show_address'] ?? 0),
             'show_phone' => (int) ($row['show_phone'] ?? 0),
             'show_mobile' => (int) ($row['show_mobile'] ?? 0),
+            'current_exercise_year' => $parsedYear['valid'] ? $parsedYear['year'] : null,
         ];
     }
 
@@ -75,7 +121,7 @@ final class PublicBoletoPortalRepository
     }
 
     /** @param list<int> $typeIds */
-    public function saveSettings(int $tenantId, bool $enabled, bool $captchaEnabled, bool $privacyLinkEnabled, array $typeIds, string $antiBotProvider = 'global', ?int $antiBotProviderId = null): void
+    public function saveSettings(int $tenantId, bool $enabled, bool $captchaEnabled, bool $privacyLinkEnabled, array $typeIds, string $antiBotProvider = 'global', ?int $antiBotProviderId = null, ?int $currentExerciseYear = null): void
     {
         $pdo = Database::getInstance()->getConnection();
         $validIds = $this->validContributionTypeIds($tenantId, $typeIds);
@@ -89,25 +135,39 @@ final class PublicBoletoPortalRepository
             $antiBotProvider = 'global';
         }
 
+        $this->assertCurrentExerciseYearCanBeStored($currentExerciseYear);
+
+        $yearColumn = '';
+        $yearValue = '';
+        $yearUpdate = '';
+        $params = [
+            'tenant_id' => $tenantId,
+            'enabled' => $enabled ? 1 : 0,
+            'captcha_enabled' => $captchaEnabled ? 1 : 0,
+            'anti_bot_provider' => $antiBotProvider,
+            'anti_bot_provider_id' => $antiBotProviderId,
+            'privacy_link_enabled' => $privacyLinkEnabled ? 1 : 0,
+        ];
+        if ($this->hasCurrentExerciseYearColumn()) {
+            $yearColumn = ', current_exercise_year';
+            $yearValue = ', :current_exercise_year';
+            $yearUpdate = ',
+                    current_exercise_year = VALUES(current_exercise_year)';
+            $params['current_exercise_year'] = $currentExerciseYear;
+        }
+
         $pdo->beginTransaction();
         try {
             $pdo->prepare(
-                'INSERT INTO tenant_public_boleto_portal_settings (tenant_id, enabled, captcha_enabled, anti_bot_provider, anti_bot_provider_id, privacy_link_enabled)
-                 VALUES (:tenant_id, :enabled, :captcha_enabled, :anti_bot_provider, :anti_bot_provider_id, :privacy_link_enabled)
+                'INSERT INTO tenant_public_boleto_portal_settings (tenant_id, enabled, captcha_enabled, anti_bot_provider, anti_bot_provider_id, privacy_link_enabled' . $yearColumn . ')
+                 VALUES (:tenant_id, :enabled, :captcha_enabled, :anti_bot_provider, :anti_bot_provider_id, :privacy_link_enabled' . $yearValue . ')
                  ON DUPLICATE KEY UPDATE
                     enabled = VALUES(enabled),
                     captcha_enabled = VALUES(captcha_enabled),
                     anti_bot_provider = VALUES(anti_bot_provider),
                     anti_bot_provider_id = VALUES(anti_bot_provider_id),
-                    privacy_link_enabled = VALUES(privacy_link_enabled)'
-            )->execute([
-                'tenant_id' => $tenantId,
-                'enabled' => $enabled ? 1 : 0,
-                'captcha_enabled' => $captchaEnabled ? 1 : 0,
-                'anti_bot_provider' => $antiBotProvider,
-                'anti_bot_provider_id' => $antiBotProviderId,
-                'privacy_link_enabled' => $privacyLinkEnabled ? 1 : 0,
-            ]);
+                    privacy_link_enabled = VALUES(privacy_link_enabled)' . $yearUpdate
+            )->execute($params);
 
             $pdo->prepare(
                 'UPDATE tenant_public_boleto_portal_types
@@ -142,29 +202,44 @@ final class PublicBoletoPortalRepository
         string $contactEmailMode,
         bool $showAddress,
         bool $showPhone,
-        bool $showMobile
+        bool $showMobile,
+        ?int $currentExerciseYear = null
     ): void {
         $contactEmailMode = in_array($contactEmailMode, ['none', 'institutional', 'contribution', 'both'], true)
             ? $contactEmailMode
             : 'contribution';
 
-        Database::getInstance()->getConnection()->prepare(
-            'INSERT INTO tenant_public_boleto_portal_settings
-                (tenant_id, enabled, captcha_enabled, privacy_link_enabled, contact_email_mode, show_address, show_phone, show_mobile)
-             VALUES
-                (:tenant_id, 0, 1, 0, :contact_email_mode, :show_address, :show_phone, :show_mobile)
-             ON DUPLICATE KEY UPDATE
-                contact_email_mode = VALUES(contact_email_mode),
-                show_address = VALUES(show_address),
-                show_phone = VALUES(show_phone),
-                show_mobile = VALUES(show_mobile)'
-        )->execute([
+        $this->assertCurrentExerciseYearCanBeStored($currentExerciseYear);
+
+        $yearColumn = '';
+        $yearValue = '';
+        $yearUpdate = '';
+        $params = [
             'tenant_id' => $tenantId,
             'contact_email_mode' => $contactEmailMode,
             'show_address' => $showAddress ? 1 : 0,
             'show_phone' => $showPhone ? 1 : 0,
             'show_mobile' => $showMobile ? 1 : 0,
-        ]);
+        ];
+        if ($this->hasCurrentExerciseYearColumn()) {
+            $yearColumn = ', current_exercise_year';
+            $yearValue = ', :current_exercise_year';
+            $yearUpdate = ',
+                current_exercise_year = VALUES(current_exercise_year)';
+            $params['current_exercise_year'] = $currentExerciseYear;
+        }
+
+        Database::getInstance()->getConnection()->prepare(
+            'INSERT INTO tenant_public_boleto_portal_settings
+                (tenant_id, enabled, captcha_enabled, privacy_link_enabled, contact_email_mode, show_address, show_phone, show_mobile' . $yearColumn . ')
+             VALUES
+                (:tenant_id, 0, 1, 0, :contact_email_mode, :show_address, :show_phone, :show_mobile' . $yearValue . ')
+             ON DUPLICATE KEY UPDATE
+                contact_email_mode = VALUES(contact_email_mode),
+                show_address = VALUES(show_address),
+                show_phone = VALUES(show_phone),
+                show_mobile = VALUES(show_mobile)' . $yearUpdate
+        )->execute($params);
     }
 
     /** @return array<string, mixed>|null */
@@ -356,6 +431,28 @@ final class PublicBoletoPortalRepository
             'message' => mb_substr($message, 0, 255),
             'result_count' => $resultCount,
         ]);
+    }
+
+    private function hasCurrentExerciseYearColumn(): bool
+    {
+        static $hasColumn = null;
+        if (is_bool($hasColumn)) {
+            return $hasColumn;
+        }
+
+        $statement = Database::getInstance()->getConnection()->query(
+            "SHOW COLUMNS FROM tenant_public_boleto_portal_settings LIKE 'current_exercise_year'"
+        );
+        $hasColumn = $statement !== false && is_array($statement->fetch(PDO::FETCH_ASSOC));
+
+        return $hasColumn;
+    }
+
+    private function assertCurrentExerciseYearCanBeStored(?int $currentExerciseYear): void
+    {
+        if ($currentExerciseYear !== null && !$this->hasCurrentExerciseYearColumn()) {
+            throw new \RuntimeException('Aplique a migration 137_public_boleto_portal_current_exercise_year.sql antes de salvar o exercício vigente.');
+        }
     }
 
     /** @param list<int> $typeIds @return list<int> */

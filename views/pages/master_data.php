@@ -337,8 +337,24 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
                         <span class="avatar avatar-sm bg-info-lt text-info">i</span>
                     </div>
                     <div>
-                        <div class="fw-semibold">Feriados alimentam o Oráculo de Datas.</div>
-                        <div>Feriados nacionais aparecem como somente leitura. Feriados municipais devem ser cadastrados por cidade da base territorial e ajustam vencimentos para o próximo dia útil.</div>
+                        <div class="fw-semibold">Feriados alimentam o calendário do sindicato.</div>
+                        <div>Feriados nacionais aparecem como somente leitura. Feriados municipais são cadastrados por cidade da base territorial. Eles só prorrogam vencimento quando a opção abaixo está ligada.</div>
+                    </div>
+                </div>
+                <div class="card mb-2">
+                    <div class="card-body py-3">
+                        <div class="d-flex align-items-start justify-content-between gap-3 flex-wrap">
+                            <div>
+                                <div class="form-check form-switch mb-1">
+                                    <input class="form-check-input" type="checkbox" id="shiftDueDateToBusinessDay" <?= !empty($shift_due_date_to_business_day) ? 'checked' : '' ?> <?= $canManage ? '' : 'disabled' ?>>
+                                    <label class="form-check-label fw-semibold" for="shiftDueDateToBusinessDay">Prorrogar vencimento em fim de semana ou feriado</label>
+                                </div>
+                                <div class="form-hint">Ligada, o vencimento vai para o próximo dia útil. Desligada, fica no dia definido.</div>
+                            </div>
+                            <?php if ($canManage): ?>
+                                <button type="button" class="btn btn-orange btn-sm" id="saveShiftDueDateButton">Salvar</button>
+                            <?php endif; ?>
+                        </div>
                     </div>
                 </div>
                 <div class="card mb-2">
@@ -2039,6 +2055,50 @@ $canUseCreateButton = $canManage || $canManageContributionTypes;
     ['holidaysYear', 'holidaysCityFilter', 'holidaysScopeFilter'].forEach((id) => {
         document.getElementById(id).addEventListener('change', loadHolidays);
     });
+
+    function applyShiftDueDateSetting(enabled) {
+        const input = document.getElementById('shiftDueDateToBusinessDay');
+        if (input) {
+            input.checked = Number(enabled) === 1 || enabled === true;
+        }
+    }
+
+    function loadShiftDueDateSetting() {
+        fetch('/api/master-data/calendar-settings/')
+            .then((response) => response.json())
+            .then((payload) => {
+                if (!payload.success) {
+                    showToast(payload.message || 'Não foi possível carregar a opção de vencimento.');
+                    return;
+                }
+                applyShiftDueDateSetting(payload.data?.shift_due_date_to_business_day);
+            })
+            .catch(() => showToast('Erro ao carregar a opção de vencimento.'));
+    }
+
+    document.getElementById('saveShiftDueDateButton')?.addEventListener('click', function () {
+        const button = this;
+        const enabled = document.getElementById('shiftDueDateToBusinessDay')?.checked === true;
+        button.disabled = true;
+        fetch('/api/master-data/calendar-settings/', {
+            method: 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({shift_due_date_to_business_day: enabled}),
+        })
+            .then((response) => response.json())
+            .then((payload) => {
+                showToast(payload.message || (payload.success ? 'Configuração salva.' : 'Não foi possível salvar.'));
+                if (payload.success) {
+                    applyShiftDueDateSetting(payload.data?.shift_due_date_to_business_day);
+                }
+            })
+            .catch(() => showToast('Erro ao salvar a opção de vencimento.'))
+            .finally(() => {
+                button.disabled = false;
+            });
+    });
+
+    loadShiftDueDateSetting();
 
     function filteredHolidaysBySearch() {
         const query = (document.getElementById('holidaysSearch').value || '').toLowerCase();

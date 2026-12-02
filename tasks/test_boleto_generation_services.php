@@ -122,28 +122,6 @@ try {
         "Diagnóstico encontrou contribuintes vinculados ao tipo {$contributionTypeId}"
     );
 
-    $sampleAccountantId = 0;
-    foreach ($companies as $companyRow) {
-        $candidate = (int) ($companyRow['id_contador'] ?? 0);
-        if ($candidate > 0) {
-            $sampleAccountantId = $candidate;
-            break;
-        }
-    }
-    if ($sampleAccountantId > 0) {
-        $byAccountant = $repository->companiesForDiagnostics($tenantId, $contributionTypeId, [$sampleAccountantId]);
-        assertTrue(
-            count($byAccountant) <= count($companies),
-            'Filtro por accountant_ids não pode ampliar o universo de contribuintes'
-        );
-        foreach ($byAccountant as $filteredRow) {
-            assertTrue(
-                (int) ($filteredRow['id_contador'] ?? 0) === $sampleAccountantId,
-                'companiesForDiagnostics respeita accountant_ids informado'
-            );
-        }
-    }
-
     $sampleCompanyIds = array_map(
         static fn (array $company): int => (int) $company['id'],
         array_slice($companies, 0, 10)

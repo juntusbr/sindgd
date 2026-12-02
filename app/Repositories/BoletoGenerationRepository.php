@@ -165,11 +165,14 @@ final class BoletoGenerationRepository
                     MAX(CASE WHEN bank_registration_method = \'api\'
                                   AND nosso_numero IS NULL
                                   AND status NOT IN (\'cancelled\', \'voided\')
+                                  AND deleted_at IS NULL
                              THEN id ELSE NULL END) AS api_failed_boleto_id
              FROM boletos
              WHERE tenant_id = :tenant_id
                 AND contribution_type_id = :contribution_type_id
                 AND exercise_year = :exercise_year
+                AND deleted_at IS NULL
+                AND status NOT IN (\'cancelled\', \'voided\')
                 AND company_id IN (' . implode(',', $placeholders) . ')
              GROUP BY company_id'
         );
@@ -245,9 +248,8 @@ final class BoletoGenerationRepository
 
     public function hasExistingBoleto(int $tenantId, int $companyId, int $typeId, int $year, int $rateId, int $bankAccountId): bool
     {
-        // Soft delete não libera a faixa: deleted_at preenchido continua
-        // bloqueando, mesmo se o status for cancelled/voided. A unique key
-        // uq_boletos_generation_guard também permanece.
+        // Bloqueia boleto ainda vigente (inclui removido da plataforma com status não
+        // cancelado). Cancelados/anulados não bloqueiam; o histórico permanece (sem DELETE).
         $statement = Database::getInstance()->getConnection()->prepare(
             'SELECT COUNT(*)
              FROM boletos
@@ -257,10 +259,7 @@ final class BoletoGenerationRepository
                 AND exercise_year = :exercise_year
                 AND contribution_rate_id = :contribution_rate_id
                 AND bank_account_id = :bank_account_id
-                AND (
-                    deleted_at IS NOT NULL
-                    OR status NOT IN ("cancelled", "voided")
-                )'
+                AND status NOT IN ("cancelled", "voided")'
         );
         $statement->execute([
             'tenant_id' => $tenantId,
@@ -276,28 +275,8 @@ final class BoletoGenerationRepository
 
     public function purgeUnregisteredCancelledBoletos(int $tenantId, int $companyId, int $typeId, int $year, int $rateId, int $bankAccountId): void
     {
-        // Remove cancelled/voided boletos que não estão registrados na API moderna do banco.
-        // Boletos com bank_registration_method='api' têm registro vivo no Sicoob/BB e
-        // exigem cancelamento formal antes de serem excluídos — esses são preservados.
-        // Boleto com deleted_at nunca é apagado fisicamente: a linha segue travando a faixa.
-        Database::getInstance()->getConnection()->prepare(
-            'DELETE FROM boletos
-              WHERE tenant_id = :tenant_id
-                AND company_id = :company_id
-                AND contribution_type_id = :contribution_type_id
-                AND exercise_year = :exercise_year
-                AND contribution_rate_id = :contribution_rate_id
-                AND bank_account_id = :bank_account_id
-                AND deleted_at IS NULL
-                AND status IN ("cancelled", "voided")
-                AND (bank_registration_method IS NULL OR bank_registration_method != "api")'
-        )->execute([
-            'tenant_id' => $tenantId,
-            'company_id' => $companyId,
-            'contribution_type_id' => $typeId,
-            'exercise_year' => $year,
-            'contribution_rate_id' => $rateId,
-            'bank_account_id' => $bankAccountId,
-        ]);
+        // Mantido por compatibilidade do fluxo de geração. O histórico não é apagado:
+        // uq_boletos_generation_guard (migration 138) só impede mais de um boleto
+        // vigente na mesma faixa; cancelados/anulados e soft delete permanecem no banco.
     }
 }

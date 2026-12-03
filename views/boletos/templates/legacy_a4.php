@@ -55,6 +55,7 @@ if (preg_match('/^data:image\//', $pixQrText) === 1 || preg_match('/^https?:\/\/
 } elseif (preg_match('/^[A-Za-z0-9+\/=]{120,}$/', $pixQrText) === 1) {
     $pixImageSrc = 'data:image/png;base64,' . $pixQrText;
 }
+$forDompdf = !empty($data['render']['dompdf']);
 if ($pixImageSrc === '' && $pixText !== '' && class_exists(\BaconQrCode\Writer::class)) {
     try {
         $pixRenderer = new \BaconQrCode\Renderer\ImageRenderer(
@@ -181,6 +182,21 @@ if ($pixImageSrc === '' && $pixText !== '' && class_exists(\BaconQrCode\Writer::
             .toolbar { display: none; }
             .sheet { margin: 0; min-height: 0; padding: 16px 30px 10px; width: 100%; }
         }
+        @media dompdf {
+            body { background: #fff; }
+            .toolbar { display: none !important; }
+            .sheet {
+                margin: 0 !important;
+                min-height: 0 !important;
+                padding: 12mm 10mm 8mm !important;
+                width: 100% !important;
+                max-width: 100% !important;
+            }
+            .top { display: table !important; width: 100% !important; table-layout: fixed !important; }
+            .top > div { display: table-cell !important; vertical-align: top !important; }
+            .top > div:first-child { width: 30% !important; }
+            .bank-block { display: none !important; }
+        }
     </style>
 </head>
 <body>
@@ -252,6 +268,9 @@ if ($pixImageSrc === '' && $pixText !== '' && class_exists(\BaconQrCode\Writer::
         <?php if ($latePaymentText !== ''): ?><div class="after-text"><?= nl2br($this->e($this->interpolateBoletoText($latePaymentText, $boleto, $data))) ?></div><?php endif; ?>
         <?php if ($afterTableText !== ''): ?><div class="after-text"><?= nl2br($this->e($this->interpolateBoletoText($afterTableText, $boleto, $data))) ?></div><?php endif; ?>
 
+        <?php if ($forDompdf): ?>
+            <?php require __DIR__ . '/partials/legacy_a4_ficha_dompdf.php'; ?>
+        <?php else: ?>
         <div class="cut"></div>
 
         <section class="bank-block">
@@ -378,6 +397,7 @@ if ($pixImageSrc === '' && $pixText !== '' && class_exists(\BaconQrCode\Writer::
                 </div>
             </div>
         </section>
+        <?php endif; ?>
 
         <?php if ($footerText !== ''): ?><p class="after-text"><?= nl2br($this->e($this->interpolateBoletoText($footerText, $boleto, $data))) ?></p><?php endif; ?>
     </main>

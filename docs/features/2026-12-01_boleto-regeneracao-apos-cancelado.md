@@ -11,7 +11,7 @@ Caso real (tenant 13): empresa teste `EMPRESA TESTE SINCOMERCIO`, patronal 2027,
 | Situação | Diagnóstico | Nova geração | Histórico no banco |
 |----------|-------------|--------------|--------------------|
 | Boleto em aberto/parcial/pago visível | Com boleto | Bloqueada | — |
-| Boleto em aberto removido da plataforma (`deleted_at`, status não cancelado) | Com boleto | Bloqueada (título ainda vigente) | Linha antiga mantida |
+| Boleto em aberto removido da plataforma (`deleted_at`, status não cancelado) | Sem boleto ativo | Permitida (índice `generation_guard_active`) | Linha antiga mantida; título no banco pode seguir vigente |
 | Cancelado/anulado (com ou sem `deleted_at`) | Sem boleto ativo | Permitida | **Todas** as gerações anteriores permanecem |
 | Outro vigente na mesma faixa | Com boleto | Bloqueada | — |
 

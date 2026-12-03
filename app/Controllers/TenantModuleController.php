@@ -1575,6 +1575,7 @@ final class TenantModuleController extends Controller
             ? $payload['accountant_email_policy']
             : 'primary';
         $includeCompanyCopy = !empty($payload['include_company_copy']) ? 1 : 0;
+        $sendGroupedPdf = !empty($payload['send_grouped_pdf']) ? 1 : 0;
 
         if ($defaultSubject === null || trim($defaultSubject) === '') {
             $this->respond(false, [], 'Assunto padrão é obrigatório.', 422);
@@ -1595,6 +1596,7 @@ final class TenantModuleController extends Controller
             'company_email_policy' => $companyEmailPolicy,
             'accountant_email_policy' => $accountantEmailPolicy,
             'include_company_copy' => $includeCompanyCopy,
+            'send_grouped_pdf' => $sendGroupedPdf,
             'updated_by'      => (int) ($user['id'] ?? 0),
         ]);
 
@@ -1605,6 +1607,7 @@ final class TenantModuleController extends Controller
             'company_email_policy' => $companyEmailPolicy,
             'accountant_email_policy' => $accountantEmailPolicy,
             'include_company_copy' => $includeCompanyCopy,
+            'send_grouped_pdf' => $sendGroupedPdf,
         ], $tenantId);
 
         $this->respond(true, [], 'Template de e-mail de boleto salvo com sucesso.');

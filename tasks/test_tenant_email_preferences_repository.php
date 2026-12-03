@@ -89,6 +89,7 @@ try {
         'company_email_policy' => 'all',
         'accountant_email_policy' => 'general',
         'include_company_copy' => 1,
+        'send_grouped_pdf' => 1,
         'updated_by' => $userId,
     ]);
 
@@ -99,6 +100,7 @@ try {
     assertTrue(($boletoSettings['company_email_policy'] ?? '') === 'all', 'Boleto settings salva política de e-mails do contribuinte');
     assertTrue(($boletoSettings['accountant_email_policy'] ?? '') === 'general', 'Boleto settings salva política de e-mails do escritório');
     assertTrue((int) ($boletoSettings['include_company_copy'] ?? 0) === 1, 'Boleto settings salva cópia ao contribuinte');
+    assertTrue((int) ($boletoSettings['send_grouped_pdf'] ?? 0) === 1, 'Boleto settings salva agrupamento ao escritório');
 
     $mailingRepository = new TenantMailingSettingsRepository();
     $mailingRepository->save($tenantId, [

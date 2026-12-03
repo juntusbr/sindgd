@@ -877,6 +877,15 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                                     <span class="form-check-label">Copiar contribuinte quando enviar ao escritório</span>
                                                 </label>
                                             </div>
+                                            <div class="col-12">
+                                                <label class="form-check">
+                                                    <input class="form-check-input" id="be_send_grouped_pdf" type="checkbox">
+                                                    <span class="form-check-label">Agrupar boletos ao escritório</span>
+                                                </label>
+                                                <div class="form-hint">
+                                                    Disponível com destinatário &quot;escritório&quot;. Envia <strong>um link por pacote</strong> com até 100 boletos na mesma página (impressão no navegador). Acima de 100, divide em partes (assunto 1/2, 2/2). Cópias ao contribuinte continuam com link individual por boleto.
+                                                </div>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -1566,6 +1575,8 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                     if (accountantPolicy) accountantPolicy.value = s.accountant_email_policy || 'primary';
                     const includeCopy = document.getElementById('be_include_company_copy');
                     if (includeCopy) includeCopy.checked = Number(s.include_company_copy || 0) === 1;
+                    const groupedPdf = document.getElementById('be_send_grouped_pdf');
+                    if (groupedPdf) groupedPdf.checked = Number(s.send_grouped_pdf || 0) === 1;
                     const varsList = document.getElementById('boletoEmailVarsList');
                     if (varsList && payload.data?.variables) {
                         varsList.textContent = 'Variáveis: ' + payload.data.variables.join('  ');
@@ -1592,6 +1603,7 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                     company_email_policy: document.getElementById('be_company_email_policy')?.value || 'email_1',
                     accountant_email_policy: document.getElementById('be_accountant_email_policy')?.value || 'primary',
                     include_company_copy: document.getElementById('be_include_company_copy')?.checked ? 1 : 0,
+                    send_grouped_pdf: document.getElementById('be_send_grouped_pdf')?.checked ? 1 : 0,
                 }),
             })
                 .then((r) => r.json())

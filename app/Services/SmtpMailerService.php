@@ -33,8 +33,17 @@ final class SmtpMailerService
         return 'Conexão SMTP realizada com sucesso.';
     }
 
-    public function send(string $toEmail, string $toName, string $subject, string $html, ?string $text = null): string
-    {
+    /**
+     * @param array<int, array{filename:string, content:string, mime?:string}> $attachments
+     */
+    public function send(
+        string $toEmail,
+        string $toName,
+        string $subject,
+        string $html,
+        ?string $text = null,
+        array $attachments = []
+    ): string {
         $this->assertEmailAddress($toEmail, 'destinatário');
         $this->assertHeaderValue($toName, 'nome do destinatário');
         $this->assertHeaderValue($subject, 'assunto');
@@ -49,7 +58,7 @@ final class SmtpMailerService
             $this->assertHeaderValue($fromName, 'nome do remetente');
             $bccEmails = $this->bccEmails($toEmail);
             $messageId = sprintf('<%s.%s@%s>', bin2hex(random_bytes(10)), time(), $this->hostName());
-            $body = $this->buildMessage($fromEmail, $fromName, $replyTo, $toEmail, $toName, $subject, $html, $text, $messageId);
+            $body = $this->buildMessage($fromEmail, $fromName, $replyTo, $toEmail, $toName, $subject, $html, $text, $messageId, $attachments);
 
             $this->command('MAIL FROM:<' . $fromEmail . '>', [250]);
             $this->command('RCPT TO:<' . $toEmail . '>', [250, 251]);
@@ -239,6 +248,9 @@ final class SmtpMailerService
         return $response;
     }
 
+    /**
+     * @param array<int, array{filename:string, content:string, mime?:string}> $attachments
+     */
     private function buildMessage(
         string $fromEmail,
         string $fromName,
@@ -248,10 +260,18 @@ final class SmtpMailerService
         string $subject,
         string $html,
         ?string $text,
-        string $messageId
+        string $messageId,
+        array $attachments = []
     ): string {
-        $boundary = 'sindg_' . bin2hex(random_bytes(12));
         $text = $text ?: trim(strip_tags(str_replace(['<br>', '<br/>', '<br />'], "\n", $html)));
+        $altBoundary = 'sindg_alt_' . bin2hex(random_bytes(8));
+        $alternativeBody = "--{$altBoundary}\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+            . quoted_printable_encode($text)
+            . "\r\n--{$altBoundary}\r\n"
+            . "Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+            . quoted_printable_encode($html)
+            . "\r\n--{$altBoundary}--\r\n";
 
         $headers = [
             'Date: ' . date(DATE_RFC2822),
@@ -261,17 +281,47 @@ final class SmtpMailerService
             'Reply-To: ' . $this->mailbox($replyTo, $fromName),
             'Subject: ' . $this->encodeHeader($subject),
             'MIME-Version: 1.0',
-            'Content-Type: multipart/alternative; boundary="' . $boundary . '"',
         ];
 
-        return implode("\r\n", $headers)
-            . "\r\n\r\n--{$boundary}\r\n"
-            . "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
-            . quoted_printable_encode($text)
-            . "\r\n--{$boundary}\r\n"
-            . "Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
-            . quoted_printable_encode($html)
-            . "\r\n--{$boundary}--\r\n";
+        if ($attachments === []) {
+            $headers[] = 'Content-Type: multipart/alternative; boundary="' . $altBoundary . '"';
+
+            return implode("\r\n", $headers) . "\r\n\r\n" . $alternativeBody;
+        }
+
+        $mixedBoundary = 'sindg_mix_' . bin2hex(random_bytes(8));
+        $headers[] = 'Content-Type: multipart/mixed; boundary="' . $mixedBoundary . '"';
+
+        $body = implode("\r\n", $headers)
+            . "\r\n\r\n--{$mixedBoundary}\r\n"
+            . "Content-Type: multipart/alternative; boundary=\"{$altBoundary}\"\r\n\r\n"
+            . $alternativeBody;
+
+        foreach ($attachments as $attachment) {
+            $filename = $this->sanitizeAttachmentFilename((string) ($attachment['filename'] ?? 'anexo.pdf'));
+            $mime = trim((string) ($attachment['mime'] ?? 'application/pdf'));
+            if ($mime === '') {
+                $mime = 'application/pdf';
+            }
+            $content = (string) ($attachment['content'] ?? '');
+            $body .= "\r\n--{$mixedBoundary}\r\n"
+                . 'Content-Type: ' . $mime . '; name="' . $filename . "\"\r\n"
+                . 'Content-Transfer-Encoding: base64' . "\r\n"
+                . 'Content-Disposition: attachment; filename="' . $filename . "\"\r\n\r\n"
+                . chunk_split(base64_encode($content));
+        }
+
+        return $body . "\r\n--{$mixedBoundary}--\r\n";
+    }
+
+    private function sanitizeAttachmentFilename(string $filename): string
+    {
+        $filename = trim(str_replace(['"', "\r", "\n", '\\'], '', $filename));
+        if ($filename === '') {
+            return 'anexo.pdf';
+        }
+
+        return mb_substr($filename, 0, 180);
     }
 
     private function mailbox(string $email, string $name = ''): string

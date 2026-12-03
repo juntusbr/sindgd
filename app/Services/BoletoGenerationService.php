@@ -78,6 +78,8 @@ final class BoletoGenerationService
                 if ($repository->hasExistingBoleto($tenantId, (int) $company['id'], $contributionTypeId, $exerciseYear, (int) $rate['id'], (int) $type['bank_account_id'])) {
                     $skipped[] = [
                         'company_id' => (int) $company['id'],
+                        'razao_social' => (string) ($company['razao_social'] ?? ''),
+                        'cnpj' => (string) ($company['cnpj'] ?? ''),
                         'reason' => 'Boleto já gerado para este tipo, exercício e versão.',
                     ];
                     continue;

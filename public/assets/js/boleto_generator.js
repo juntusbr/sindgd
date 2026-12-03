@@ -557,6 +557,38 @@
         }
     }
 
+    function showSkippedCompanies(skipped, message) {
+        confirming = false;
+        pendingPayload = null;
+        document.getElementById('batchFormFields')?.classList.add('d-none');
+        document.getElementById('batchBackButton')?.classList.remove('d-none');
+        const rows = skipped.slice(0, 40).map((item) => {
+            const name = item.razao_social || `Contribuinte #${item.company_id || '?'}`;
+            return `<tr>
+                <td>${escapeHtml(name)}<div class="text-muted small">${escapeHtml(item.cnpj || '-')}</div></td>
+                <td>${escapeHtml(item.reason || '-')}</td>
+            </tr>`;
+        }).join('');
+        const confirmDiv = document.getElementById('batchConfirmContent');
+        confirmDiv.innerHTML = `
+            <div class="alert alert-warning">
+                <div class="fw-semibold">${escapeHtml(message || 'Nenhum boleto foi gerado.')}</div>
+                <div class="small mt-1">Resposta da API (não é CSRF). Nenhum título novo foi criado — veja os motivos abaixo.</div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered mb-0">
+                    <thead><tr><th>Contribuinte</th><th>Motivo</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>`;
+        confirmDiv.classList.remove('d-none');
+        const button = document.getElementById('saveBatchButton');
+        if (button) {
+            button.disabled = false;
+            button.textContent = 'Voltar e ajustar';
+        }
+    }
+
     function ensureProgressModal() {
         let modal = document.getElementById('apiGenerationProgressModal');
         if (!modal) {
@@ -599,12 +631,25 @@
         document.getElementById('apiGenerationProgressDetails').textContent = `Pendentes: ${pending} · Erros: ${errors}`;
     }
 
+    function isJobComplete(job) {
+        if (['completed', 'failed', 'cancelled'].includes(String(job?.status || ''))) {
+            return true;
+        }
+        const total = Number(job?.total || 0);
+        if (total <= 0) {
+            return false;
+        }
+        const pending = Number(job?.pending || 0) + Number(job?.processing || 0);
+        const done = Number(job?.registered || 0) + Number(job?.errors || 0);
+        return pending === 0 && done >= total;
+    }
+
     function pollJob(jobId) {
         if (!jobId) return;
         fetch('/api/boletos/generation-jobs/process/', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({id: jobId}),
+            body: JSON.stringify({id: jobId, limit: 25}),
         })
             .then((response) => response.json())
             .then((payload) => {
@@ -614,7 +659,11 @@
                 }
                 const job = payload.data || {};
                 renderProgress(job);
-                if (['completed', 'failed', 'cancelled'].includes(job.status)) {
+                if (isJobComplete(job)) {
+                    if (job.status !== 'completed') {
+                        job.status = 'completed';
+                        renderProgress(job);
+                    }
                     showToast(`Processamento concluído: ${Number(job.registered || 0)} registrado(s), ${Number(job.errors || 0)} com erro.`);
                     currentOptions.onSuccess?.({success: true, data: {job}});
                     return;
@@ -670,9 +719,15 @@
                 setSubmitDisabled(false);
                 const data = result.data || {};
                 const invalidCompanies = Array.isArray(data.invalid_companies) ? data.invalid_companies : [];
+                const skipped = Array.isArray(data.skipped) ? data.skipped : [];
                 if (data.requires_confirmation && invalidCompanies.length > 0) {
                     showToast(result.message || 'Alguns contribuintes ficarão fora da geração.');
                     showSitcsExclusions(invalidCompanies, result.message || '', Number(data.valid_count || 0));
+                    return;
+                }
+                if (skipped.length > 0) {
+                    showSkippedCompanies(skipped, result.message || `Nenhum ${labels().singular} foi gerado.`);
+                    showToast(result.message || `Nenhum ${labels().singular} foi gerado — veja os motivos.`);
                     return;
                 }
                 showToast(bankErrorMessage(result, `Não foi possível gerar ${labels().plural}.`));

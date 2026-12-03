@@ -103,6 +103,8 @@ final class BoletoApiRegistrationJobService
     /** @return array<string, mixed>|null */
     public function status(int $tenantId, int $jobId): ?array
     {
+        $this->reconcileJobItems($tenantId, $jobId);
+
         $pdo = Database::getInstance()->getConnection();
         $jobStmt = $pdo->prepare(
             'SELECT *
@@ -182,6 +184,8 @@ final class BoletoApiRegistrationJobService
             return ['success' => false, 'message' => 'Tarefa de geração não encontrada.'];
         }
 
+        $this->reconcileJobItems($tenantId, $jobId);
+
         if (in_array((string) $job['status'], ['completed', 'failed', 'cancelled'], true)) {
             return ['success' => true, 'job' => $this->status($tenantId, $jobId)];
         }
@@ -194,6 +198,7 @@ final class BoletoApiRegistrationJobService
 
         $items = $this->pendingItems($tenantId, $jobId, max(1, min(50, $limit)));
         if ($items === []) {
+            $this->reconcileJobItems($tenantId, $jobId);
             $status = $this->status($tenantId, $jobId);
             return ['success' => true, 'job' => $status];
         }
@@ -494,6 +499,38 @@ final class BoletoApiRegistrationJobService
              SET status = "completed", finished_at = COALESCE(finished_at, NOW())
              WHERE id = :id AND tenant_id = :tenant_id AND status IN ("pending", "processing")'
         )->execute(['id' => $jobId, 'tenant_id' => $tenantId]);
+    }
+
+    private function reconcileJobItems(int $tenantId, int $jobId): void
+    {
+        $pdo = Database::getInstance()->getConnection();
+
+        $pdo->prepare(
+            'UPDATE boleto_generation_job_items ji
+             INNER JOIN boletos b
+                ON b.id = ji.boleto_id
+               AND b.tenant_id = ji.tenant_id
+             SET ji.status = "registered",
+                 ji.nosso_numero = COALESCE(NULLIF(ji.nosso_numero, ""), b.nosso_numero),
+                 ji.error_message = NULL,
+                 ji.retryable = 0
+             WHERE ji.tenant_id = :tenant_id
+               AND ji.job_id = :job_id
+               AND ji.status IN ("pending", "processing")
+               AND b.nosso_numero IS NOT NULL
+               AND TRIM(b.nosso_numero) <> ""'
+        )->execute(['tenant_id' => $tenantId, 'job_id' => $jobId]);
+
+        $pdo->prepare(
+            'UPDATE boleto_generation_job_items
+             SET status = "pending"
+             WHERE tenant_id = :tenant_id
+               AND job_id = :job_id
+               AND status = "processing"
+               AND updated_at < (NOW() - INTERVAL 3 MINUTE)'
+        )->execute(['tenant_id' => $tenantId, 'job_id' => $jobId]);
+
+        $this->refreshCounters($tenantId, $jobId);
     }
 
     private function failAllPending(int $tenantId, int $jobId, string $message): void

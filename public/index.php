@@ -587,6 +587,8 @@ $router->get('/api/boletos/email/history/', [$boletoController, 'emailHistory'])
 $router->get('/api/boletos/form-data', [$boletoController, 'formData']);
 $router->get('/app/boletos/segunda-via', [$boletoController, 'secondCopyPrint']);
 $router->get('/boleto', [$boletoController, 'publicSecondCopy']);
+$router->get('/boleto/pacote', [$boletoController, 'publicBundleSecondCopy']);
+$router->get('/boleto/pacote/', [$boletoController, 'publicBundleSecondCopy']);
 $router->get('/app/boletos/impressao-lote', [$boletoController, 'toolsBatchPrint']);
 $router->get('/api/repis', [$repisController, 'list']);
 $router->get('/api/repis/form-data', [$repisController, 'formData']);

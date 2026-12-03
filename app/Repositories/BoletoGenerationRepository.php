@@ -248,8 +248,8 @@ final class BoletoGenerationRepository
 
     public function hasExistingBoleto(int $tenantId, int $companyId, int $typeId, int $year, int $rateId, int $bankAccountId): bool
     {
-        // Bloqueia boleto ainda vigente (inclui removido da plataforma com status não
-        // cancelado). Cancelados/anulados não bloqueiam; o histórico permanece (sem DELETE).
+        // Alinhado a generation_guard_active (migration 138): só bloqueia boleto visível
+        // na plataforma. Cancelados/anulados e removidos (deleted_at) liberam nova emissão.
         $statement = Database::getInstance()->getConnection()->prepare(
             'SELECT COUNT(*)
              FROM boletos
@@ -259,6 +259,7 @@ final class BoletoGenerationRepository
                 AND exercise_year = :exercise_year
                 AND contribution_rate_id = :contribution_rate_id
                 AND bank_account_id = :bank_account_id
+                AND deleted_at IS NULL
                 AND status NOT IN ("cancelled", "voided")'
         );
         $statement->execute([

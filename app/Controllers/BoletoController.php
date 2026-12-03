@@ -19,8 +19,12 @@ use App\Repositories\BoletoPrintBatchRepository;
 use App\Repositories\TenantSmtpRepository;
 use App\Security\DataMasker;
 use App\Security\Permissions;
+use App\Services\BoletoDispatchBatchService;
 use App\Services\BoletoEmailRecipientService;
 use App\Services\BoletoEmailSendService;
+use App\Services\BoletoPublicBundleTokenService;
+use App\Services\BoletoSecondCopyDataService;
+use App\Services\BoletoSecondCopyViewRenderer;
 use App\Services\BankingEligibilityService;
 use App\Services\BoletoApiRegistrationJobService;
 use App\Services\BoletoBankRegistrationService;
@@ -688,7 +692,14 @@ final class BoletoController extends Controller
             $batchDueDate = (string) $localBatch['batch_due_date'];
 
             if ($generated === []) {
-                $this->respond(false, ['skipped' => $skipped], 'Nenhum boleto foi gerado.', 422);
+                $this->respond(
+                    false,
+                    ['skipped' => $skipped],
+                    $skipped === []
+                        ? 'Nenhum boleto foi gerado.'
+                        : 'Nenhum boleto foi gerado. Todos os contribuintes do filtro já possuem boleto vigente para este tipo e exercício (veja a lista de motivos).',
+                    422
+                );
                 return;
             }
         } catch (Throwable $exception) {
@@ -787,7 +798,8 @@ final class BoletoController extends Controller
             return;
         }
 
-        $result = (new BoletoApiRegistrationJobService())->process($this->tenantId($user), $jobId, 10);
+        $limit = max(1, min(50, (int) ($payload['limit'] ?? 10)));
+        $result = (new BoletoApiRegistrationJobService())->process($this->tenantId($user), $jobId, $limit);
         if (!($result['success'] ?? false)) {
             $this->respond(false, [], (string) ($result['message'] ?? 'Não foi possível processar a tarefa.'), 422);
             return;
@@ -1447,7 +1459,7 @@ final class BoletoController extends Controller
         path: '/api/boletos/delete',
         operationId: 'boletosSoftDelete',
         summary: 'Remover boleto da plataforma',
-        description: 'Grava deleted_at sem apagar a linha, sem alterar o status e sem chamar o banco. O título continua no banco e a faixa de geração permanece ocupada.',
+        description: 'Grava deleted_at sem apagar a linha, sem alterar o status e sem chamar o banco. O título pode continuar válido no banco; na plataforma some da lista e a faixa de geração fica livre para novo boleto (histórico preservado).',
         tags: ['Boletos'],
         security: [['session' => []]],
         parameters: [
@@ -3792,19 +3804,30 @@ final class BoletoController extends Controller
         $batchLimit = $this->boletoEmailBatchLimit($tenantId);
         $consolidateByAccountant = (string) ($_GET['consolidate_by_accountant'] ?? '') === '1'
             && ($settings['email_recipient'] ?? 'company') === 'accountant';
+        $sendGroupedPdf = (int) ($settings['send_grouped_pdf'] ?? 0) === 1
+            && ($settings['email_recipient'] ?? 'company') === 'accountant';
         $candidates = $this->emailBatchCandidates($tenantId, $filters, $settings, false, $batchLimit);
-        $preview    = (new BoletoEmailRecipientService())->buildPreview($candidates, $settings, $batchLimit, $consolidateByAccountant);
+        $recipientService = new BoletoEmailRecipientService();
+        $preview    = $recipientService->buildPreview($candidates, $settings, $batchLimit, $consolidateByAccountant, $sendGroupedPdf);
+        $sendableRows = array_values(array_filter(
+            $candidates,
+            static fn (array $row): bool => $recipientService->recipients($row, $settings) !== []
+        ));
+        $dispatchBatches = (new BoletoDispatchBatchService())->planByAccountant($sendableRows, self::TOOL_PRINT_LIMIT);
 
         $this->respond(true, [
             'preference' => (string) ($settings['email_recipient'] ?? 'company'),
             'batch_limit' => $batchLimit,
             'consolidate_by_accountant' => $consolidateByAccountant ? 1 : 0,
             'can_consolidate_by_accountant' => ($settings['email_recipient'] ?? 'company') === 'accountant' ? 1 : 0,
+            'send_grouped_pdf' => $sendGroupedPdf ? 1 : 0,
             'settings'   => [
                 'company_email_policy'    => (string) ($settings['company_email_policy'] ?? 'email_1'),
                 'accountant_email_policy' => (string) ($settings['accountant_email_policy'] ?? 'primary'),
                 'include_company_copy'    => (int) ($settings['include_company_copy'] ?? 0),
+                'send_grouped_pdf'        => (int) ($settings['send_grouped_pdf'] ?? 0),
             ],
+            'dispatch_batches' => $dispatchBatches,
             ...$preview,
         ], '');
     }
@@ -3906,6 +3929,8 @@ final class BoletoController extends Controller
         $emailSettings = $this->boletoEmailSettings($tenantId);
         $consolidateByAccountant = $consolidateByAccountantRequested
             && ($emailSettings['email_recipient'] ?? 'company') === 'accountant';
+        $sendGroupedPdf = (int) ($emailSettings['send_grouped_pdf'] ?? 0) === 1
+            && ($emailSettings['email_recipient'] ?? 'company') === 'accountant';
         $filters       = $this->listFilters();
         $batchLimit    = $this->boletoEmailBatchLimit($tenantId);
         $boletos       = $this->emailBatchCandidates($tenantId, $filters, $emailSettings, true, $batchLimit);
@@ -3915,17 +3940,32 @@ final class BoletoController extends Controller
             return;
         }
 
-        $result = (new BoletoEmailSendService())->sendBatch(
-            $tenantId,
-            (int) ($user['id'] ?? 0),
-            $boletos,
-            $emailSettings,
-            $smtp,
-            $subject,
-            $message,
-            rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/'),
-            $consolidateByAccountant
-        );
+        try {
+            $result = (new BoletoEmailSendService())->sendBatch(
+                $tenantId,
+                (int) ($user['id'] ?? 0),
+                $boletos,
+                $emailSettings,
+                $smtp,
+                $subject,
+                $message,
+                rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/'),
+                $consolidateByAccountant,
+                $sendGroupedPdf
+            );
+        } catch (Throwable $exception) {
+            Logger::write('Falha no envio em lote de boletos por e-mail', 'ERROR', [
+                'tenant_id' => $tenantId,
+                'send_grouped_pdf' => $sendGroupedPdf ? 1 : 0,
+                'batch_size' => count($boletos),
+                'error' => $exception->getMessage(),
+            ]);
+            $hint = $sendGroupedPdf
+                ? 'O envio com link agrupado falhou. Tente um lote menor ou tente novamente.'
+                : 'O servidor não concluiu o envio a tempo. Reduza o lote ou tente novamente.';
+            $this->respond(false, [], $hint . ' Detalhe: ' . $exception->getMessage(), 500);
+            return;
+        }
         $sent = $result['sent'];
         $failed = $result['failed'];
         $skipped = $result['skipped'];
@@ -3939,6 +3979,7 @@ final class BoletoController extends Controller
             'filters' => $filters,
             'batch_limit' => $batchLimit,
             'consolidate_by_accountant' => $consolidateByAccountant,
+            'send_grouped_pdf' => $sendGroupedPdf,
             'emails_sent' => $emailsSent,
         ], $tenantId);
 
@@ -3950,7 +3991,7 @@ final class BoletoController extends Controller
             'emails_sent' => $emailsSent,
         ]);
 
-        $summary = $consolidateByAccountant
+        $summary = $consolidateByAccountant || $sendGroupedPdf
             ? "Boletos enviados: {$sent} | E-mails disparados: {$emailsSent}"
             : "Enviados: {$sent}";
         if ($failed > 0) {
@@ -4622,14 +4663,20 @@ final class BoletoController extends Controller
                 $marks[(int) $mark['batch_index']] = $mark;
             }
 
+            $dispatchPlanner = new BoletoDispatchBatchService();
             $batches = [];
             for ($index = 0; $index < $batchCount; $index++) {
                 $itemCount = min($batchSize, $total - ($index * $batchSize));
                 $mark = $marks[$index] ?? null;
+                $sliceItems = $this->toolPrintItemsForBatch($tenantId, $filters, $index);
+                $accountant = $dispatchPlanner->summarizeAccountantSlice($sliceItems);
                 $batches[] = [
                     'batch_index' => $index,
                     'label' => sprintf('%d / %d', $index + 1, $batchCount),
                     'item_count' => $itemCount,
+                    'accountant_id' => (int) $accountant['accountant_id'],
+                    'accountant_name' => (string) $accountant['accountant_name'],
+                    'accountant_mixed' => !empty($accountant['accountant_mixed']),
                     'printed' => $mark !== null,
                     'printed_at' => $mark['printed_at'] ?? null,
                 ];
@@ -7592,6 +7639,76 @@ final class BoletoController extends Controller
         ]);
 
         $this->renderSecondCopyHtml($data, []);
+    }
+
+    public function publicBundleSecondCopy(): void
+    {
+        $token = preg_replace('/[^a-f0-9]/i', '', (string) ($_GET['token'] ?? ''));
+
+        if (strlen($token) !== 64) {
+            $this->printSecondCopyError('Link inválido ou expirado.', 404);
+            return;
+        }
+
+        $bundleService = new BoletoPublicBundleTokenService();
+        $bundle = $bundleService->findValid($token);
+
+        if ($bundle === null) {
+            $this->printSecondCopyError('Link expirado ou inválido. Solicite um novo envio ao sindicato.', 410);
+            return;
+        }
+
+        $bundleService->recordAccess((int) $bundle['id']);
+        $tenantId = (int) $bundle['tenant_id'];
+        $referenceDate = date('Y-m-d');
+        $dataService = new BoletoSecondCopyDataService();
+        $renderer = new BoletoSecondCopyViewRenderer();
+        $style = '';
+        $sheets = [];
+
+        foreach ($bundle['boleto_ids'] as $boletoId) {
+            $data = $dataService->build($boletoId, $tenantId, $referenceDate);
+            if ($data === null) {
+                continue;
+            }
+
+            $html = $renderer->render($data);
+            $parts = $renderer->extractStyleAndSheet($html);
+
+            if ($style === '' && $parts['style'] !== '') {
+                $style = $parts['style'];
+            }
+
+            if ($parts['sheet'] !== '') {
+                $sheets[] = $parts['sheet'];
+            }
+        }
+
+        if ($sheets === []) {
+            $this->printSecondCopyError('Nenhum boleto disponível neste pacote.', 410);
+            return;
+        }
+
+        Logger::write('Pacote público de boletos acessado via token', 'INFO', [
+            'tenant_id' => $tenantId,
+            'bundle_token_id' => (int) $bundle['id'],
+            'total' => count($sheets),
+        ]);
+
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            . '<title>Boletos — visualização agrupada</title>'
+            . '<style>' . $style . "\n"
+            . '.batch-summary{background:#fff;border-bottom:1px solid #d1d5db;color:#111827;font:13px Arial,sans-serif;padding:8px 16px}'
+            . '.sheet{break-after:page;page-break-after:always}.sheet:last-of-type{break-after:auto;page-break-after:auto}'
+            . '@media print{.batch-summary,.toolbar{display:none}.sheet{margin:0}}'
+            . '</style></head><body>'
+            . '<div class="toolbar"><button class="btn" type="button" onclick="window.close()">Fechar</button>'
+            . '<button class="btn btn-primary" type="button" onclick="window.print()">Imprimir todos</button></div>'
+            . '<div class="batch-summary"><strong>' . count($sheets) . '</strong> boleto(s) neste pacote. Cada um será impresso em uma página.</div>'
+            . implode('', $sheets)
+            . '</body></html>';
     }
 
     /**

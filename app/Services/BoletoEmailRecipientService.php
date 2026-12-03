@@ -47,14 +47,21 @@ final class BoletoEmailRecipientService
         }));
     }
 
-    public function buildPreview(array $rows, array $settings, int $limit, bool $consolidateByAccountant = false): array
-    {
+    public function buildPreview(
+        array $rows,
+        array $settings,
+        int $limit,
+        bool $consolidateByAccountant = false,
+        bool $sendGroupedPdf = false
+    ): array {
         $sendable = [];
         $ignored = [];
         $usingAccountant = 0;
         $usingCompany = 0;
         $usingCompanyCopy = 0;
         $recipientKeys = [];
+        $accountantBoletosByEmail = [];
+        $accountantEmailSends = 0;
 
         foreach ($rows as $row) {
             $recipients = $this->recipients($row, $settings);
@@ -74,7 +81,8 @@ final class BoletoEmailRecipientService
             foreach ($recipients as $recipient) {
                 $sourceGroup = (string) ($recipient['source_group'] ?? '');
                 $email = mb_strtolower(trim((string) ($recipient['email'] ?? '')));
-                $recipientKey = $consolidateByAccountant && $sourceGroup === 'accountant'
+                $consolidateKey = ($consolidateByAccountant || $sendGroupedPdf) && $sourceGroup === 'accountant';
+                $recipientKey = $consolidateKey
                     ? 'accountant|' . $email
                     : 'single|' . (int) $row['id'] . '|' . $email;
                 if (isset($recipientKeys[$recipientKey])) {
@@ -84,6 +92,9 @@ final class BoletoEmailRecipientService
 
                 if ($sourceGroup === 'accountant') {
                     $usingAccountant++;
+                    if ($sendGroupedPdf) {
+                        $accountantBoletosByEmail[$email] = ($accountantBoletosByEmail[$email] ?? 0) + 1;
+                    }
                 } elseif ($sourceGroup === 'company_copy') {
                     $usingCompanyCopy++;
                 } else {
@@ -95,6 +106,9 @@ final class BoletoEmailRecipientService
                 'boleto_id' => (int) $row['id'],
                 'company_id' => (int) ($row['company_id'] ?? 0),
                 'accountant_id' => (int) ($row['accountant_id'] ?? 0),
+                'accountant_name' => trim((string) ($row['accountant_name'] ?? '')) !== ''
+                    ? (string) $row['accountant_name']
+                    : 'Sem escritório',
                 'protocol' => (string) ($row['protocol'] ?? ''),
                 'contribuinte' => (string) ($row['razao_social'] ?? ''),
                 'cnpj' => DataMasker::maskDocument((string) ($row['cnpj'] ?? '')) ?? '',
@@ -105,14 +119,36 @@ final class BoletoEmailRecipientService
             ];
         }
 
+        $uniqueAccountantInboxes = count($accountantBoletosByEmail);
+        if ($sendGroupedPdf && $accountantBoletosByEmail !== []) {
+            $planner = new BoletoEmailBundleShipmentPlanner();
+            foreach ($accountantBoletosByEmail as $count) {
+                $accountantEmailSends += $planner->estimateEmailCount(range(1, max(1, $count)));
+            }
+        }
+
+        $recipientCount = $usingAccountant + $usingCompany + $usingCompanyCopy;
+        if ($sendGroupedPdf) {
+            $recipientCount = max($accountantEmailSends, $uniqueAccountantInboxes) + $usingCompany + $usingCompanyCopy;
+        } elseif ($consolidateByAccountant) {
+            $recipientCount = count(array_filter(
+                array_keys($recipientKeys),
+                static fn (string $key): bool => str_starts_with($key, 'accountant|')
+            )) + $usingCompany + $usingCompanyCopy;
+        }
+
         return [
             'total_open_partial' => count($rows),
             'will_send' => count($sendable),
-            'recipient_count' => $usingAccountant + $usingCompany + $usingCompanyCopy,
+            'recipient_count' => $recipientCount,
             'using_accountant' => $usingAccountant,
             'using_company' => $usingCompany,
             'using_company_copy' => $usingCompanyCopy,
             'consolidate_by_accountant' => $consolidateByAccountant ? 1 : 0,
+            'send_grouped_pdf' => $sendGroupedPdf ? 1 : 0,
+            'estimated_accountant_emails' => $accountantEmailSends,
+            'unique_accountant_inboxes' => $uniqueAccountantInboxes,
+            'emails_estimated' => $sendGroupedPdf ? $recipientCount : ($consolidateByAccountant ? $recipientCount : null),
             'ignored_count' => count($ignored),
             'without_any_email' => count($ignored),
             'capped_at' => $limit,

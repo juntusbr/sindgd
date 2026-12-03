@@ -658,7 +658,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 <div class="modal-body text-center py-4">
                     <div class="spinner-border text-primary mb-3" role="status"></div>
                     <div id="batchLoadingMessage" class="fw-medium">Gerando boletos…</div>
-                    <div class="text-muted small mt-1">Não feche esta página.</div>
+                    <div class="text-muted small mt-1">Aguarde a criação do lote. O registro na API abre em outra janela e pode continuar em segundo plano.</div>
                 </div>
             </div>
         </div>
@@ -1132,6 +1132,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     <thead>
                     <tr>
                         <th>Lote</th>
+                        <th>Escritório</th>
                         <th>Boletos</th>
                         <th>Situação</th>
                         <th class="w-1"></th>
@@ -1168,6 +1169,25 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     </label>
                     <div class="small">
                         Quando marcado, boletos destinados ao mesmo e-mail de escritório são enviados em um único e-mail com uma tabela de links públicos individuais. Cópias para contribuintes continuam individuais.
+                    </div>
+                </div>
+                <div class="alert alert-success d-none" id="emailBatchGroupedPdfWrap">
+                    <strong>Agrupar boletos ao escritório</strong> (Institucional → Template de e-mail de boleto).
+                    O escritório recebe <strong>um link por pacote</strong> (até 100 boletos) com todas as segundas vias na mesma página do navegador — mesma qualidade do link individual. Acima de 100 boletos, o assunto pode trazer 1/2, 2/2, etc. Cópias ao contribuinte continuam com link individual.
+                </div>
+                <div id="emailBatchDispatchPlanWrap" class="d-none mb-3">
+                    <div class="subheader mb-2">Lotes por escritório (até 100 boletos cada)</div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-vcenter mb-0" id="emailBatchDispatchPlanTable">
+                            <thead>
+                            <tr>
+                                <th>Lote</th>
+                                <th>Escritório</th>
+                                <th>Boletos</th>
+                            </tr>
+                            </thead>
+                            <tbody id="emailBatchDispatchPlanRows"></tbody>
+                        </table>
                     </div>
                 </div>
                 <div class="row g-3 mb-3">
@@ -1249,6 +1269,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body">
+                <div class="alert alert-light border small mb-3" id="emailHistoryHelp">
+                    Envios agrupados (link ao escritório) aparecem em <strong>uma linha</strong>, com a lista de boletos no menu expansível. Envios individuais continuam uma linha por boleto.
+                </div>
                 <div class="table-responsive" style="max-height: 520px;">
                     <table class="table table-sm">
                         <thead>
@@ -1258,12 +1281,13 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                                 <th>Contribuinte</th>
                                 <th>Destinatário</th>
                                 <th>Assunto</th>
+                                <th>Envio</th>
                                 <th>Status</th>
                                 <th>Erro</th>
                             </tr>
                         </thead>
                         <tbody id="emailHistoryRows">
-                            <tr><td colspan="7" class="text-muted">Carregando histórico...</td></tr>
+                            <tr><td colspan="8" class="text-muted">Carregando histórico...</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -3590,6 +3614,38 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (btn) { btn.disabled = true; btn.textContent = 'Corrija os cadastros'; }
     }
 
+    function showBatchSkippedCompanies(skipped, message) {
+        batchConfirming = false;
+        batchPendingPayload = null;
+        document.getElementById('batchFormFields')?.classList.add('d-none');
+        document.getElementById('batchBackButton')?.classList.remove('d-none');
+        const rows = skipped.slice(0, 40).map((item) => {
+            const name = item.razao_social || `Contribuinte #${item.company_id || '?'}`;
+            return `<tr>
+                <td>${escapeHtml(name)}<div class="text-muted small">${escapeHtml(item.cnpj || '-')}</div></td>
+                <td>${escapeHtml(item.reason || '-')}</td>
+            </tr>`;
+        }).join('');
+        const extra = skipped.length > 40
+            ? `<div class="form-hint mt-2">Mostrando 40 de ${escapeHtml(String(skipped.length))}. Ajuste o filtro ou cancele/remova boletos vigentes antes de gerar de novo.</div>`
+            : '';
+        const confirmDiv = document.getElementById('batchConfirmContent');
+        confirmDiv.innerHTML = `
+            <div class="alert alert-warning">
+                <div class="fw-semibold">${escapeHtml(message || 'Nenhum boleto foi gerado.')}</div>
+                <div class="small mt-1">Não é falha de CSRF nem de rede — a API respondeu e nenhum título novo foi criado. Se você removeu boletos da lista (exclusão segura), tente novamente após atualizar a página; boleto <strong>em aberto na lista</strong> ainda bloqueia nova geração até cancelar no banco.</div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered mb-0">
+                    <thead><tr><th>Contribuinte</th><th>Motivo</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>${extra}`;
+        confirmDiv.classList.remove('d-none');
+        const btn = document.getElementById('saveBatchButton');
+        if (btn) { btn.disabled = false; btn.textContent = 'Voltar e ajustar'; }
+    }
+
     function showBatchInvalidCompanies(invalidCompanies, message) {
         batchConfirming = false;
         batchPendingPayload = null;
@@ -3722,7 +3778,33 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         `).join('');
     }
 
+    function hideBatchLoadingModal() {
+        const el = document.getElementById('batchLoadingModal');
+        if (!el) return;
+        const instance = bootstrap.Modal.getInstance(el);
+        if (instance) {
+            instance.hide();
+        }
+        el.classList.remove('show');
+        document.body.classList.remove('modal-open');
+        document.querySelectorAll('.modal-backdrop').forEach((node) => node.remove());
+    }
+
+    function isApiGenerationJobComplete(job) {
+        if (['completed', 'failed', 'cancelled'].includes(String(job?.status || ''))) {
+            return true;
+        }
+        const total = Number(job?.total || 0);
+        if (total <= 0) {
+            return false;
+        }
+        const pending = Number(job?.pending || 0) + Number(job?.processing || 0);
+        const done = Number(job?.registered || 0) + Number(job?.errors || 0);
+        return pending === 0 && done >= total;
+    }
+
     function openApiGenerationProgress(job) {
+        hideBatchLoadingModal();
         const modal = ensureApiProgressModal();
         renderApiGenerationProgress(job || {});
         bootstrap.Modal.getOrCreateInstance(modal).show();
@@ -3733,24 +3815,32 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         fetch('/api/boletos/generation-jobs/process/', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({id: jobId}),
+            body: JSON.stringify({id: jobId, limit: 25}),
         })
             .then((response) => response.json())
             .then((payload) => {
+                hideBatchLoadingModal();
                 if (!payload.success) {
                     showToast(payload.message || 'Não foi possível consultar o progresso.');
                     return;
                 }
                 const job = payload.data || {};
                 renderApiGenerationProgress(job);
-                if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
+                if (isApiGenerationJobComplete(job)) {
+                    if (job.status !== 'completed') {
+                        job.status = 'completed';
+                        renderApiGenerationProgress(job);
+                    }
                     showToast(`Processamento concluído: ${Number(job.registered || 0)} registrado(s), ${Number(job.errors || 0)} com erro.`);
                     loadBoletos();
                     return;
                 }
                 setTimeout(() => pollApiGenerationJob(jobId), 1500);
             })
-            .catch(() => setTimeout(() => pollApiGenerationJob(jobId), 3000));
+            .catch(() => {
+                hideBatchLoadingModal();
+                setTimeout(() => pollApiGenerationJob(jobId), 3000);
+            });
     }
 
     function submitBatch(event) {
@@ -3775,8 +3865,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 .then((result) => {
                     const data = result.data || {};
                     const invalidCompanies = Array.isArray(data.invalid_companies) ? data.invalid_companies : [];
+                    const skipped = Array.isArray(data.skipped) ? data.skipped : [];
                     if (!result.success && invalidCompanies.length > 0) {
-                        batchLoadingModal.hide();
+                        hideBatchLoadingModal();
                         button.disabled = false;
                         showToast(result.message || 'Cadastros inválidos para registro bancário.');
                         if (data.requires_confirmation) {
@@ -3786,18 +3877,24 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                         showBatchInvalidCompanies(invalidCompanies, result.message || '');
                         return;
                     }
+                    if (!result.success && skipped.length > 0) {
+                        hideBatchLoadingModal();
+                        showBatchSkippedCompanies(skipped, result.message || 'Nenhum boleto foi gerado.');
+                        showToast(result.message || 'Nenhum boleto foi gerado — veja os motivos no modal.');
+                        return;
+                    }
                     if (result.success && data.api_async && data.job_id) {
                         batchLoadingMsg.textContent = 'Registrando na API bancária…';
                         button.disabled = false;
                         batchModal.hide();
+                        hideBatchLoadingModal();
                         showToast(result.message || 'Registro bancário iniciado em segundo plano.');
                         openApiGenerationProgress(data.job || {id: data.job_id, total: data.api_attempted || 0});
                         pollApiGenerationJob(data.job_id);
                         loadBoletos();
-                        batchLoadingModal.hide();
                         return;
                     }
-                    batchLoadingModal.hide();
+                    hideBatchLoadingModal();
                     const apiErrors = Array.isArray(data.api_errors) ? data.api_errors : [];
                     const attempted = Number(data.api_attempted || 0);
                     const registered = Number(data.api_registered || 0);
@@ -3830,7 +3927,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     else { resetBatchConfirm(); }
                 })
                 .catch(() => {
-                    batchLoadingModal.hide();
+                    hideBatchLoadingModal();
                     button.disabled = false;
                     showToast('Não foi possível gerar boletos.');
                     resetBatchConfirm();
@@ -4371,8 +4468,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             const markBtn = printed
                 ? ''
                 : `<button class="btn btn-sm btn-outline-secondary" type="button" data-print-mark="${batch.batch_index}">Marcar impresso</button>`;
+            const officeName = escapeHtml(batch.accountant_name || '—');
+            const officeHint = batch.accountant_mixed ? '<div class="text-muted small">Mistura de carteiras neste recorte</div>' : '';
             return `<tr>
                 <td>${escapeHtml(batch.label || '')}</td>
+                <td>${officeName}${officeHint}</td>
                 <td>${Number(batch.item_count || 0)}</td>
                 <td>${statusBadge}</td>
                 <td class="text-end text-nowrap">
@@ -4638,7 +4738,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const info = document.getElementById('emailBatchInfo');
         info.className = 'alert alert-info';
         info.textContent = 'Verificando destinatários...';
-        setEmailBatchSummary({will_send: 0, recipient_count: 0, ignored_count: 0}, [], []);
+        setEmailBatchSummary({will_send: 0, recipient_count: 0, ignored_count: 0, dispatch_batches: []}, [], []);
         document.getElementById('emailBatchSubmitBtn').disabled = true;
         if (resetForm) {
             emailBatchModal.show();
@@ -4659,9 +4759,17 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     return;
                 }
                 const data = payload.data || {};
+                const groupedPdf = Number(data.send_grouped_pdf || 0) === 1;
                 const consolidateWrap = document.getElementById('emailBatchConsolidateWrap');
+                const groupedPdfWrap = document.getElementById('emailBatchGroupedPdfWrap');
+                if (groupedPdfWrap) {
+                    groupedPdfWrap.classList.toggle('d-none', !groupedPdf);
+                }
                 if (consolidateWrap) {
-                    consolidateWrap.classList.toggle('d-none', Number(data.can_consolidate_by_accountant || 0) !== 1);
+                    consolidateWrap.classList.toggle('d-none', groupedPdf || Number(data.can_consolidate_by_accountant || 0) !== 1);
+                }
+                if (groupedPdf && document.getElementById('emailBatch_consolidate_by_accountant')) {
+                    document.getElementById('emailBatch_consolidate_by_accountant').checked = false;
                 }
                 const toSend = Number(data.will_send || 0);
                 const recipientCount = Number(data.recipient_count || 0);
@@ -4675,7 +4783,13 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 info.className = 'alert alert-info';
                 const ignored = Number(data.ignored_count || 0);
                 const parts = [];
-                if (Number(data.using_accountant || 0) > 0) parts.push(`${data.using_accountant} destinatário(s) de escritório`);
+                if (groupedPdf && Number(data.using_accountant || 0) > 0) {
+                    const inboxes = Number(data.unique_accountant_inboxes || 0);
+                    const smtp = Number(data.emails_estimated ?? data.recipient_count ?? 0);
+                    parts.push(`${data.using_accountant} boleto(s) → ~${smtp} e-mail(s) ao escritório (${inboxes} caixa${inboxes === 1 ? '' : 's'})`);
+                } else if (Number(data.using_accountant || 0) > 0) {
+                    parts.push(`${data.using_accountant} destinatário(s) de escritório`);
+                }
                 if (Number(data.using_company || 0) > 0) parts.push(`${data.using_company} destinatário(s) de contribuinte`);
                 if (Number(data.using_company_copy || 0) > 0) parts.push(`${data.using_company_copy} cópia(s) para contribuinte`);
                 const skipNote = ignored > 0 ? ` ${ignored} boleto(s) serão ignorados; veja a lista ao lado.` : '';
@@ -4685,7 +4799,12 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 const consolidateNote = Number(data.consolidate_by_accountant || 0) === 1
                     ? ' Consolidação por escritório ativa.'
                     : '';
-                info.textContent = `${toSend} boleto(s), ${recipientCount} destinatário(s): ${parts.join(', ')}.${skipNote}${capNote}${consolidateNote}`;
+                const pdfNote = groupedPdf
+                    ? ' Modo agrupado: um link por pacote ao escritório (lista de detalhes: um boleto por linha).'
+                    : '';
+                info.textContent = groupedPdf
+                    ? `${toSend} boleto(s) no lote, ~${recipientCount} disparo(s) SMTP: ${parts.join(', ')}.${skipNote}${capNote}${pdfNote}`
+                    : `${toSend} boleto(s), ${recipientCount} destinatário(s): ${parts.join(', ')}.${skipNote}${capNote}${consolidateNote}`;
             })
             .catch(() => {
                 document.getElementById('emailBatchSubmitBtn').disabled = false;
@@ -4694,14 +4813,39 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             }), 'Verificando destinatários...');
     }
 
+    function renderEmailDispatchPlan(batches) {
+        const wrap = document.getElementById('emailBatchDispatchPlanWrap');
+        const rows = document.getElementById('emailBatchDispatchPlanRows');
+        if (!wrap || !rows) {
+            return;
+        }
+        const list = Array.isArray(batches) ? batches : [];
+        if (list.length === 0) {
+            wrap.classList.add('d-none');
+            rows.innerHTML = '';
+            return;
+        }
+        wrap.classList.remove('d-none');
+        rows.innerHTML = list.map((batch) => `<tr>
+            <td>${escapeHtml(batch.label || '-')}</td>
+            <td>${escapeHtml(batch.accountant_name || 'Sem escritório')}</td>
+            <td>${Number(batch.item_count || 0)}</td>
+        </tr>`).join('');
+    }
+
     function setEmailBatchSummary(data, sendable, ignored) {
         emailBatchSendablePreview = sendable || [];
         emailBatchIgnoredPreview = ignored || [];
+        renderEmailDispatchPlan(data.dispatch_batches);
         const sendableCount = Number(data.will_send || emailBatchSendablePreview.length || 0);
+        const groupedPdf = Number(data.send_grouped_pdf || 0) === 1;
         const recipientCount = Number(data.recipient_count || 0);
         const ignoredCount = Number(data.ignored_count || emailBatchIgnoredPreview.length || 0);
         document.getElementById('emailBatchSendableCount').textContent = String(sendableCount);
-        document.getElementById('emailBatchRecipientCount').textContent = `${recipientCount} destinatário${recipientCount === 1 ? '' : 's'}`;
+        const recipientLabel = groupedPdf
+            ? `${recipientCount} e-mail${recipientCount === 1 ? '' : 's'} (SMTP)`
+            : `${recipientCount} destinatário${recipientCount === 1 ? '' : 's'}`;
+        document.getElementById('emailBatchRecipientCount').textContent = recipientLabel;
         document.getElementById('emailBatchIgnoredCount').textContent = String(ignoredCount);
         document.getElementById('emailBatchSendableDetailsBtn').disabled = emailBatchSendablePreview.length === 0;
         document.getElementById('emailBatchIgnoredDetailsBtn').disabled = emailBatchIgnoredPreview.length === 0;
@@ -4717,7 +4861,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         title.textContent = isIgnored ? 'Boletos ignorados no lote' : 'Boletos que serão enviados';
         head.innerHTML = isIgnored
             ? '<tr><th>Contribuinte</th><th>Protocolo</th><th>Motivo</th><th>Ação</th></tr>'
-            : '<tr><th>Contribuinte</th><th>Protocolo</th><th>Destinatários</th></tr>';
+            : '<tr><th>Contribuinte</th><th>Escritório</th><th>Protocolo</th><th>Destinatários</th></tr>';
         rows.innerHTML = data.length ? data.map((row) => {
             if (isIgnored) {
                 return `<tr>
@@ -4732,10 +4876,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             }
             return `<tr>
                 <td>${escapeHtml(row.contribuinte || '-')}<div class="text-muted">${escapeHtml(row.cnpj || '')}</div></td>
+                <td>${escapeHtml(row.accountant_name || 'Sem escritório')}</td>
                 <td>${escapeHtml(row.protocol || '-')}</td>
                 <td>${(row.recipients || []).map((r) => `<div>${escapeHtml(r.email || '')}<span class="text-muted"> · ${escapeHtml(r.source || '')}</span></div>`).join('')}</td>
             </tr>`;
-        }).join('') : `<tr><td colspan="${isIgnored ? 4 : 3}" class="text-muted">Nenhum item para exibir.</td></tr>`;
+        }).join('') : `<tr><td colspan="${isIgnored ? 4 : 4}" class="text-muted">Nenhum item para exibir.</td></tr>`;
 
         const pagerTable = document.getElementById('emailBatchDetailsTable');
         const pager = window.SindGTablePager?.init(pagerTable, {pageSize: 10});
@@ -4744,29 +4889,98 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         emailBatchDetailsModal.show();
     }
 
+    function renderEmailHistoryBoletoList(groupRows) {
+        const items = groupRows.map((row) => {
+            const protocol = escapeHtml(row.protocol || row.boleto_id || '-');
+            const name = escapeHtml(row.razao_social || '-');
+            return `<li class="mb-1"><span class="text-muted">${protocol}</span> — ${name}</li>`;
+        }).join('');
+        return `<ul class="list-unstyled small mb-0 mt-2 ps-1 border-start border-2 ms-1">${items}</ul>`;
+    }
+
+    function renderEmailHistorySingleRow(row) {
+        return `
+            <tr>
+                <td>${dateLabel(row.created_at)}</td>
+                <td>${escapeHtml(row.protocol || row.boleto_id || '-')}</td>
+                <td>${escapeHtml(row.razao_social || '-')}</td>
+                <td>${escapeHtml(row.recipient_email_masked || '-')}</td>
+                <td>${escapeHtml(row.subject || '-')}</td>
+                <td class="small text-muted">1 boleto</td>
+                <td><span class="badge ${row.status === 'sent' ? 'bg-success-lt' : 'bg-danger-lt'}">${escapeHtml(row.status || '-')}</span></td>
+                <td>${escapeHtml(row.error_message || '')}</td>
+            </tr>`;
+    }
+
+    function renderEmailHistoryGroupRow(head, groupRows, groupSize) {
+        const nLabel = `${groupSize} boleto${groupSize === 1 ? '' : 's'}`;
+        const status = head.status || '-';
+        const statusBadge = `<span class="badge ${status === 'sent' ? 'bg-success-lt' : 'bg-danger-lt'}">${escapeHtml(status)}</span>`;
+        const details = `
+            <details class="email-history-group-details">
+                <summary class="user-select-none" style="cursor: pointer;">
+                    <span class="badge bg-azure-lt me-1">1 e-mail</span>${nLabel}
+                    <span class="text-muted small ms-1">— ver boletos</span>
+                </summary>
+                ${renderEmailHistoryBoletoList(groupRows)}
+            </details>`;
+        return `
+            <tr class="email-history-group-row">
+                <td>${dateLabel(head.created_at)}</td>
+                <td colspan="2">${details}</td>
+                <td>${escapeHtml(head.recipient_email_masked || '-')}</td>
+                <td>${escapeHtml(head.subject || '-')}</td>
+                <td class="small"><strong>1 e-mail</strong> · ${nLabel}</td>
+                <td>${statusBadge}</td>
+                <td>${escapeHtml(head.error_message || '')}</td>
+            </tr>`;
+    }
+
     function openEmailHistoryModal() {
         if (!emailHistoryModal) return;
         const rows = document.getElementById('emailHistoryRows');
-        rows.innerHTML = '<tr><td colspan="7" class="text-muted">Carregando histórico...</td></tr>';
+        rows.innerHTML = '<tr><td colspan="8" class="text-muted">Carregando histórico...</td></tr>';
         emailHistoryModal.show();
         fetch('/api/boletos/email/history')
             .then((r) => r.json())
             .then((payload) => {
                 const data = payload.data || [];
-                rows.innerHTML = data.length ? data.map((row) => `
-                    <tr>
-                        <td>${dateLabel(row.created_at)}</td>
-                        <td>${escapeHtml(row.protocol || row.boleto_id || '-')}</td>
-                        <td>${escapeHtml(row.razao_social || '-')}</td>
-                        <td>${escapeHtml(row.recipient_email_masked || '-')}</td>
-                        <td>${escapeHtml(row.subject || '-')}</td>
-                        <td><span class="badge ${row.status === 'sent' ? 'bg-success-lt' : 'bg-danger-lt'}">${escapeHtml(row.status || '-')}</span></td>
-                        <td>${escapeHtml(row.error_message || '')}</td>
-                    </tr>
-                `).join('') : '<tr><td colspan="7" class="text-muted">Nenhum e-mail de boleto enviado ainda.</td></tr>';
+                const perMessageId = new Map();
+                const rowsByMessageId = new Map();
+                data.forEach((row) => {
+                    const msgId = String(row.message_id || '').trim();
+                    if (msgId === '') {
+                        return;
+                    }
+                    perMessageId.set(msgId, (perMessageId.get(msgId) || 0) + 1);
+                    if (!rowsByMessageId.has(msgId)) {
+                        rowsByMessageId.set(msgId, []);
+                    }
+                    rowsByMessageId.get(msgId).push(row);
+                });
+                const emittedGroups = new Set();
+                const htmlParts = [];
+                data.forEach((row) => {
+                    const msgId = String(row.message_id || '').trim();
+                    const groupSize = msgId !== '' ? (perMessageId.get(msgId) || 1) : 1;
+                    if (msgId !== '' && groupSize > 1) {
+                        if (emittedGroups.has(msgId)) {
+                            return;
+                        }
+                        emittedGroups.add(msgId);
+                        const groupRows = rowsByMessageId.get(msgId) || [row];
+                        groupRows.sort((a, b) => String(a.protocol || '').localeCompare(String(b.protocol || ''), 'pt-BR'));
+                        htmlParts.push(renderEmailHistoryGroupRow(groupRows[0], groupRows, groupSize));
+                        return;
+                    }
+                    htmlParts.push(renderEmailHistorySingleRow(row));
+                });
+                rows.innerHTML = htmlParts.length
+                    ? htmlParts.join('')
+                    : '<tr><td colspan="8" class="text-muted">Nenhum e-mail de boleto enviado ainda.</td></tr>';
             })
             .catch(() => {
-                rows.innerHTML = '<tr><td colspan="7" class="text-danger">Não foi possível carregar o histórico.</td></tr>';
+                rows.innerHTML = '<tr><td colspan="8" class="text-danger">Não foi possível carregar o histórico.</td></tr>';
             });
     }
 
@@ -4776,6 +4990,8 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const activeQueryFn = emailBatchModal._activeQueryFn || filterQuery;
         const params = new URLSearchParams(activeQueryFn());
 
+        const groupedPdfActive = document.getElementById('emailBatchGroupedPdfWrap') && !document.getElementById('emailBatchGroupedPdfWrap').classList.contains('d-none');
+        const sendLabel = 'Enviando lote por e-mail...';
         return runButtonLoading(btn, () => fetch(`/api/boletos/email/batch/?${params.toString()}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -4785,18 +5001,42 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 consolidate_by_accountant: document.getElementById('emailBatch_consolidate_by_accountant')?.checked ? 1 : 0,
             }),
         })
-            .then((r) => r.json())
+            .then(async (r) => {
+                const raw = await r.text();
+                let payload = null;
+                try {
+                    payload = raw ? JSON.parse(raw) : null;
+                } catch (parseError) {
+                    throw new Error(r.ok
+                        ? 'Resposta inválida do servidor.'
+                        : `Servidor respondeu ${r.status}. O envio pode ter expirado — confira o histórico de e-mails e reduza o lote se necessário.`);
+                }
+                if (!payload) {
+                    throw new Error('Resposta vazia do servidor.');
+                }
+                return payload;
+            })
             .then((payload) => {
                 if (payload.success) {
                     emailBatchModal.hide();
                     showToast(payload.message || 'Lote enviado.');
+                    loadBoletos();
                 } else {
-                    document.getElementById('emailBatchInfo').textContent = payload.message || 'Erro ao enviar lote.';
+                    const info = document.getElementById('emailBatchInfo');
+                    info.className = 'alert alert-warning';
+                    info.textContent = payload.message || 'Erro ao enviar lote.';
                 }
             })
-            .catch(() => {
-                showToast('Erro de rede ao enviar lote.');
-            }), 'Enviando lote por e-mail...');
+            .catch((error) => {
+                const base = error?.message || 'Erro de rede ao enviar lote.';
+                const note = `${base} Se o lote for grande, filtre por escritório e tente novamente.`;
+                const info = document.getElementById('emailBatchInfo');
+                if (groupedPdfActive && info) {
+                    info.className = 'alert alert-warning';
+                    info.textContent = note;
+                }
+                showToast(note);
+            }), sendLabel);
     }
 
     document.getElementById('pollPaymentsButton')?.addEventListener('click', function () {

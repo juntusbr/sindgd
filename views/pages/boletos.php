@@ -4645,6 +4645,39 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         loadSecondCopyPreview();
     }
 
+    function boletoEmailBatchSampleItem(previewRow = {}) {
+        return {
+            razao_social: previewRow.contribuinte || '',
+            accountant_name: previewRow.accountant_name || '',
+            cnpj: previewRow.cnpj || '',
+            protocol: previewRow.protocol || '',
+            due_date: previewRow.due_date || '',
+            amount_original: previewRow.amount_original,
+            exercise_year: previewRow.exercise_year || '',
+            contribution_type_description: previewRow.contribution_type_description || '',
+        };
+    }
+
+    function boletoEmailBatchToName(item) {
+        if ((boletoEmailDefaults.email_recipient || 'company') === 'accountant') {
+            return item.accountant_name || item.razao_social || '';
+        }
+        return item.razao_social || '';
+    }
+
+    function fillEmailBatchTemplateFields(previewRow = {}) {
+        const item = boletoEmailBatchSampleItem(previewRow);
+        const toName = boletoEmailBatchToName(item);
+        const subjectEl = document.getElementById('emailBatch_subject');
+        const messageEl = document.getElementById('emailBatch_message');
+        if (subjectEl) {
+            subjectEl.value = renderBoletoEmailTemplate(boletoEmailDefaults.default_subject || '', item, toName);
+        }
+        if (messageEl) {
+            messageEl.value = renderBoletoEmailTemplate(boletoEmailDefaults.intro_text || '', item, toName);
+        }
+    }
+
     function openEmailBoletoModal(item) {
         if (!emailBoletoModal) return;
         document.getElementById('emailBoletoForm').reset();
@@ -4734,6 +4767,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (resetForm) {
             document.getElementById('emailBatchForm').reset();
             document.getElementById('emailBatchConsolidateWrap')?.classList.add('d-none');
+            fillEmailBatchTemplateFields({});
         }
         const info = document.getElementById('emailBatchInfo');
         info.className = 'alert alert-info';
@@ -4774,6 +4808,12 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 const toSend = Number(data.will_send || 0);
                 const recipientCount = Number(data.recipient_count || 0);
                 setEmailBatchSummary(data, data.sendable_preview || [], data.ignored_preview || []);
+                if (resetForm) {
+                    const sample = (data.sendable_preview || [])[0];
+                    if (sample) {
+                        fillEmailBatchTemplateFields(sample);
+                    }
+                }
                 if (toSend === 0) {
                     info.className = 'alert alert-warning';
                     info.textContent = 'Nenhum boleto em aberto/parcial com e-mail cadastrado nos filtros atuais.';

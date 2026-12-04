@@ -112,6 +112,10 @@ final class BoletoEmailRecipientService
                 'protocol' => (string) ($row['protocol'] ?? ''),
                 'contribuinte' => (string) ($row['razao_social'] ?? ''),
                 'cnpj' => DataMasker::maskDocument((string) ($row['cnpj'] ?? '')) ?? '',
+                'due_date' => (string) ($row['due_date'] ?? ''),
+                'amount_original' => $row['amount_original'] ?? 0,
+                'exercise_year' => (string) ($row['exercise_year'] ?? ''),
+                'contribution_type_description' => (string) ($row['contribution_type_description'] ?? ''),
                 'recipients' => array_map(static fn (array $recipient): array => [
                     'email' => DataMasker::maskEmail((string) $recipient['email']) ?? '',
                     'source' => (string) $recipient['source'],

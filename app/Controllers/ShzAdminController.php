@@ -1569,6 +1569,22 @@ final class ShzAdminController extends Controller
         $this->respond(true, $statement->fetchAll(PDO::FETCH_ASSOC), 'Auditoria do sindicato carregada.');
     }
 
+    public function sindicatoPublicBoletoPortalUsage(array $params): void
+    {
+        if ($this->requirePermission(Permissions::SHZ_TENANTS_VIEW, true) === null) {
+            return;
+        }
+
+        $tenantId = $this->resolveTenantId($params);
+        if ($this->findTenant($tenantId) === null) {
+            $this->respond(false, [], 'Sindicato não encontrado.', 404);
+            return;
+        }
+
+        $days = (int) ($_GET['days'] ?? 30);
+        $this->respond(true, $this->publicBoletoPortalRepository()->usageReport($tenantId, $days), 'Estatísticas do portal carregadas.');
+    }
+
     public function sindicatoPublicBoletoPortal(array $params): void
     {
         if ($this->requirePermission(Permissions::SHZ_TENANTS_VIEW, true) === null) {

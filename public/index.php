@@ -381,6 +381,8 @@ $router->get('/admin/shz/api/sindicato/{id}/public-boleto-portal', static fn (ar
 $router->get('/admin/shz/api/sindicato/public-boleto-portal', static fn (): mixed => $shzAdminController->sindicatoPublicBoletoPortal([]));
 $router->post('/admin/shz/api/sindicato/{id}/public-boleto-portal', static fn (array $params): mixed => $shzAdminController->sindicatoSavePublicBoletoPortal($params));
 $router->post('/admin/shz/api/sindicato/public-boleto-portal', static fn (): mixed => $shzAdminController->sindicatoSavePublicBoletoPortal([]));
+$router->get('/admin/shz/api/sindicato/{id}/public-boleto-portal/usage', static fn (array $params): mixed => $shzAdminController->sindicatoPublicBoletoPortalUsage($params));
+$router->get('/admin/shz/api/sindicato/public-boleto-portal/usage', static fn (): mixed => $shzAdminController->sindicatoPublicBoletoPortalUsage([]));
 $router->get('/admin/shz/api/sindicato/{id}/ui-preferences', static fn (array $params): mixed => $shzAdminController->sindicatoUiPreferences($params));
 $router->get('/admin/shz/api/sindicato/ui-preferences', static fn (): mixed => $shzAdminController->sindicatoUiPreferences([]));
 $router->post('/admin/shz/api/sindicato/{id}/ui-preferences', static fn (array $params): mixed => $shzAdminController->sindicatoSaveUiPreferences($params));
@@ -607,6 +609,7 @@ $router->get('/api/settings', [$tenantModuleController, 'settingsData']);
 $router->post('/api/settings/profile', [$tenantModuleController, 'profileSave']);
 $router->post('/api/settings/profile-logo', [$tenantModuleController, 'profileLogoUpload']);
 $router->post('/api/settings/public-portal', [$tenantModuleController, 'publicPortalSettingsSave']);
+$router->get('/api/settings/public-portal/usage', [$tenantModuleController, 'publicPortalUsage']);
 $router->get('/api/settings/boleto-template', [$tenantModuleController, 'boletoTemplateData']);
 $router->post('/api/settings/boleto-template', [$tenantModuleController, 'boletoTemplateSave']);
 $router->get('/api/settings/boleto-email', [$tenantModuleController, 'boletoEmailSettingsData']);

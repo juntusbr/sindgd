@@ -367,6 +367,67 @@ $canResetTenantUserPassword = (bool) ($can_reset_tenant_user_password ?? false);
                                 <tbody id="publicPortalTypesBody"></tbody>
                             </table>
                         </div>
+                        <div class="card mt-3">
+                            <div class="card-header">
+                                <div>
+                                    <h3 class="card-title mb-0">Uso do portal</h3>
+                                    <div class="card-subtitle">Consultas por CNPJ no link público (documento mascarado).</div>
+                                </div>
+                                <div class="card-options d-flex flex-wrap gap-2 align-items-center">
+                                    <select class="form-select form-select-sm w-auto" id="shzPublicPortalUsageDays" aria-label="Período">
+                                        <option value="7">Últimos 7 dias</option>
+                                        <option value="30" selected>Últimos 30 dias</option>
+                                        <option value="90">Últimos 90 dias</option>
+                                    </select>
+                                    <button class="btn btn-sm btn-outline-primary" type="button" id="refreshShzPublicPortalUsageButton">Atualizar</button>
+                                </div>
+                            </div>
+                            <div class="card-body">
+                                <div class="text-secondary small" id="shzPublicPortalUsageLoading">Abra esta aba ou clique em Atualizar.</div>
+                                <div id="shzPublicPortalUsageContent" class="d-none">
+                                    <div class="row g-3 mb-3">
+                                        <div class="col-6 col-md-4 col-lg-2">
+                                            <div class="subheader">Consultas</div>
+                                            <div class="h2 mb-0" id="shzPublicPortalUsageTotal">0</div>
+                                        </div>
+                                        <div class="col-6 col-md-4 col-lg-2">
+                                            <div class="subheader">CNPJs distintos</div>
+                                            <div class="h2 mb-0" id="shzPublicPortalUsageDistinct">0</div>
+                                        </div>
+                                        <div class="col-6 col-md-4 col-lg-2">
+                                            <div class="subheader">Com cobrança</div>
+                                            <div class="h2 mb-0 text-green" id="shzPublicPortalUsageWithCharges">0</div>
+                                        </div>
+                                        <div class="col-6 col-md-4 col-lg-2">
+                                            <div class="subheader">Sem cobrança</div>
+                                            <div class="h2 mb-0" id="shzPublicPortalUsageWithoutCharges">0</div>
+                                        </div>
+                                        <div class="col-6 col-md-4 col-lg-2">
+                                            <div class="subheader">Não cadastrado</div>
+                                            <div class="h2 mb-0" id="shzPublicPortalUsageNotFound">0</div>
+                                        </div>
+                                        <div class="col-6 col-md-4 col-lg-2">
+                                            <div class="subheader">Outros</div>
+                                            <div class="h2 mb-0 text-muted" id="shzPublicPortalUsageOther">0</div>
+                                        </div>
+                                    </div>
+                                    <div class="table-responsive">
+                                        <table class="table table-sm table-vcenter mb-0">
+                                            <thead>
+                                            <tr>
+                                                <th>Data/hora</th>
+                                                <th>CNPJ</th>
+                                                <th>Resultado</th>
+                                                <th class="text-end">Cobranças</th>
+                                            </tr>
+                                            </thead>
+                                            <tbody id="shzPublicPortalUsageRecentRows"></tbody>
+                                        </table>
+                                    </div>
+                                    <div class="form-hint mt-2" id="shzPublicPortalUsageEmptyHint"></div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="tab-pane" id="tabs-auditoria">
@@ -1363,6 +1424,121 @@ $canResetTenantUserPassword = (bool) ($can_reset_tenant_user_password ?? false);
             });
     }
 
+    function shzPortalUsageDateTime(value) {
+        const raw = String(value || '').replace(' ', 'T');
+        const date = new Date(raw);
+        return Number.isNaN(date.getTime()) ? String(value || '—') : date.toLocaleString('pt-BR');
+    }
+
+    function shzPortalUsageOutcomeLabel(outcome) {
+        const map = {
+            with_charges: 'Cobranças encontradas',
+            without_charges: 'Empresa ok, sem cobrança pública',
+            not_found: 'CNPJ não cadastrado',
+            duplicate_document: 'CNPJ duplicado no cadastro',
+            invalid_document: 'CNPJ inválido',
+            rate_limited: 'Muitas tentativas',
+            other: 'Outro',
+        };
+        return map[outcome] || map.other;
+    }
+
+    function renderShzPublicPortalUsage(data) {
+        const loading = document.getElementById('shzPublicPortalUsageLoading');
+        const content = document.getElementById('shzPublicPortalUsageContent');
+        const summary = data?.summary || {};
+        const recent = Array.isArray(data?.recent) ? data.recent : [];
+        const days = Number(data?.period_days || 30);
+
+        loading?.classList.add('d-none');
+        content?.classList.remove('d-none');
+
+        const setCount = (id, value) => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.textContent = Number(value || 0).toLocaleString('pt-BR');
+            }
+        };
+
+        setCount('shzPublicPortalUsageTotal', summary.total_searches);
+        setCount('shzPublicPortalUsageDistinct', summary.distinct_documents);
+        setCount('shzPublicPortalUsageWithCharges', summary.with_charges);
+        setCount('shzPublicPortalUsageWithoutCharges', summary.without_charges);
+        setCount('shzPublicPortalUsageNotFound', summary.not_found);
+        setCount('shzPublicPortalUsageOther', Number(summary.other || 0) + Number(summary.duplicate_document || 0));
+
+        const tbody = document.getElementById('shzPublicPortalUsageRecentRows');
+        if (tbody) {
+            tbody.innerHTML = recent.length === 0
+                ? '<tr><td colspan="4" class="text-muted">Nenhuma consulta registrada no período.</td></tr>'
+                : recent.map((row) => {
+                    const count = Number(row.result_count || 0);
+                    return `<tr>
+                        <td class="text-nowrap">${escapeHtml(shzPortalUsageDateTime(row.created_at))}</td>
+                        <td>${escapeHtml(row.document_masked || '—')}</td>
+                        <td>${escapeHtml(shzPortalUsageOutcomeLabel(row.outcome))}</td>
+                        <td class="text-end">${count > 0 ? count.toLocaleString('pt-BR') : '—'}</td>
+                    </tr>`;
+                }).join('');
+        }
+
+        const emptyHint = document.getElementById('shzPublicPortalUsageEmptyHint');
+        if (emptyHint) {
+            emptyHint.textContent = summary.total_searches > 0
+                ? `Período: últimos ${days} dias. CNPJ completo não é armazenado nos logs.`
+                : `Nenhuma busca no portal nos últimos ${days} dias.`;
+        }
+    }
+
+    let shzPublicPortalUsageRequestId = 0;
+
+    function loadShzPublicPortalUsage() {
+        const requestId = ++shzPublicPortalUsageRequestId;
+        const loading = document.getElementById('shzPublicPortalUsageLoading');
+        const content = document.getElementById('shzPublicPortalUsageContent');
+        const days = Number(document.getElementById('shzPublicPortalUsageDays')?.value || 30);
+        if (loading) {
+            loading.textContent = 'Carregando estatísticas...';
+            loading.classList.remove('d-none');
+        }
+        content?.classList.add('d-none');
+
+        fetch(`/admin/shz/api/sindicato/public-boleto-portal/usage/?id=${tenantId}&days=${encodeURIComponent(String(days))}`)
+            .then((response) => response.json())
+            .then((payload) => {
+                if (requestId !== shzPublicPortalUsageRequestId) {
+                    return;
+                }
+                if (!payload.success) {
+                    if (loading) {
+                        loading.textContent = payload.message || 'Não foi possível carregar as estatísticas.';
+                        loading.classList.remove('d-none');
+                    }
+                    content?.classList.add('d-none');
+                    return;
+                }
+                try {
+                    renderShzPublicPortalUsage(payload.data || {});
+                } catch (error) {
+                    if (loading) {
+                        loading.textContent = 'Não foi possível exibir as estatísticas.';
+                        loading.classList.remove('d-none');
+                    }
+                    content?.classList.add('d-none');
+                }
+            })
+            .catch(() => {
+                if (requestId !== shzPublicPortalUsageRequestId) {
+                    return;
+                }
+                if (loading) {
+                    loading.textContent = 'Não foi possível carregar as estatísticas.';
+                    loading.classList.remove('d-none');
+                }
+                content?.classList.add('d-none');
+            });
+    }
+
     function loadPublicBoletoPortal() {
         fetch(`/admin/shz/api/sindicato/public-boleto-portal/?id=${tenantId}`)
             .then((response) => response.json())
@@ -1803,5 +1979,8 @@ $canResetTenantUserPassword = (bool) ($can_reset_tenant_user_password ?? false);
     loadShzSindgCert();
     loadUiPreferences();
     loadPublicBoletoPortal();
+    document.getElementById('refreshShzPublicPortalUsageButton')?.addEventListener('click', loadShzPublicPortalUsage);
+    document.getElementById('shzPublicPortalUsageDays')?.addEventListener('change', loadShzPublicPortalUsage);
+    document.querySelector('a[href="#tabs-portal-publico"]')?.addEventListener('shown.bs.tab', loadShzPublicPortalUsage);
     loadAudit();
 </script>

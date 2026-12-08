@@ -684,6 +684,7 @@
                         ['Exercício vigente', 'O ano preenchido é o único exercício exibido no portal público de boletos. Em branco, o portal mostra todos os anos.'],
                         ['Quem habilita', 'A SHZ liga ou desliga o portal e escolhe os tipos de contribuição publicados. O sindicato ajusta o ano, os e-mails e os contatos exibidos.'],
                         ['Link', 'Com o portal habilitado, a aba mostra o endereço público para copiar ou abrir.'],
+                        ['Uso do portal', 'O card "Uso do portal" resume consultas por CNPJ no link público: total de buscas, CNPJs distintos, consultas com cobrança encontrada e as últimas consultas (CNPJ mascarado). Período ajustável em 7, 30 ou 90 dias.'],
                     ],
                 },
                 {

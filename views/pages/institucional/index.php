@@ -479,6 +479,70 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                     </div>
                                 </div>
                             </div>
+
+                            <div class="col-12">
+                                <div class="card">
+                                    <div class="card-header">
+                                        <div>
+                                            <h3 class="card-title">Uso do portal</h3>
+                                            <div class="card-subtitle">Consultas por CNPJ no link público de boletos (documento mascarado).</div>
+                                        </div>
+                                        <div class="card-options d-flex flex-wrap gap-2 align-items-center">
+                                            <select class="form-select form-select-sm w-auto" id="publicPortalUsageDays" aria-label="Período das estatísticas">
+                                                <option value="7">Últimos 7 dias</option>
+                                                <option value="30" selected>Últimos 30 dias</option>
+                                                <option value="90">Últimos 90 dias</option>
+                                            </select>
+                                            <button class="btn btn-sm btn-outline-primary" type="button" id="refreshPublicPortalUsageButton">Atualizar</button>
+                                        </div>
+                                    </div>
+                                    <div class="card-body">
+                                        <div class="text-secondary small" id="publicPortalUsageLoading">Carregando estatísticas...</div>
+                                        <div id="publicPortalUsageContent" class="d-none">
+                                            <div class="row g-3 mb-3">
+                                                <div class="col-6 col-md-4 col-lg-2">
+                                                    <div class="subheader">Consultas</div>
+                                                    <div class="h2 mb-0" id="publicPortalUsageTotal">0</div>
+                                                </div>
+                                                <div class="col-6 col-md-4 col-lg-2">
+                                                    <div class="subheader">CNPJs distintos</div>
+                                                    <div class="h2 mb-0" id="publicPortalUsageDistinct">0</div>
+                                                </div>
+                                                <div class="col-6 col-md-4 col-lg-2">
+                                                    <div class="subheader">Com cobrança</div>
+                                                    <div class="h2 mb-0 text-green" id="publicPortalUsageWithCharges">0</div>
+                                                </div>
+                                                <div class="col-6 col-md-4 col-lg-2">
+                                                    <div class="subheader">Sem cobrança</div>
+                                                    <div class="h2 mb-0" id="publicPortalUsageWithoutCharges">0</div>
+                                                </div>
+                                                <div class="col-6 col-md-4 col-lg-2">
+                                                    <div class="subheader">Não cadastrado</div>
+                                                    <div class="h2 mb-0" id="publicPortalUsageNotFound">0</div>
+                                                </div>
+                                                <div class="col-6 col-md-4 col-lg-2">
+                                                    <div class="subheader">Outros</div>
+                                                    <div class="h2 mb-0 text-muted" id="publicPortalUsageOther">0</div>
+                                                </div>
+                                            </div>
+                                            <div class="table-responsive">
+                                                <table class="table table-sm table-vcenter mb-0">
+                                                    <thead>
+                                                    <tr>
+                                                        <th>Data/hora</th>
+                                                        <th>CNPJ</th>
+                                                        <th>Resultado</th>
+                                                        <th class="text-end">Cobranças</th>
+                                                    </tr>
+                                                    </thead>
+                                                    <tbody id="publicPortalUsageRecentRows"></tbody>
+                                                </table>
+                                            </div>
+                                            <div class="form-hint mt-2" id="publicPortalUsageEmptyHint"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
                     <?php endif; ?>
@@ -1216,6 +1280,151 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
             return date.toLocaleDateString('pt-BR');
         }
 
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;',
+            }[char]));
+        }
+
+        let publicPortalUsageRequestId = 0;
+
+        function portalUsageDateTime(value) {
+            const raw = String(value || '').replace(' ', 'T');
+            const date = new Date(raw);
+            if (Number.isNaN(date.getTime())) {
+                return String(value || '—');
+            }
+            return date.toLocaleString('pt-BR');
+        }
+
+        function portalUsageOutcomeLabel(outcome) {
+            const map = {
+                with_charges: 'Cobranças encontradas',
+                without_charges: 'Empresa ok, sem cobrança pública',
+                not_found: 'CNPJ não cadastrado',
+                duplicate_document: 'CNPJ duplicado no cadastro',
+                invalid_document: 'CNPJ inválido',
+                rate_limited: 'Muitas tentativas',
+                other: 'Outro',
+            };
+            return map[outcome] || map.other;
+        }
+
+        function renderPublicPortalUsage(data) {
+            const loading = document.getElementById('publicPortalUsageLoading');
+            const content = document.getElementById('publicPortalUsageContent');
+            const summary = data?.summary || {};
+            const recent = Array.isArray(data?.recent) ? data.recent : [];
+            const days = Number(data?.period_days || 30);
+
+            if (loading) {
+                loading.classList.add('d-none');
+            }
+            if (content) {
+                content.classList.remove('d-none');
+            }
+
+            const setCount = (id, value) => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.textContent = Number(value || 0).toLocaleString('pt-BR');
+                }
+            };
+
+            setCount('publicPortalUsageTotal', summary.total_searches);
+            setCount('publicPortalUsageDistinct', summary.distinct_documents);
+            setCount('publicPortalUsageWithCharges', summary.with_charges);
+            setCount('publicPortalUsageWithoutCharges', summary.without_charges);
+            setCount('publicPortalUsageNotFound', summary.not_found);
+            const other = Number(summary.other || 0)
+                + Number(summary.duplicate_document || 0);
+            setCount('publicPortalUsageOther', other);
+
+            const tbody = document.getElementById('publicPortalUsageRecentRows');
+            const emptyHint = document.getElementById('publicPortalUsageEmptyHint');
+            if (tbody) {
+                if (recent.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="4" class="text-muted">Nenhuma consulta registrada no período.</td></tr>';
+                } else {
+                    tbody.innerHTML = recent.map((row) => {
+                        const doc = escapeHtml(row.document_masked || '—');
+                        const outcome = escapeHtml(portalUsageOutcomeLabel(row.outcome));
+                        const count = Number(row.result_count || 0);
+                        return `<tr>
+                            <td class="text-nowrap">${escapeHtml(portalUsageDateTime(row.created_at))}</td>
+                            <td>${doc}</td>
+                            <td>${outcome}</td>
+                            <td class="text-end">${count > 0 ? count.toLocaleString('pt-BR') : '—'}</td>
+                        </tr>`;
+                    }).join('');
+                }
+            }
+            if (emptyHint) {
+                emptyHint.textContent = summary.total_searches > 0
+                    ? `Período: últimos ${days} dias. CNPJ completo não é armazenado nos logs.`
+                    : `Nenhuma busca no portal nos últimos ${days} dias.`;
+            }
+        }
+
+        function loadPublicPortalUsage() {
+            const requestId = ++publicPortalUsageRequestId;
+            const loading = document.getElementById('publicPortalUsageLoading');
+            const content = document.getElementById('publicPortalUsageContent');
+            const days = Number(document.getElementById('publicPortalUsageDays')?.value || 30);
+            if (loading) {
+                loading.textContent = 'Carregando estatísticas...';
+                loading.classList.remove('d-none');
+            }
+            if (content) {
+                content.classList.add('d-none');
+            }
+
+            fetch(`/api/settings/public-portal/usage/?days=${encodeURIComponent(String(days))}`)
+                .then((response) => response.json())
+                .then((payload) => {
+                    if (requestId !== publicPortalUsageRequestId) {
+                        return;
+                    }
+                    if (!payload.success) {
+                        if (loading) {
+                            loading.textContent = payload.message || 'Não foi possível carregar as estatísticas.';
+                            loading.classList.remove('d-none');
+                        }
+                        if (content) {
+                            content.classList.add('d-none');
+                        }
+                        return;
+                    }
+                    try {
+                        renderPublicPortalUsage(payload.data || {});
+                    } catch (error) {
+                        if (loading) {
+                            loading.textContent = 'Não foi possível exibir as estatísticas.';
+                            loading.classList.remove('d-none');
+                        }
+                        if (content) {
+                            content.classList.add('d-none');
+                        }
+                    }
+                })
+                .catch(() => {
+                    if (requestId !== publicPortalUsageRequestId) {
+                        return;
+                    }
+                    if (loading) {
+                        loading.textContent = 'Não foi possível carregar as estatísticas.';
+                        loading.classList.remove('d-none');
+                    }
+                    if (content) {
+                        content.classList.add('d-none');
+                    }
+                });
+        }
+
         function renderPublicPortal(portal) {
             const status = document.getElementById('publicPortalStatusLabel');
             const link = document.getElementById('tenantPublicPortalLink');
@@ -1772,6 +1981,9 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         document.getElementById('bt_show_rates_table')?.addEventListener('change', syncCurrentBoletoType);
         document.getElementById('saveBoletoTemplateBtn')?.addEventListener('click', saveBoletoTemplate);
         document.getElementById('savePublicPortalDisplaySettingsButton')?.addEventListener('click', savePublicPortalDisplaySettings);
+        document.getElementById('refreshPublicPortalUsageButton')?.addEventListener('click', loadPublicPortalUsage);
+        document.getElementById('publicPortalUsageDays')?.addEventListener('change', loadPublicPortalUsage);
+        document.querySelector('a[href="#tab-portal"]')?.addEventListener('shown.bs.tab', loadPublicPortalUsage);
         document.getElementById('saveSmtpSettingsBtn')?.addEventListener('click', saveSmtpSettings);
         document.getElementById('testSmtpSettingsBtn')?.addEventListener('click', testSmtpSettings);
         document.getElementById('saveBoletoEmailSettingsBtn')?.addEventListener('click', saveBoletoEmailSettings);

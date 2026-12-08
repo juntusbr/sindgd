@@ -390,6 +390,124 @@ final class PublicBoletoPortalRepository
         return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
 
+    /**
+     * Estatísticas de consultas públicas por CNPJ (sem expor documento completo).
+     *
+     * @return array{
+     *     period_days:int,
+     *     since:string,
+     *     summary:array<string, int>,
+     *     by_day:array<int, array{day:string, searches:int, distinct_documents:int}>,
+     *     recent:array<int, array<string, mixed>>
+     * }
+     */
+    public function usageReport(int $tenantId, int $days = 30, int $recentLimit = 40): array
+    {
+        $days = max(1, min(365, $days));
+        $recentLimit = max(1, min(100, $recentLimit));
+        $since = (new \DateTimeImmutable('today'))->modify(sprintf('-%d days', $days - 1))->format('Y-m-d 00:00:00');
+
+        $pdo = Database::getInstance()->getConnection();
+        $baseWhere = 'tenant_id = :tenant_id AND action = "search" AND created_at >= :since';
+        $params = ['tenant_id' => $tenantId, 'since' => $since];
+
+        $summaryStmt = $pdo->prepare(
+            'SELECT
+                COUNT(*) AS total_searches,
+                COUNT(DISTINCT CASE WHEN document_hash IS NOT NULL AND document_hash <> "" THEN document_hash END) AS distinct_documents,
+                SUM(CASE WHEN status_code = 200 AND result_count > 0 THEN 1 ELSE 0 END) AS with_charges,
+                SUM(CASE WHEN status_code = 200 AND result_count = 0 THEN 1 ELSE 0 END) AS without_charges,
+                SUM(CASE WHEN status_code = 404 THEN 1 ELSE 0 END) AS not_found,
+                SUM(CASE WHEN status_code = 409 THEN 1 ELSE 0 END) AS duplicate_document,
+                SUM(CASE WHEN status_code NOT IN (200, 404, 409) THEN 1 ELSE 0 END) AS other
+             FROM public_boleto_portal_access_logs
+             WHERE ' . $baseWhere
+        );
+        $summaryStmt->execute($params);
+        $summaryRow = $summaryStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+
+        $byDayStmt = $pdo->prepare(
+            'SELECT DATE(created_at) AS day,
+                    COUNT(*) AS searches,
+                    COUNT(DISTINCT CASE WHEN document_hash IS NOT NULL AND document_hash <> "" THEN document_hash END) AS distinct_documents
+             FROM public_boleto_portal_access_logs
+             WHERE ' . $baseWhere . '
+             GROUP BY DATE(created_at)
+             ORDER BY day ASC'
+        );
+        $byDayStmt->execute($params);
+        $byDay = [];
+        foreach ($byDayStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $byDay[] = [
+                'day' => (string) ($row['day'] ?? ''),
+                'searches' => (int) ($row['searches'] ?? 0),
+                'distinct_documents' => (int) ($row['distinct_documents'] ?? 0),
+            ];
+        }
+
+        $recentStmt = $pdo->prepare(
+            'SELECT created_at, document_masked, status_code, result_count, message
+             FROM public_boleto_portal_access_logs
+             WHERE ' . $baseWhere . '
+             ORDER BY id DESC
+             LIMIT ' . $recentLimit
+        );
+        $recentStmt->execute($params);
+        $recent = [];
+        foreach ($recentStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $statusCode = (int) ($row['status_code'] ?? 0);
+            $resultCount = (int) ($row['result_count'] ?? 0);
+            $recent[] = [
+                'created_at' => (string) ($row['created_at'] ?? ''),
+                'document_masked' => (string) ($row['document_masked'] ?? ''),
+                'status_code' => $statusCode,
+                'result_count' => $resultCount,
+                'outcome' => $this->usageOutcomeKey($statusCode, $resultCount),
+                'message' => (string) ($row['message'] ?? ''),
+            ];
+        }
+
+        return [
+            'period_days' => $days,
+            'since' => $since,
+            'summary' => [
+                'total_searches' => (int) ($summaryRow['total_searches'] ?? 0),
+                'distinct_documents' => (int) ($summaryRow['distinct_documents'] ?? 0),
+                'with_charges' => (int) ($summaryRow['with_charges'] ?? 0),
+                'without_charges' => (int) ($summaryRow['without_charges'] ?? 0),
+                'not_found' => (int) ($summaryRow['not_found'] ?? 0),
+                'duplicate_document' => (int) ($summaryRow['duplicate_document'] ?? 0),
+                'other' => (int) ($summaryRow['other'] ?? 0),
+            ],
+            'by_day' => $byDay,
+            'recent' => $recent,
+        ];
+    }
+
+    private function usageOutcomeKey(int $statusCode, int $resultCount): string
+    {
+        if ($statusCode === 200 && $resultCount > 0) {
+            return 'with_charges';
+        }
+        if ($statusCode === 200) {
+            return 'without_charges';
+        }
+        if ($statusCode === 404) {
+            return 'not_found';
+        }
+        if ($statusCode === 409) {
+            return 'duplicate_document';
+        }
+        if ($statusCode === 422) {
+            return 'invalid_document';
+        }
+        if ($statusCode === 429) {
+            return 'rate_limited';
+        }
+
+        return 'other';
+    }
+
     public function countRecentRequests(int $tenantId, string $ipHash, ?string $documentHash): int
     {
         $documentClause = $documentHash === null ? 'document_hash IS NULL' : 'document_hash = :document_hash';

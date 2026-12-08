@@ -877,6 +877,29 @@ final class TenantModuleController extends Controller
         $this->respond(true, $tenant, 'Configurações carregadas.');
     }
 
+    public function publicPortalUsage(): void
+    {
+        $user = $this->requireTenantPanelContext(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        if (
+            !$this->hasPermission(Permissions::TENANT_SETTINGS_VIEW, $user)
+            && !$this->hasPermission(Permissions::TENANT_SETTINGS_MANAGE, $user)
+        ) {
+            $this->forbid(true);
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $days = (int) ($_GET['days'] ?? 30);
+        $report = (new PublicBoletoPortalRepository())->usageReport($tenantId, $days);
+
+        $this->respond(true, $report, 'Estatísticas do portal carregadas.');
+    }
+
     public function publicPortalSettingsSave(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {

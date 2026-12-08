@@ -20,7 +20,13 @@ final class BankApiErrorTranslator
         $code = self::extractCode($parsed, $raw);
         $bankText = self::extractMessage($parsed, $raw);
         $category = self::category($httpStatus, $raw, $bankText, $code);
-        $retryable = $httpStatus === 0 || $httpStatus >= 500 || $category === 'processing_window';
+        // 401/403 de registerBoleto no Sicoob entra na fila: o provider já renovou
+        // o token uma vez antes de lançar. 400/409/422, cancelamento, consulta e
+        // oauthToken 401 (credencial recusada; rede continua no HTTP 0) seguem definitivos.
+        $registerAuthRejected = $operation === 'registerBoleto'
+            && ($httpStatus === 401 || $httpStatus === 403)
+            && str_contains(strtolower($provider), 'sicoob');
+        $retryable = $httpStatus === 0 || $httpStatus >= 500 || $category === 'processing_window' || $registerAuthRejected;
 
         [$message, $hint] = self::messageAndHint($bank, $operation, $category, $httpStatus, $bankText, $fallback);
 

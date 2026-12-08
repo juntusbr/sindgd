@@ -25,6 +25,7 @@ use App\Services\BoletoEmailSendService;
 use App\Services\BoletoPublicBundleTokenService;
 use App\Services\BoletoSecondCopyDataService;
 use App\Services\BoletoSecondCopyViewRenderer;
+use App\Services\ApiRetryQueueService;
 use App\Services\BankingEligibilityService;
 use App\Services\BoletoApiRegistrationJobService;
 use App\Services\BoletoBankRegistrationService;
@@ -165,6 +166,7 @@ final class BoletoController extends Controller
             'accountants' => $formData->activeAccountants($tenantId),
             'contribution_types' => $formData->activeContributionTypes($tenantId),
             'contribution_type_years' => $formData->contributionTypeYears($tenantId),
+            'contribution_type_standard_due_dates' => $formData->contributionTypeStandardDueDates($tenantId),
             'default_filter_years' => $formData->defaultFilterYears($tenantId),
             'filter_years' => $formData->filterYears($tenantId),
             'years' => range((int) date('Y') - 2, (int) date('Y') + 2),
@@ -3835,17 +3837,62 @@ final class BoletoController extends Controller
     #[OA\Get(
         path: '/api/boletos/email/history',
         operationId: 'boletosEmailHistory',
-        summary: 'Histórico de envios de e-mail de boletos',
+        summary: 'Histórico paginado de envios de e-mail de boletos',
+        description: 'Filtra boleto_email_logs do tenant. date_to inclui o dia inteiro. Página padrão 1, 50 linhas, máximo 100. Ordenação created_at DESC, id DESC.',
         tags: ['Boletos'],
         security: [['session' => []]],
         parameters: [
             new OA\Parameter(name: 'boleto_id', in: 'query', required: false,
-                schema: new OA\Schema(type: 'integer'), description: 'Filtrar por boleto específico.'),
+                schema: new OA\Schema(type: 'integer', minimum: 1), description: 'Filtrar por boleto específico.'),
+            new OA\Parameter(name: 'accountant_id', in: 'query', required: false,
+                schema: new OA\Schema(type: 'integer', minimum: 1), description: 'Escritório (companies.id_contador).'),
+            new OA\Parameter(name: 'company_id', in: 'query', required: false,
+                schema: new OA\Schema(type: 'integer', minimum: 1), description: 'Contribuinte/tomador (boletos.company_id).'),
+            new OA\Parameter(name: 'status', in: 'query', required: false,
+                schema: new OA\Schema(type: 'string', enum: ['sent', 'failed']), description: 'Vazio retorna enviados e falhas.'),
+            new OA\Parameter(name: 'date_from', in: 'query', required: false,
+                schema: new OA\Schema(type: 'string', format: 'date'), description: 'Início do período (Y-m-d), inclusive.'),
+            new OA\Parameter(name: 'date_to', in: 'query', required: false,
+                schema: new OA\Schema(type: 'string', format: 'date'), description: 'Fim do período (Y-m-d), inclui o dia inteiro.'),
+            new OA\Parameter(name: 'exercise_year', in: 'query', required: false,
+                schema: new OA\Schema(type: 'integer', example: 2026), description: 'Exercício do boleto.'),
+            new OA\Parameter(name: 'contribution_type_id', in: 'query', required: false,
+                schema: new OA\Schema(type: 'integer', minimum: 1), description: 'Tipo de contribuição do boleto.'),
+            new OA\Parameter(name: 'page', in: 'query', required: false,
+                schema: new OA\Schema(type: 'integer', minimum: 1, default: 1)),
+            new OA\Parameter(name: 'per_page', in: 'query', required: false,
+                schema: new OA\Schema(type: 'integer', minimum: 1, maximum: 100, default: 50)),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Histórico retornado (últimos 100 registros).',
-                content: new OA\JsonContent(ref: '#/components/schemas/ApiResponse')),
+            new OA\Response(response: 200, description: 'Histórico paginado.',
+                content: new OA\JsonContent(
+                    properties: [
+                        new OA\Property(property: 'success', type: 'boolean', example: true),
+                        new OA\Property(
+                            property: 'data',
+                            properties: [
+                                new OA\Property(property: 'rows', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(
+                                    property: 'pagination',
+                                    properties: [
+                                        new OA\Property(property: 'page', type: 'integer'),
+                                        new OA\Property(property: 'per_page', type: 'integer'),
+                                        new OA\Property(property: 'total', type: 'integer'),
+                                        new OA\Property(property: 'total_pages', type: 'integer'),
+                                    ],
+                                    type: 'object'
+                                ),
+                            ],
+                            type: 'object'
+                        ),
+                        new OA\Property(property: 'message', type: 'string'),
+                    ]
+                )),
             new OA\Response(response: 401, description: 'Não autenticado.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 403, description: 'Sem permissão.',
+                content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Filtros inválidos.',
                 content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ]
     )]
@@ -3856,11 +3903,25 @@ final class BoletoController extends Controller
             return;
         }
 
-        $tenantId = $this->tenantId($user);
-        $boletoId = isset($_GET['boleto_id']) ? (int) $_GET['boleto_id'] : 0;
-        $history = (new BoletoEmailRepository())->history($tenantId, $boletoId);
+        $filters = $this->emailHistoryFilters();
+        if ($filters === null) {
+            $this->respond(false, [], 'Filtros do histórico de e-mails inválidos.', 422);
+            return;
+        }
 
-        $this->respond(true, $history, 'Histórico de e-mails carregado.');
+        $result = (new BoletoEmailRepository())->history($this->tenantId($user), $filters);
+        $perPage = (int) $result['per_page'];
+        $total = (int) $result['total'];
+
+        $this->respond(true, [
+            'rows' => $result['rows'],
+            'pagination' => [
+                'page' => (int) $result['page'],
+                'per_page' => $perPage,
+                'total' => $total,
+                'total_pages' => $total > 0 ? (int) ceil($total / $perPage) : 1,
+            ],
+        ], 'Histórico de e-mails carregado.');
     }
 
     #[OA\Post(
@@ -4432,6 +4493,110 @@ final class BoletoController extends Controller
         }
 
         return $this->requirePermission(Permissions::TENANT_BOLETOS_EMAIL, $json);
+    }
+
+    /**
+     * @return array<string, int|string>|null
+     */
+    private function emailHistoryFilters(): ?array
+    {
+        $filters = [];
+
+        foreach (['boleto_id', 'accountant_id', 'company_id', 'contribution_type_id'] as $key) {
+            $parsed = $this->optionalPositiveQueryInt($key);
+            if ($parsed === null) {
+                return null;
+            }
+            if ($parsed > 0) {
+                $filters[$key] = $parsed;
+            }
+        }
+
+        if ($this->queryParamPresent('exercise_year')) {
+            $raw = $this->queryParamString('exercise_year');
+            $year = (int) $raw;
+            if (preg_match('/^\d{4}$/', $raw) !== 1 || $year < 1900 || $year > 2100) {
+                return null;
+            }
+            $filters['exercise_year'] = $year;
+        }
+
+        foreach (['date_from', 'date_to'] as $key) {
+            if (!$this->queryParamPresent($key)) {
+                continue;
+            }
+            $raw = $this->queryParamString($key);
+            $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $raw);
+            if (!$parsed instanceof DateTimeImmutable || $parsed->format('Y-m-d') !== $raw) {
+                return null;
+            }
+            $filters[$key] = $raw;
+        }
+
+        if (isset($filters['date_from'], $filters['date_to']) && $filters['date_from'] > $filters['date_to']) {
+            return null;
+        }
+
+        if ($this->queryParamPresent('status')) {
+            $status = $this->queryParamString('status');
+            if (!in_array($status, ['sent', 'failed'], true)) {
+                return null;
+            }
+            $filters['status'] = $status;
+        }
+
+        $page = 1;
+        if ($this->queryParamPresent('page')) {
+            $parsed = $this->optionalPositiveQueryInt('page');
+            if ($parsed === null || $parsed < 1) {
+                return null;
+            }
+            $page = $parsed;
+        }
+
+        $perPage = 50;
+        if ($this->queryParamPresent('per_page')) {
+            $parsed = $this->optionalPositiveQueryInt('per_page');
+            if ($parsed === null || $parsed < 1 || $parsed > 100) {
+                return null;
+            }
+            $perPage = $parsed;
+        }
+
+        $filters['page'] = $page;
+        $filters['per_page'] = $perPage;
+
+        return $filters;
+    }
+
+    private function queryParamPresent(string $key): bool
+    {
+        if (!isset($_GET[$key]) || is_array($_GET[$key])) {
+            return false;
+        }
+
+        return trim((string) $_GET[$key]) !== '';
+    }
+
+    private function queryParamString(string $key): string
+    {
+        $value = $_GET[$key] ?? '';
+
+        return is_scalar($value) ? trim((string) $value) : '';
+    }
+
+    private function optionalPositiveQueryInt(string $key): ?int
+    {
+        if (!$this->queryParamPresent($key)) {
+            return 0;
+        }
+
+        $raw = $this->queryParamString($key);
+        if (preg_match('/^[1-9]\d*$/', $raw) !== 1) {
+            return null;
+        }
+
+        return (int) $raw;
     }
 
     private function listFilters(): array
@@ -7056,8 +7221,8 @@ final class BoletoController extends Controller
 
     /**
      * POST /api/boletos/retry-queue/process
-     * Processa itens pendentes na fila de retentativa para o tenant.
-     * Pode ser chamado manualmente ou via cron.
+     * Processa itens pendentes na fila de retentativa só do tenant da sessão.
+     * O cron de todos os sindicatos usa tasks/process_api_retry_queue.php.
      */
     #[OA\Post(
         path: '/api/boletos/retry-queue/process',
@@ -7083,111 +7248,10 @@ final class BoletoController extends Controller
         }
 
         $tenantId = $this->tenantId($user);
-        $pdo      = Database::getInstance()->getConnection();
-
-        // Delays em segundos: tentativa 1 = 5min, 2 = 15min, 3 = 60min
-        $retryDelays = [300, 900, 3600];
-
-        $stmt = $pdo->prepare(
-            'SELECT * FROM api_retry_queue
-             WHERE tenant_id = :tenant_id
-               AND status = "pending"
-               AND next_attempt_at <= NOW()
-             ORDER BY next_attempt_at ASC
-             LIMIT 50'
-        );
-        $stmt->execute(['tenant_id' => $tenantId]);
-        $items = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        $processed = 0;
-        $retried   = 0;
-        $exhausted = 0;
-
-        foreach ($items as $item) {
-            $queueId      = (int) $item['id'];
-            $boletoId     = (int) $item['boleto_id'];
-            $bankAccountId = (int) $item['bank_account_id'];
-            $attemptCount = (int) $item['attempt_count'] + 1;
-            $maxAttempts  = (int) $item['max_attempts'];
-
-            // Lock the item
-            $pdo->prepare('UPDATE api_retry_queue SET status = "processing" WHERE id = :id AND status = "pending"')
-                ->execute(['id' => $queueId]);
-
-            try {
-                $boleto  = $this->fetchBoleto($boletoId, $tenantId);
-                $account = $this->fetchCnabAccount($bankAccountId, $tenantId);
-
-                if ($boleto === null || $account === null || $this->boletoRemovedFromPlatform($boleto)) {
-                    $pdo->prepare('UPDATE api_retry_queue SET status = "completed", updated_at = NOW() WHERE id = :id')
-                        ->execute(['id' => $queueId]);
-                    $processed++;
-                    continue;
-                }
-
-                if (!in_array($boleto['status'], ['open', 'partial'], true)) {
-                    $pdo->prepare('UPDATE api_retry_queue SET status = "completed", updated_at = NOW() WHERE id = :id')
-                        ->execute(['id' => $queueId]);
-                    $processed++;
-                    continue;
-                }
-
-                $provider     = ProviderFactory::for($account);
-                $chargeRules  = $this->fetchChargeRules((int) $boleto['contribution_type_id'], $tenantId);
-                $nossoNumero  = $this->newNossoNumero((int) $account['next_boleto_number']);
-                $boleto['nosso_numero'] = $nossoNumero;
-
-                $result = $provider->registerBoleto($account, $boleto + $chargeRules);
-
-                $pdo->prepare(
-                    'UPDATE boletos
-                     SET nosso_numero = :nosso_numero, bank_registration_method = "api",
-                         linha_digitavel = :linha_digitavel, codigo_barras = :codigo_barras,
-                         pix_txid = :pix_txid, pix_qr_code = :pix_qr_code,
-                         pix_copy_paste = :pix_copy_paste, pix_location_id = :pix_location_id,
-                         pix_status = :pix_status
-                     WHERE id = :id AND tenant_id = :tenant_id AND nosso_numero IS NULL'
-                )->execute([
-                    'nosso_numero'    => $result['nosso_numero'] ?: $nossoNumero,
-                    'linha_digitavel' => $result['linha_digitavel'] ?? '',
-                    'codigo_barras'   => $result['codigo_barras'] ?? '',
-                    'pix_txid'        => $result['pix_txid'] ?? null,
-                    'pix_qr_code'     => $result['pix_qr_code'] ?? null,
-                    'pix_copy_paste'  => $result['pix_copy_paste'] ?? null,
-                    'pix_location_id' => $result['pix_location_id'] ?? null,
-                    'pix_status'      => $result['pix_status'] ?? 'none',
-                    'id'              => $boletoId,
-                    'tenant_id'       => $tenantId,
-                ]);
-
-                $pdo->prepare('UPDATE bank_accounts SET next_boleto_number = next_boleto_number + 1 WHERE id = :id AND tenant_id = :tenant_id')
-                    ->execute(['id' => $bankAccountId, 'tenant_id' => $tenantId]);
-
-                $pdo->prepare('UPDATE api_retry_queue SET status = "completed", attempt_count = :count, updated_at = NOW() WHERE id = :id')
-                    ->execute(['id' => $queueId, 'count' => $attemptCount]);
-
-                $processed++;
-            } catch (BankingApiException $apiEx) {
-                if ($apiEx->isRetryable() && $attemptCount < $maxAttempts) {
-                    $delay = $retryDelays[$attemptCount] ?? 3600;
-                    $next  = date('Y-m-d H:i:s', time() + $delay);
-                    $pdo->prepare(
-                        'UPDATE api_retry_queue SET status = "pending", attempt_count = :count, next_attempt_at = :next, last_error = :error, updated_at = NOW() WHERE id = :id'
-                    )->execute(['id' => $queueId, 'count' => $attemptCount, 'next' => $next, 'error' => substr($apiEx->getTechnicalMessage(), 0, 65535)]);
-                    $retried++;
-                } else {
-                    $pdo->prepare(
-                        'UPDATE api_retry_queue SET status = "exhausted", attempt_count = :count, last_error = :error, updated_at = NOW() WHERE id = :id'
-                    )->execute(['id' => $queueId, 'count' => $attemptCount, 'error' => substr($apiEx->getTechnicalMessage(), 0, 65535)]);
-                    $exhausted++;
-                }
-            } catch (Throwable $e) {
-                $pdo->prepare(
-                    'UPDATE api_retry_queue SET status = "pending", attempt_count = :count, last_error = :error, updated_at = NOW() WHERE id = :id'
-                )->execute(['id' => $queueId, 'count' => $attemptCount, 'error' => substr($e->getMessage(), 0, 65535)]);
-                $retried++;
-            }
-        }
+        $result = (new ApiRetryQueueService())->process($tenantId, 50);
+        $processed = $result['processed'];
+        $retried = $result['retried'];
+        $exhausted = $result['exhausted'];
 
         $this->respond(true, compact('processed', 'retried', 'exhausted'), "Fila processada: {$processed} concluídos, {$retried} reagendados, {$exhausted} esgotados.");
     }

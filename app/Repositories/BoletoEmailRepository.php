@@ -195,39 +195,139 @@ final class BoletoEmailRepository
     }
 
     /**
-     * @return array<int, array<string, mixed>>
+     * Histórico paginado de envios. Filtros vazios devolvem a página pedida, sem teto cego.
+     *
+     * @param array<string, mixed> $filters
+     * @return array{rows: array<int, array<string, mixed>>, total: int, page: int, per_page: int}
      */
-    public function history(int $tenantId, int $boletoId = 0, int $limit = 100): array
+    public function history(int $tenantId, array $filters = []): array
     {
-        $limit = max(1, min(500, $limit));
-        $where = 'bel.tenant_id = :tenant_id';
-        $params = ['tenant_id' => $tenantId];
-
-        if ($boletoId > 0) {
-            $where .= ' AND bel.boleto_id = :boleto_id';
-            $params['boleto_id'] = $boletoId;
+        $perPage = (int) ($filters['per_page'] ?? 50);
+        if ($perPage < 1) {
+            $perPage = 50;
         }
+        $perPage = min(100, $perPage);
+        $page = max(1, (int) ($filters['page'] ?? 1));
 
-        $statement = Database::getInstance()->getConnection()->prepare(
-            "SELECT bel.id, bel.boleto_id, bel.recipient_email_masked, bel.recipient_name,
-                    bel.subject, bel.status, bel.error_message, bel.message_id, bel.created_at,
-                    boletos.protocol, companies.razao_social
-             FROM boleto_email_logs bel
+        [$where, $params] = $this->historyConditions($tenantId, $filters);
+        $from = "FROM boleto_email_logs bel
              INNER JOIN boletos ON boletos.id = bel.boleto_id
                 AND boletos.tenant_id = bel.tenant_id
              INNER JOIN companies ON companies.id = boletos.company_id
                 AND companies.tenant_id = boletos.tenant_id
-             WHERE {$where}
-             ORDER BY bel.created_at DESC
-             LIMIT :limit"
-        );
+             LEFT JOIN accountants ON accountants.id = companies.id_contador
+                AND accountants.tenant_id = companies.tenant_id
+                AND accountants.deleted_at IS NULL
+             WHERE {$where}";
 
+        $connection = Database::getInstance()->getConnection();
+        $count = $connection->prepare("SELECT COUNT(*) {$from}");
+        foreach ($params as $key => $value) {
+            $count->bindValue(':' . $key, $value);
+        }
+        $count->execute();
+        $total = (int) $count->fetchColumn();
+        $totalPages = $total > 0 ? (int) ceil($total / $perPage) : 1;
+        if ($page > $totalPages) {
+            $page = $totalPages;
+        }
+        $offset = ($page - 1) * $perPage;
+
+        $statement = $connection->prepare(
+            "SELECT bel.id, bel.boleto_id, bel.recipient_email_masked, bel.recipient_name,
+                    bel.subject, bel.status, bel.error_message, bel.message_id, bel.created_at,
+                    boletos.protocol, companies.razao_social,
+                    accountants.name AS accountant_name
+             {$from}
+             ORDER BY bel.created_at DESC, bel.id DESC
+             LIMIT :limit OFFSET :offset"
+        );
         foreach ($params as $key => $value) {
             $statement->bindValue(':' . $key, $value);
         }
-        $statement->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $statement->bindValue(':limit', $perPage, PDO::PARAM_INT);
+        $statement->bindValue(':offset', $offset, PDO::PARAM_INT);
         $statement->execute();
 
-        return $statement->fetchAll(PDO::FETCH_ASSOC);
+        return [
+            'rows' => $statement->fetchAll(PDO::FETCH_ASSOC),
+            'total' => $total,
+            'page' => $page,
+            'per_page' => $perPage,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{0: string, 1: array<string, int|string>}
+     */
+    private function historyConditions(int $tenantId, array $filters): array
+    {
+        $where = ['bel.tenant_id = :tenant_id'];
+        $params = ['tenant_id' => $tenantId];
+
+        $boletoId = (int) ($filters['boleto_id'] ?? 0);
+        if ($boletoId > 0) {
+            $where[] = 'bel.boleto_id = :boleto_id';
+            $params['boleto_id'] = $boletoId;
+        }
+
+        $accountantId = (int) ($filters['accountant_id'] ?? 0);
+        if ($accountantId > 0) {
+            $where[] = 'companies.id_contador = :accountant_id';
+            $params['accountant_id'] = $accountantId;
+        }
+
+        $companyId = (int) ($filters['company_id'] ?? 0);
+        if ($companyId > 0) {
+            $where[] = 'boletos.company_id = :company_id';
+            $params['company_id'] = $companyId;
+        }
+
+        $status = (string) ($filters['status'] ?? '');
+        if (in_array($status, ['sent', 'failed'], true)) {
+            $where[] = 'bel.status = :status';
+            $params['status'] = $status;
+        }
+
+        $dateFrom = (string) ($filters['date_from'] ?? '');
+        if ($this->isHistoryDate($dateFrom)) {
+            $where[] = 'bel.created_at >= :date_from';
+            $params['date_from'] = $dateFrom . ' 00:00:00';
+        }
+
+        $dateTo = (string) ($filters['date_to'] ?? '');
+        if ($this->isHistoryDate($dateTo)) {
+            $exclusive = \DateTimeImmutable::createFromFormat('!Y-m-d', $dateTo);
+            if ($exclusive instanceof \DateTimeImmutable) {
+                $where[] = 'bel.created_at < :date_to_exclusive';
+                $params['date_to_exclusive'] = $exclusive->modify('+1 day')->format('Y-m-d') . ' 00:00:00';
+            }
+        }
+
+        $exerciseYear = (int) ($filters['exercise_year'] ?? 0);
+        if ($exerciseYear > 0) {
+            $where[] = 'boletos.exercise_year = :exercise_year';
+            $params['exercise_year'] = $exerciseYear;
+        }
+
+        $contributionTypeId = (int) ($filters['contribution_type_id'] ?? 0);
+        if ($contributionTypeId > 0) {
+            $where[] = 'boletos.contribution_type_id = :contribution_type_id';
+            $params['contribution_type_id'] = $contributionTypeId;
+        }
+
+        return [implode(' AND ', $where), $params];
+    }
+
+    private function isHistoryDate(string $value): bool
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
+            return false;
+        }
+
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+
+        return $parsed instanceof \DateTimeImmutable && $parsed->format('Y-m-d') === $value;
     }
 }

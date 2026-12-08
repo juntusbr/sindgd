@@ -96,7 +96,6 @@ final class SicoobApiProvider implements BankingProvider
 
     public function registerBoleto(array $account, array $boleto): array
     {
-        $token    = $this->resolveToken();
         $client   = $this->buildHttpClient($account);
         $clientId = $this->credService->decrypt((string) $this->credentials['client_id_enc']);
         $payload  = $this->buildRegistrationPayload($account, $boleto);
@@ -107,41 +106,69 @@ final class SicoobApiProvider implements BankingProvider
 
         $start = hrtime(true);
         try {
-            $response = $client->post('boletos', [
-                RequestOptions::HEADERS => [
-                    'Authorization' => "Bearer {$token}",
-                    'client_id'     => $clientId,
-                    'Content-Type'  => 'application/json',
-                ],
-                RequestOptions::JSON => $payload,
-            ]);
-
-            $body   = json_decode((string) $response->getBody(), true);
-            $result = $body['resultado'][0] ?? $body['resultado'] ?? [];
-            $ms     = (int) ((hrtime(true) - $start) / 1e6);
-
-            $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'registerBoleto', $boletoId, $payload, (array) $result, $response->getStatusCode(), $ms, true);
-
-            return [
-                'nosso_numero'    => (string) ($result['nossoNumero'] ?? $boleto['nosso_numero'] ?? ''),
-                'linha_digitavel' => (string) ($result['linhaDigitavel'] ?? ''),
-                'codigo_barras'   => (string) ($result['codigoBarras'] ?? ''),
-            ] + $this->pixResult($result);
-        } catch (ClientException $e) {
-            $ms   = (int) ((hrtime(true) - $start) / 1e6);
-            $body = (string) $e->getResponse()->getBody();
-            $code = $e->getResponse()->getStatusCode();
-            $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'registerBoleto', $boletoId, $payload, null, $code, $ms, false, $body);
-            throw BankingApiException::fromBankError(self::LAYOUT, 'registerBoleto', $code, $body, 'O Sicoob recusou o registro do boleto.', $e);
-        } catch (ServerException $e) {
-            $ms   = (int) ((hrtime(true) - $start) / 1e6);
-            $code = $e->getResponse()->getStatusCode();
-            $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'registerBoleto', $boletoId, $payload, null, $code, $ms, false, $e->getMessage());
-            throw BankingApiException::fromBankError(self::LAYOUT, 'registerBoleto', $code, $e->getMessage(), 'Indisponibilidade temporária no Sicoob.', $e);
-        } catch (TransferException $e) {
+            $token = $this->resolveToken();
+        } catch (BankingApiException $e) {
             $ms = (int) ((hrtime(true) - $start) / 1e6);
-            $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'registerBoleto', $boletoId, $payload, null, null, $ms, false, $e->getMessage());
-            throw BankingApiException::fromBankError(self::LAYOUT, 'registerBoleto', 0, $e->getMessage(), 'Não foi possível conectar ao Sicoob.', $e);
+            $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'registerBoleto', $boletoId, $payload, null, $e->getHttpStatus(), $ms, false, $e->getTechnicalMessage());
+            throw $e;
+        }
+
+        // Uma única renovação no 401/403: o gateway pode recusar o token gravado
+        // antes de token_expires_at. O segundo 401/403 segue para a fila.
+        $attempt = 0;
+        while (true) {
+            $logPayload = $attempt > 0 ? $payload + ['auth_retry' => true] : $payload;
+            try {
+                $response = $client->post('boletos', [
+                    RequestOptions::HEADERS => [
+                        'Authorization' => "Bearer {$token}",
+                        'client_id'     => $clientId,
+                        'Content-Type'  => 'application/json',
+                    ],
+                    RequestOptions::JSON => $payload,
+                ]);
+
+                $body   = json_decode((string) $response->getBody(), true);
+                $result = $body['resultado'][0] ?? $body['resultado'] ?? [];
+                $ms     = (int) ((hrtime(true) - $start) / 1e6);
+
+                $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'registerBoleto', $boletoId, $logPayload, (array) $result, $response->getStatusCode(), $ms, true);
+
+                return [
+                    'nosso_numero'    => (string) ($result['nossoNumero'] ?? $boleto['nosso_numero'] ?? ''),
+                    'linha_digitavel' => (string) ($result['linhaDigitavel'] ?? ''),
+                    'codigo_barras'   => (string) ($result['codigoBarras'] ?? ''),
+                ] + $this->pixResult($result);
+            } catch (ClientException $e) {
+                $body = (string) $e->getResponse()->getBody();
+                $code = $e->getResponse()->getStatusCode();
+
+                if ($attempt === 0 && in_array($code, [401, 403], true)) {
+                    $attempt++;
+                    $this->clearStoredToken();
+                    try {
+                        $token = $this->fetchAndStoreToken();
+                        continue;
+                    } catch (BankingApiException $tokenError) {
+                        $ms = (int) ((hrtime(true) - $start) / 1e6);
+                        $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'registerBoleto', $boletoId, $payload + ['auth_retry' => true], null, $tokenError->getHttpStatus(), $ms, false, $tokenError->getTechnicalMessage());
+                        throw $tokenError;
+                    }
+                }
+
+                $ms = (int) ((hrtime(true) - $start) / 1e6);
+                $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'registerBoleto', $boletoId, $logPayload, null, $code, $ms, false, $body);
+                throw BankingApiException::fromBankError(self::LAYOUT, 'registerBoleto', $code, $body, 'O Sicoob recusou o registro do boleto.', $e);
+            } catch (ServerException $e) {
+                $ms   = (int) ((hrtime(true) - $start) / 1e6);
+                $code = $e->getResponse()->getStatusCode();
+                $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'registerBoleto', $boletoId, $logPayload, null, $code, $ms, false, $e->getMessage());
+                throw BankingApiException::fromBankError(self::LAYOUT, 'registerBoleto', $code, $e->getMessage(), 'Indisponibilidade temporária no Sicoob.', $e);
+            } catch (TransferException $e) {
+                $ms = (int) ((hrtime(true) - $start) / 1e6);
+                $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'registerBoleto', $boletoId, $logPayload, null, null, $ms, false, $e->getMessage());
+                throw BankingApiException::fromBankError(self::LAYOUT, 'registerBoleto', 0, $e->getMessage(), 'Não foi possível conectar ao Sicoob.', $e);
+            }
         }
     }
 

@@ -63,6 +63,7 @@ final class BoletoListRepository
                          ORDER BY ac.is_primary DESC, ac.id ASC LIMIT 1),
                         accountants.email
                     ) AS accountant_email,
+                    accountants.name AS accountant_name,
                     accountants.email AS accountant_general_email,
                     (SELECT GROUP_CONCAT(ac.email ORDER BY ac.is_primary DESC, ac.id ASC SEPARATOR ",")
                      FROM accountant_contacts ac

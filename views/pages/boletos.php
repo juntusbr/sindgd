@@ -46,7 +46,92 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         }
     }
 
-    #boletosTableWrap { overflow: visible; }
+    /* A lista patronal cabe no card: colunas curtas ficam no conteúdo e
+       Contribuinte/Escritório encolhem com reticências. O scroll horizontal,
+       se ainda faltar espaço, fica só neste wrap — não na página. */
+    #boletosTableWrap {
+        max-width: 100%;
+        overflow-x: auto;
+    }
+
+    #boletosTable {
+        width: 100%;
+        margin-bottom: 0;
+    }
+
+    #boletosTable .boleto-col-fit {
+        width: 1%;
+        white-space: nowrap;
+    }
+
+    #boletosTable .boleto-col-valor {
+        width: 1%;
+        white-space: nowrap;
+    }
+
+    #boletosTable .boleto-col-valor .text-muted {
+        white-space: normal;
+        max-width: 9rem;
+    }
+
+    #boletosTable .boleto-col-contribuinte {
+        width: 28%;
+        max-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    #boletosTable .boleto-col-escritorio {
+        width: 20%;
+        max-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    #boletosTable .boleto-ellipsis {
+        display: block;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    #boletosTable .boleto-col-contribuinte .sindg-document-inline {
+        display: flex;
+        max-width: 100%;
+        min-width: 0;
+    }
+
+    #boletosTable .boleto-col-contribuinte .sindg-document-inline > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    #boletosTable .boleto-col-tipo {
+        width: 14%;
+        max-width: 0;
+    }
+
+    #boletosTable .boleto-col-protocolo {
+        width: 8rem;
+        font-size: .75rem;
+        line-height: 1.25;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+    }
+
+    #boletosTable th.boleto-col-protocolo {
+        white-space: nowrap;
+    }
+
+    #boletosTable .boleto-col-actions {
+        width: 1%;
+        white-space: nowrap;
+    }
 </style>
 
 <div class="page-header d-print-none">
@@ -227,17 +312,18 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 <table class="table table-vcenter card-table" id="boletosTable" data-page-size="50" data-sindg-sort="false">
                     <thead>
                     <tr>
-                        <th>Contribuinte</th>
-                        <th class="d-none-until-800">Tipo</th>
-                        <th class="d-none-until-900">Exercício</th>
-                        <th>Vencimento</th>
-                        <th>Valor</th>
-                        <th>Status</th>
-                        <th class="d-none-until-1000">Pagamento</th>
-                        <th class="d-none-until-1100">Fonte</th>
-                        <th class="d-none-until-1200">Protocolo</th>
-                        <th class="d-none-until-1300">Pix</th>
-                        <th class="w-1">Ações</th>
+                        <th class="boleto-col-contribuinte">Contribuinte</th>
+                        <th class="boleto-col-escritorio d-none-until-900">Escritório</th>
+                        <th class="boleto-col-tipo d-none-until-1100">Tipo</th>
+                        <th class="boleto-col-fit d-none-until-1000">Exercício</th>
+                        <th class="boleto-col-fit">Vencimento</th>
+                        <th class="boleto-col-valor">Valor</th>
+                        <th class="boleto-col-fit">Status</th>
+                        <th class="boleto-col-fit d-none-until-1200">Pagamento</th>
+                        <th class="boleto-col-fit d-none-until-1300">Fonte</th>
+                        <th class="boleto-col-protocolo d-none-until-1400">Protocolo</th>
+                        <th class="boleto-col-fit d-none-until-1400">Pix</th>
+                        <th class="boleto-col-actions w-1">Ações</th>
                     </tr>
                     </thead>
                     <tbody id="boletosTableBody"></tbody>
@@ -609,6 +695,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                         <div class="col-md-3">
                             <label class="form-label" for="batch_due_date">Vencimento</label>
                             <input class="form-control" id="batch_due_date" type="date" required>
+                            <div class="form-hint" id="batch_due_date_hint">Selecione tipo e exercício ou informe o vencimento.</div>
                         </div>
                         <div class="col-12">
                             <label class="form-label" for="batch_accountant_ids">Escritórios</label>
@@ -1270,15 +1357,54 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             </div>
             <div class="modal-body">
                 <div class="alert alert-light border small mb-3" id="emailHistoryHelp">
-                    Envios agrupados (link ao escritório) aparecem em <strong>uma linha</strong>, com a lista de boletos no menu expansível. Envios individuais continuam uma linha por boleto.
+                    Envios agrupados (link ao escritório) aparecem em <strong>uma linha</strong>, com a lista de boletos no menu expansível. Envios individuais continuam uma linha por boleto. O agrupamento vale só para as linhas da página e dos filtros atuais.
                 </div>
-                <div class="table-responsive" style="max-height: 520px;">
-                    <table class="table table-sm">
+                <div class="sindg-filter-grid mb-3">
+                    <div>
+                        <label class="form-label" for="emailHistoryAccountant">Escritório</label>
+                        <select class="form-select" id="emailHistoryAccountant"></select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="emailHistoryCompany">Contribuinte</label>
+                        <select class="form-select" id="emailHistoryCompany"></select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="emailHistoryDateFrom">De</label>
+                        <input class="form-control" id="emailHistoryDateFrom" type="date">
+                    </div>
+                    <div>
+                        <label class="form-label" for="emailHistoryDateTo">Até</label>
+                        <input class="form-control" id="emailHistoryDateTo" type="date">
+                    </div>
+                    <div>
+                        <label class="form-label" for="emailHistoryStatus">Status</label>
+                        <select class="form-select" id="emailHistoryStatus" data-native-select="1" data-searchable="0">
+                            <option value="">Todos</option>
+                            <option value="sent">Enviado</option>
+                            <option value="failed">Falhou</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="emailHistoryYear">Exercício</label>
+                        <select class="form-select" id="emailHistoryYear"></select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="emailHistoryType">Tipo de contribuição</label>
+                        <select class="form-select" id="emailHistoryType"></select>
+                    </div>
+                    <div class="btn-list">
+                        <button class="btn" type="button" id="emailHistoryFilterButton">Filtrar</button>
+                        <button class="btn" type="button" id="emailHistoryClearButton">Limpar</button>
+                    </div>
+                </div>
+                <div class="table-responsive" style="max-height: 420px;">
+                    <table class="table table-sm" id="emailHistoryTable" data-sindg-sort="false" data-page-size="50">
                         <thead>
                             <tr>
                                 <th>Data</th>
                                 <th>Boleto</th>
                                 <th>Contribuinte</th>
+                                <th>Escritório</th>
                                 <th>Destinatário</th>
                                 <th>Assunto</th>
                                 <th>Envio</th>
@@ -1287,7 +1413,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                             </tr>
                         </thead>
                         <tbody id="emailHistoryRows">
-                            <tr><td colspan="8" class="text-muted">Carregando histórico...</td></tr>
+                            <tr><td colspan="9" class="text-muted">Carregando histórico...</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -1349,7 +1475,13 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     const boletoEmailDefaults = <?= json_encode($boletoEmailDefaults ?? ['default_subject' => 'Boleto de Contribuição — Vcto {vencimento}', 'intro_text' => null], JSON_UNESCAPED_UNICODE) ?>;
     const shiftDueDateToBusinessDay = <?= !empty($shiftDueDateToBusinessDay) ? 'true' : 'false' ?>;
     const boletosTableBody = document.getElementById('boletosTableBody');
-    const boletoFormData = {companies: [], accountants: [], contribution_types: [], contribution_type_years: {}};
+    const boletoFormData = {
+        companies: [],
+        accountants: [],
+        contribution_types: [],
+        contribution_type_years: {},
+        contribution_type_standard_due_dates: {},
+    };
     let boletos = [];
     let boletosPagination = {page: 1, per_page: 50, total: 0, total_pages: 1};
     let boletosTablePager = null;
@@ -1394,6 +1526,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     let emailBatchModal = null;
     let emailBatchDetailsModal = null;
     let emailHistoryModal = null;
+    let emailHistoryPager = null;
+    let emailHistoryPagination = {page: 1, per_page: 50, total: 0, total_pages: 1};
+    const emailHistoryColspan = 9;
     let emailBatchSendablePreview = [];
     let emailBatchIgnoredPreview = [];
 
@@ -1569,6 +1704,34 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
 
     function yearsForContributionType(typeId) {
         return (boletoFormData.contribution_type_years || {})[String(typeId || '')] || [];
+    }
+
+    function standardDueDateForContribution(typeId, exerciseYear) {
+        const byType = (boletoFormData.contribution_type_standard_due_dates || {})[String(typeId || '')] || {};
+        return byType[String(exerciseYear || '')] || '';
+    }
+
+    function refreshBatchDueDatePrefill() {
+        const typeId = document.getElementById('batch_contribution_type_id')?.value || '';
+        const year = document.getElementById('batch_exercise_year')?.value || '';
+        const input = document.getElementById('batch_due_date');
+        const hint = document.getElementById('batch_due_date_hint');
+        if (!input) {
+            return;
+        }
+        const suggested = standardDueDateForContribution(typeId, year);
+        if (suggested) {
+            input.value = suggested;
+            if (hint) {
+                hint.textContent = 'Preenchido com o vencimento padrão da CCT; você pode alterar.';
+            }
+            return;
+        }
+        if (hint) {
+            hint.textContent = typeId && year
+                ? 'A CCT não tem vencimento padrão cadastrado; informe a data.'
+                : 'Selecione tipo e exercício ou informe o vencimento.';
+        }
     }
 
     function documentInline(value, label = 'CNPJ') {
@@ -1817,7 +1980,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
 
     function renderBoletos() {
         if (boletos.length === 0) {
-            boletosTableBody.innerHTML = '<tr><td colspan="11" class="text-muted">Nenhum boleto encontrado.</td></tr>';
+            boletosTableBody.innerHTML = '<tr><td colspan="12" class="text-muted">Nenhum boleto encontrado.</td></tr>';
             renderBoletosPagination();
             return;
         }
@@ -1867,35 +2030,38 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     : '<button class="btn btn-sm btn-icon sindg-action-btn btn-outline-secondary" type="button" data-action="details" data-id="' + item.id + '" title="Detalhes" data-bs-toggle="tooltip">i</button>';
 
                 const moreBtn = menuItems
-                    ? '<div class="dropdown"><button class="btn btn-sm btn-icon" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Mais acoes"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></button><div class="dropdown-menu dropdown-menu-end p-2"><div class="sindg-actions">' + menuItems + '</div></div></div>'
+                    ? '<div class="dropdown"><button class="btn btn-sm btn-icon" type="button" data-bs-toggle="dropdown" data-bs-boundary="viewport" data-bs-popper-config="{&quot;strategy&quot;:&quot;fixed&quot;}" aria-expanded="false" aria-label="Mais acoes"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></button><div class="dropdown-menu dropdown-menu-end p-2"><div class="sindg-actions">' + menuItems + '</div></div></div>'
                     : '';
+
+                const accountantName = item.accountant_name || '';
 
                 return `
             <tr>
-                <td>
-                    <div class="fw-semibold">${escapeHtml(item.razao_social)}</div>
+                <td class="boleto-col-contribuinte">
+                    <span class="boleto-ellipsis fw-semibold" title="${escapeHtml(item.razao_social)}">${escapeHtml(item.razao_social)}</span>
                     <div class="text-muted small">${documentInline(item.cnpj, 'CNPJ')}</div>
                 </td>
-                <td class="d-none-until-800">
+                <td class="boleto-col-escritorio d-none-until-900"><span class="boleto-ellipsis" title="${escapeHtml(accountantName)}">${escapeHtml(accountantName || '—')}</span></td>
+                <td class="boleto-col-tipo d-none-until-1100">
                     <div class="fw-semibold">${escapeHtml(item.contribution_type_description)}</div>
                     ${Number(item.is_required_for_certificate) === 1 ? '<span class="badge bg-blue-lt">Certificado</span>' : ''}
                 </td>
-                <td class="d-none-until-900">${escapeHtml(item.exercise_year)}</td>
-                <td>${dateLabel(item.due_date)}</td>
-                <td>
+                <td class="boleto-col-fit d-none-until-1000">${escapeHtml(item.exercise_year)}</td>
+                <td class="boleto-col-fit">${dateLabel(item.due_date)}</td>
+                <td class="boleto-col-valor">
                     <div class="fw-semibold">${money(totalDue)}</div>
                     ${chargesAmount > 0 ? `<div class="text-muted small">Base ${money(baseAmount)} + encargos ${money(chargesAmount)} (${Number(item.days_late || 0)} dias)</div>` : `<div class="text-muted small">Base ${money(baseAmount)}</div>`}
                 </td>
-                <td>${statusBadge(item.status)}</td>
-                <td class="d-none-until-1000">
+                <td class="boleto-col-fit">${statusBadge(item.status)}</td>
+                <td class="boleto-col-fit d-none-until-1200">
                     ${item.paid_at ? `${dateLabel(item.paid_at)}<div class="text-muted small">${money(item.amount_paid)}</div>` : '-'}
                 </td>
-                <td class="d-none-until-1100"><span class="text-muted small">${paymentSourceLabel(item.payment_source)}</span></td>
-                <td class="d-none-until-1200"><span class="text-muted">${escapeHtml(item.protocol)}</span></td>
-                <td class="d-none-until-1300">
+                <td class="boleto-col-fit d-none-until-1300"><span class="text-muted small">${paymentSourceLabel(item.payment_source)}</span></td>
+                <td class="boleto-col-protocolo d-none-until-1400" title="${escapeHtml(item.protocol || '')}">${escapeHtml(item.protocol || '—')}</td>
+                <td class="boleto-col-fit d-none-until-1400">
                     ${item.pix_copy_paste || item.pix_qr_code || item.pix_txid ? '<span class="badge bg-teal-lt text-teal" title="Boleto com Pix vinculado">Bolepix</span>' : '<span class="text-muted small">—</span>'}
                 </td>
-                <td><div class="d-flex align-items-center gap-1">${detailsBtn}${moreBtn}</div></td>
+                <td class="boleto-col-actions"><div class="d-flex align-items-center gap-1">${detailsBtn}${moreBtn}</div></td>
             </tr>
                 `;
             })()}
@@ -2495,6 +2661,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     document.getElementById('tab-cnab-btn')?.closest('.nav-item')?.classList.add('d-none');
                 }
                 applyInitialFilters();
+                fillEmailHistorySelects();
                 if (window.SindGSearchableSelect) {
                     window.SindGSearchableSelect.enhance(document.getElementById('filterCompany'), {
                         placeholder: 'Buscar contribuinte',
@@ -2649,7 +2816,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
 
     function loadBoletos(page = boletosPagination.page || 1) {
         const query = filterQuery(page);
-        boletosTableBody.innerHTML = '<tr><td colspan="11" class="text-muted">Carregando boletos...</td></tr>';
+        boletosTableBody.innerHTML = '<tr><td colspan="12" class="text-muted">Carregando boletos...</td></tr>';
 
         return fetch(`/api/boletos/${query ? `?${query}` : ''}`)
             .then((response) => response.json())
@@ -3297,6 +3464,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             const modeSelect = document.getElementById('batch_registration_mode');
             button.disabled = years.length === 0 || Boolean(modeSelect && (modeSelect.disabled || !modeSelect.value));
         }
+        refreshBatchDueDatePrefill();
     }
 
     function refreshBatchCompanies() {
@@ -4929,6 +5097,127 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         emailBatchDetailsModal.show();
     }
 
+    function fillEmailHistorySelects() {
+        const accountantSelect = document.getElementById('emailHistoryAccountant');
+        const companySelect = document.getElementById('emailHistoryCompany');
+        const typeSelect = document.getElementById('emailHistoryType');
+        const yearSelect = document.getElementById('emailHistoryYear');
+        if (!accountantSelect || !companySelect || !typeSelect || !yearSelect) {
+            return;
+        }
+
+        const accountantId = accountantSelect.value;
+        const companyId = companySelect.value;
+        const typeId = typeSelect.value;
+        const year = yearSelect.value;
+        fillSelect(accountantSelect, boletoFormData.accountants || [], accountantLabel, accountantId ? [accountantId] : [], 'Todos');
+        fillSelect(companySelect, boletoFormData.companies || [], companyLabel, companyId ? [companyId] : [], 'Todos', (company) => normalizeDocument(company.cnpj || ''));
+        fillSelect(typeSelect, boletoFormData.contribution_types || [], typeLabel, typeId ? [typeId] : [], 'Todos');
+        const years = filterYears('all');
+        yearSelect.innerHTML = '<option value="">Todos</option>'
+            + years.map((item) => `<option value="${item}"${String(item) === String(year) ? ' selected' : ''}>${item}</option>`).join('');
+
+        if (!window.SindGSearchableSelect) {
+            return;
+        }
+
+        window.SindGSearchableSelect.enhance(accountantSelect, {
+            placeholder: 'Buscar escritório',
+            emptyText: 'Escritório não encontrado.',
+            allowClear: true,
+            multiple: false,
+        });
+        window.SindGSearchableSelect.enhance(companySelect, {
+            placeholder: 'Buscar contribuinte',
+            emptyText: 'Contribuinte não encontrado.',
+            allowClear: true,
+            multiple: false,
+        });
+        window.SindGSearchableSelect.enhance(yearSelect, {
+            placeholder: 'Buscar exercício',
+            emptyText: 'Exercício não encontrado.',
+            allowClear: true,
+            multiple: false,
+        });
+        window.SindGSearchableSelect.enhance(typeSelect, {
+            placeholder: 'Buscar tipo de contribuição',
+            emptyText: 'Tipo não encontrado.',
+            allowClear: true,
+            multiple: false,
+        });
+    }
+
+    function resetEmailHistoryFilters() {
+        ['emailHistoryAccountant', 'emailHistoryCompany', 'emailHistoryYear', 'emailHistoryType', 'emailHistoryStatus'].forEach((id) => {
+            const select = document.getElementById(id);
+            if (select) {
+                select.value = '';
+            }
+        });
+        const dateFrom = document.getElementById('emailHistoryDateFrom');
+        const dateTo = document.getElementById('emailHistoryDateTo');
+        if (dateFrom) dateFrom.value = '';
+        if (dateTo) dateTo.value = '';
+        window.SindGSearchableSelect?.refreshAll();
+    }
+
+    function emailHistoryQuery(page) {
+        const params = new URLSearchParams();
+        params.set('page', String(Math.max(1, Number(page || 1))));
+        params.set('per_page', String(emailHistoryPagination.per_page || 50));
+        const accountantId = document.getElementById('emailHistoryAccountant')?.value || '';
+        const companyId = document.getElementById('emailHistoryCompany')?.value || '';
+        const year = document.getElementById('emailHistoryYear')?.value || '';
+        const typeId = document.getElementById('emailHistoryType')?.value || '';
+        const status = document.getElementById('emailHistoryStatus')?.value || '';
+        const dateFrom = document.getElementById('emailHistoryDateFrom')?.value || '';
+        const dateTo = document.getElementById('emailHistoryDateTo')?.value || '';
+        if (accountantId) params.set('accountant_id', accountantId);
+        if (companyId) params.set('company_id', companyId);
+        if (year) params.set('exercise_year', year);
+        if (typeId) params.set('contribution_type_id', typeId);
+        if (status) params.set('status', status);
+        if (dateFrom) params.set('date_from', dateFrom);
+        if (dateTo) params.set('date_to', dateTo);
+        return params.toString();
+    }
+
+    function emailHistoryDateLabel(value) {
+        const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+        if (!match) {
+            return dateLabel(value);
+        }
+
+        return `${match[3]}/${match[2]}/${match[1]}${match[4] ? ` ${match[4]}:${match[5]}` : ''}`;
+    }
+
+    function emailHistoryStatusBadge(status) {
+        const normalized = String(status || '');
+        const label = normalized === 'sent' ? 'Enviado' : (normalized === 'failed' ? 'Falhou' : (normalized || '-'));
+        const tone = normalized === 'sent' ? 'bg-success-lt' : 'bg-danger-lt';
+        return `<span class="badge ${tone}">${escapeHtml(label)}</span>`;
+    }
+
+    function emailHistoryAccountantLabel(rows) {
+        const names = [...new Set((rows || []).map((row) => String(row.accountant_name || '').trim()).filter(Boolean))];
+        if (names.length === 0) {
+            return '—';
+        }
+        return names.join(', ');
+    }
+
+    function emailHistoryHasFilters() {
+        return Boolean(
+            document.getElementById('emailHistoryAccountant')?.value
+            || document.getElementById('emailHistoryCompany')?.value
+            || document.getElementById('emailHistoryYear')?.value
+            || document.getElementById('emailHistoryType')?.value
+            || document.getElementById('emailHistoryStatus')?.value
+            || document.getElementById('emailHistoryDateFrom')?.value
+            || document.getElementById('emailHistoryDateTo')?.value
+        );
+    }
+
     function renderEmailHistoryBoletoList(groupRows) {
         const items = groupRows.map((row) => {
             const protocol = escapeHtml(row.protocol || row.boleto_id || '-');
@@ -4941,21 +5230,20 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     function renderEmailHistorySingleRow(row) {
         return `
             <tr>
-                <td>${dateLabel(row.created_at)}</td>
+                <td>${emailHistoryDateLabel(row.created_at)}</td>
                 <td>${escapeHtml(row.protocol || row.boleto_id || '-')}</td>
                 <td>${escapeHtml(row.razao_social || '-')}</td>
+                <td>${escapeHtml(row.accountant_name || '—')}</td>
                 <td>${escapeHtml(row.recipient_email_masked || '-')}</td>
                 <td>${escapeHtml(row.subject || '-')}</td>
                 <td class="small text-muted">1 boleto</td>
-                <td><span class="badge ${row.status === 'sent' ? 'bg-success-lt' : 'bg-danger-lt'}">${escapeHtml(row.status || '-')}</span></td>
+                <td>${emailHistoryStatusBadge(row.status)}</td>
                 <td>${escapeHtml(row.error_message || '')}</td>
             </tr>`;
     }
 
     function renderEmailHistoryGroupRow(head, groupRows, groupSize) {
         const nLabel = `${groupSize} boleto${groupSize === 1 ? '' : 's'}`;
-        const status = head.status || '-';
-        const statusBadge = `<span class="badge ${status === 'sent' ? 'bg-success-lt' : 'bg-danger-lt'}">${escapeHtml(status)}</span>`;
         const details = `
             <details class="email-history-group-details">
                 <summary class="user-select-none" style="cursor: pointer;">
@@ -4966,62 +5254,122 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             </details>`;
         return `
             <tr class="email-history-group-row">
-                <td>${dateLabel(head.created_at)}</td>
+                <td>${emailHistoryDateLabel(head.created_at)}</td>
                 <td colspan="2">${details}</td>
+                <td>${escapeHtml(emailHistoryAccountantLabel(groupRows))}</td>
                 <td>${escapeHtml(head.recipient_email_masked || '-')}</td>
                 <td>${escapeHtml(head.subject || '-')}</td>
                 <td class="small"><strong>1 e-mail</strong> · ${nLabel}</td>
-                <td>${statusBadge}</td>
+                <td>${emailHistoryStatusBadge(head.status)}</td>
                 <td>${escapeHtml(head.error_message || '')}</td>
             </tr>`;
     }
 
-    function openEmailHistoryModal() {
-        if (!emailHistoryModal) return;
+    function renderEmailHistoryRows(data) {
         const rows = document.getElementById('emailHistoryRows');
-        rows.innerHTML = '<tr><td colspan="8" class="text-muted">Carregando histórico...</td></tr>';
-        emailHistoryModal.show();
-        fetch('/api/boletos/email/history')
-            .then((r) => r.json())
+        if (!rows) {
+            return;
+        }
+
+        const perMessageId = new Map();
+        const rowsByMessageId = new Map();
+        data.forEach((row) => {
+            const msgId = String(row.message_id || '').trim();
+            if (msgId === '') {
+                return;
+            }
+            perMessageId.set(msgId, (perMessageId.get(msgId) || 0) + 1);
+            if (!rowsByMessageId.has(msgId)) {
+                rowsByMessageId.set(msgId, []);
+            }
+            rowsByMessageId.get(msgId).push(row);
+        });
+        const emittedGroups = new Set();
+        const htmlParts = [];
+        data.forEach((row) => {
+            const msgId = String(row.message_id || '').trim();
+            const groupSize = msgId !== '' ? (perMessageId.get(msgId) || 1) : 1;
+            if (msgId !== '' && groupSize > 1) {
+                if (emittedGroups.has(msgId)) {
+                    return;
+                }
+                emittedGroups.add(msgId);
+                const groupRows = rowsByMessageId.get(msgId) || [row];
+                groupRows.sort((a, b) => String(a.protocol || '').localeCompare(String(b.protocol || ''), 'pt-BR'));
+                htmlParts.push(renderEmailHistoryGroupRow(groupRows[0], groupRows, groupSize));
+                return;
+            }
+            htmlParts.push(renderEmailHistorySingleRow(row));
+        });
+        const emptyLabel = emailHistoryHasFilters()
+            ? 'Nenhum e-mail encontrado para os filtros.'
+            : 'Nenhum e-mail de boleto enviado ainda.';
+        rows.innerHTML = htmlParts.length
+            ? htmlParts.join('')
+            : `<tr><td colspan="${emailHistoryColspan}" class="text-muted">${emptyLabel}</td></tr>`;
+    }
+
+    function renderEmailHistoryPagination() {
+        const table = document.getElementById('emailHistoryTable');
+        if (!table || !window.SindGTablePager) {
+            return;
+        }
+
+        emailHistoryPager = window.SindGTablePager.init(table, {
+            serverSide: true,
+            pageSize: 50,
+            onPageChange: (state) => {
+                emailHistoryPagination.per_page = Number(state.pageSize) || 50;
+                loadEmailHistory(state.page);
+            },
+        }) || emailHistoryPager;
+        emailHistoryPager?.setServerData(emailHistoryPagination);
+    }
+
+    function loadEmailHistory(page = 1) {
+        const rows = document.getElementById('emailHistoryRows');
+        if (!rows) {
+            return Promise.resolve();
+        }
+
+        const dateFrom = document.getElementById('emailHistoryDateFrom')?.value || '';
+        const dateTo = document.getElementById('emailHistoryDateTo')?.value || '';
+        if (dateFrom && dateTo && dateFrom > dateTo) {
+            showToast('A data inicial não pode ser maior que a data final.');
+            return Promise.resolve();
+        }
+
+        rows.innerHTML = `<tr><td colspan="${emailHistoryColspan}" class="text-muted">Carregando histórico...</td></tr>`;
+        return fetch(`/api/boletos/email/history/?${emailHistoryQuery(page)}`)
+            .then((response) => response.json())
             .then((payload) => {
-                const data = payload.data || [];
-                const perMessageId = new Map();
-                const rowsByMessageId = new Map();
-                data.forEach((row) => {
-                    const msgId = String(row.message_id || '').trim();
-                    if (msgId === '') {
-                        return;
-                    }
-                    perMessageId.set(msgId, (perMessageId.get(msgId) || 0) + 1);
-                    if (!rowsByMessageId.has(msgId)) {
-                        rowsByMessageId.set(msgId, []);
-                    }
-                    rowsByMessageId.get(msgId).push(row);
-                });
-                const emittedGroups = new Set();
-                const htmlParts = [];
-                data.forEach((row) => {
-                    const msgId = String(row.message_id || '').trim();
-                    const groupSize = msgId !== '' ? (perMessageId.get(msgId) || 1) : 1;
-                    if (msgId !== '' && groupSize > 1) {
-                        if (emittedGroups.has(msgId)) {
-                            return;
-                        }
-                        emittedGroups.add(msgId);
-                        const groupRows = rowsByMessageId.get(msgId) || [row];
-                        groupRows.sort((a, b) => String(a.protocol || '').localeCompare(String(b.protocol || ''), 'pt-BR'));
-                        htmlParts.push(renderEmailHistoryGroupRow(groupRows[0], groupRows, groupSize));
-                        return;
-                    }
-                    htmlParts.push(renderEmailHistorySingleRow(row));
-                });
-                rows.innerHTML = htmlParts.length
-                    ? htmlParts.join('')
-                    : '<tr><td colspan="8" class="text-muted">Nenhum e-mail de boleto enviado ainda.</td></tr>';
+                if (!payload.success) {
+                    rows.innerHTML = `<tr><td colspan="${emailHistoryColspan}" class="text-danger">${escapeHtml(payload.message || 'Não foi possível carregar o histórico.')}</td></tr>`;
+                    emailHistoryPager?.setServerData(emailHistoryPagination);
+                    return;
+                }
+
+                const data = payload.data || {};
+                const list = Array.isArray(data.rows) ? data.rows : [];
+                emailHistoryPagination = data.pagination || {
+                    page: Number(page || 1),
+                    per_page: Number(emailHistoryPagination.per_page || 50),
+                    total: list.length,
+                    total_pages: 1,
+                };
+                renderEmailHistoryRows(list);
+                renderEmailHistoryPagination();
             })
             .catch(() => {
-                rows.innerHTML = '<tr><td colspan="8" class="text-danger">Não foi possível carregar o histórico.</td></tr>';
+                rows.innerHTML = `<tr><td colspan="${emailHistoryColspan}" class="text-danger">Não foi possível carregar o histórico.</td></tr>`;
+                emailHistoryPager?.setServerData(emailHistoryPagination);
             });
+    }
+
+    function openEmailHistoryModal() {
+        if (!emailHistoryModal) return;
+        emailHistoryModal.show();
+        loadEmailHistory(1);
     }
 
     function submitEmailBatch(event) {
@@ -5619,6 +5967,13 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         document.getElementById('emailBatchSendableDetailsBtn')?.addEventListener('click', () => openEmailBatchDetails('sendable'));
         document.getElementById('emailBatchIgnoredDetailsBtn')?.addEventListener('click', () => openEmailBatchDetails('ignored'));
         document.getElementById('emailHistoryButton')?.addEventListener('click', openEmailHistoryModal);
+        document.getElementById('emailHistoryFilterButton')?.addEventListener('click', (event) => {
+            runButtonLoading(event.currentTarget, () => loadEmailHistory(1), 'Carregando histórico...');
+        });
+        document.getElementById('emailHistoryClearButton')?.addEventListener('click', (event) => {
+            resetEmailHistoryFilters();
+            runButtonLoading(event.currentTarget, () => loadEmailHistory(1), 'Carregando histórico...');
+        });
         document.getElementById('editDueDateForm')?.addEventListener('submit', submitEditDueDate);
         document.getElementById('newBatchButton')?.addEventListener('click', openBatchModal);
         document.getElementById('newGuiasButton')?.addEventListener('click', openGuiasBatchModal);
@@ -5635,6 +5990,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             }
             refreshBatchCompanies();
         });
+        document.getElementById('batch_exercise_year')?.addEventListener('change', refreshBatchDueDatePrefill);
         document.getElementById('batch_registration_mode')?.addEventListener('change', (event) => {
             const hint = document.getElementById('batch_registration_hint');
             const button = document.getElementById('saveBatchButton');

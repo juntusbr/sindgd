@@ -6,7 +6,9 @@ namespace App\Banking;
 
 /**
  * Lançada por ApiProviders em falhas HTTP ou de rede.
- * isRetryable() = true para 5xx e timeouts; false para 4xx (falha definitiva).
+ * isRetryable() = true para 5xx, timeouts e para o 401/403 final de
+ * registerBoleto no Sicoob (depois de uma renovação de token). Os demais 4xx,
+ * inclusive validação cadastral, continuam falha definitiva.
  */
 final class BankingApiException extends \RuntimeException
 {
@@ -84,7 +86,7 @@ final class BankingApiException extends \RuntimeException
         return $this->actionHint;
     }
 
-    /** 5xx ou erro de rede/timeout (0) = retentativa cabível. 4xx = falha definitiva. */
+    /** 5xx, rede (0) ou o flag do tradutor. 400/409/422 seguem definitivos. */
     public function isRetryable(): bool
     {
         return $this->retryable ?? ($this->httpStatus === 0 || $this->httpStatus >= 500);

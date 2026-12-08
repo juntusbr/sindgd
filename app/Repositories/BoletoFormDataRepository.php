@@ -74,6 +74,38 @@ final class BoletoFormDataRepository
     }
 
     /**
+     * Vencimento padrão (CCT) por tipo de contribuição e exercício.
+     *
+     * @return array<string, array<string, string>>
+     */
+    public function contributionTypeStandardDueDates(int $tenantId): array
+    {
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT contribution_type_id, exercise_year, MAX(standard_due_date) AS standard_due_date
+             FROM contribution_rates
+             WHERE tenant_id = :tenant_id
+                AND status = 1
+                AND standard_due_date IS NOT NULL
+             GROUP BY contribution_type_id, exercise_year'
+        );
+        $statement->execute(['tenant_id' => $tenantId]);
+
+        $dates = [];
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $typeId = (string) (int) $row['contribution_type_id'];
+            $year = (string) (int) $row['exercise_year'];
+            $due = (string) ($row['standard_due_date'] ?? '');
+            if ($due === '') {
+                continue;
+            }
+            $dates[$typeId] ??= [];
+            $dates[$typeId][$year] = $due;
+        }
+
+        return $dates;
+    }
+
+    /**
      * @return array{boletos:int, guias:int, all:int}
      */
     public function defaultFilterYears(int $tenantId): array

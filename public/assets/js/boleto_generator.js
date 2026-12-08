@@ -94,6 +94,7 @@
                                     <div class="col-md-3">
                                         <label class="form-label" for="batch_due_date">Vencimento</label>
                                         <input class="form-control" id="batch_due_date" type="date" required>
+                                        <div class="form-hint" id="batch_due_date_hint">Selecione tipo e exercício ou informe o vencimento.</div>
                                     </div>
                                     <div class="col-12">
                                         <label class="form-label" for="batch_accountant_ids">Escritórios</label>
@@ -160,7 +161,16 @@
         const typeSelect = document.getElementById('batch_contribution_type_id');
         if (typeSelect && !typeSelect.dataset.sindgBoletoGeneratorYearsBound) {
             typeSelect.dataset.sindgBoletoGeneratorYearsBound = '1';
-            typeSelect.addEventListener('change', refreshExerciseOptions);
+            typeSelect.addEventListener('change', () => {
+                refreshExerciseOptions();
+                refreshBatchDueDatePrefill();
+            });
+        }
+
+        const yearSelect = document.getElementById('batch_exercise_year');
+        if (yearSelect && !yearSelect.dataset.sindgBoletoGeneratorDueBound) {
+            yearSelect.dataset.sindgBoletoGeneratorDueBound = '1';
+            yearSelect.addEventListener('change', refreshBatchDueDatePrefill);
         }
 
         const accountantSelect = document.getElementById('batch_accountant_ids');
@@ -236,6 +246,34 @@
         return (formData?.contribution_type_years || {})[String(typeId || '')] || [];
     }
 
+    function standardDueDateForContribution(typeId, exerciseYear) {
+        const byType = (formData?.contribution_type_standard_due_dates || {})[String(typeId || '')] || {};
+        return byType[String(exerciseYear || '')] || '';
+    }
+
+    function refreshBatchDueDatePrefill() {
+        const typeId = document.getElementById('batch_contribution_type_id')?.value || '';
+        const year = document.getElementById('batch_exercise_year')?.value || '';
+        const input = document.getElementById('batch_due_date');
+        const hint = document.getElementById('batch_due_date_hint');
+        if (!input) {
+            return;
+        }
+        const suggested = standardDueDateForContribution(typeId, year);
+        if (suggested) {
+            input.value = suggested;
+            if (hint) {
+                hint.textContent = 'Preenchido com o vencimento padrão da CCT; você pode alterar.';
+            }
+            return;
+        }
+        if (hint) {
+            hint.textContent = typeId && year
+                ? 'A CCT não tem vencimento padrão cadastrado; informe a data.'
+                : 'Selecione tipo e exercício ou informe o vencimento.';
+        }
+    }
+
     function normalizeAccountantName(value) {
         return String(value || '')
             .normalize('NFD')
@@ -303,6 +341,8 @@
         if (button) {
             button.disabled = years.length === 0;
         }
+
+        refreshBatchDueDatePrefill();
     }
 
     function loadFormData() {
@@ -424,7 +464,6 @@
         if (title) {
             title.textContent = label.title;
         }
-        document.getElementById('batch_due_date').value = '';
         const hint = document.getElementById('batch_company_hint');
         if (hint) {
             hint.textContent = lockCompany

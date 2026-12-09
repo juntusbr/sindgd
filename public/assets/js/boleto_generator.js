@@ -162,15 +162,26 @@
         if (typeSelect && !typeSelect.dataset.sindgBoletoGeneratorYearsBound) {
             typeSelect.dataset.sindgBoletoGeneratorYearsBound = '1';
             typeSelect.addEventListener('change', () => {
+                batchDueDateUserEdited = false;
                 refreshExerciseOptions();
-                refreshBatchDueDatePrefill();
             });
         }
 
         const yearSelect = document.getElementById('batch_exercise_year');
         if (yearSelect && !yearSelect.dataset.sindgBoletoGeneratorDueBound) {
             yearSelect.dataset.sindgBoletoGeneratorDueBound = '1';
-            yearSelect.addEventListener('change', refreshBatchDueDatePrefill);
+            yearSelect.addEventListener('change', () => {
+                batchDueDateUserEdited = false;
+                refreshBatchDueDatePrefill(true);
+            });
+        }
+
+        const dueDateInput = document.getElementById('batch_due_date');
+        if (dueDateInput && !dueDateInput.dataset.sindgBoletoGeneratorDueBound) {
+            dueDateInput.dataset.sindgBoletoGeneratorDueBound = '1';
+            dueDateInput.addEventListener('input', () => {
+                batchDueDateUserEdited = true;
+            });
         }
 
         const accountantSelect = document.getElementById('batch_accountant_ids');
@@ -251,7 +262,9 @@
         return byType[String(exerciseYear || '')] || '';
     }
 
-    function refreshBatchDueDatePrefill() {
+    let batchDueDateUserEdited = false;
+
+    function refreshBatchDueDatePrefill(force = false) {
         const typeId = document.getElementById('batch_contribution_type_id')?.value || '';
         const year = document.getElementById('batch_exercise_year')?.value || '';
         const input = document.getElementById('batch_due_date');
@@ -259,9 +272,13 @@
         if (!input) {
             return;
         }
+        if (!force && batchDueDateUserEdited && input.value) {
+            return;
+        }
         const suggested = standardDueDateForContribution(typeId, year);
         if (suggested) {
             input.value = suggested;
+            batchDueDateUserEdited = false;
             if (hint) {
                 hint.textContent = 'Preenchido com o vencimento padrão da CCT; você pode alterar.';
             }
@@ -342,7 +359,7 @@
             button.disabled = years.length === 0;
         }
 
-        refreshBatchDueDatePrefill();
+        refreshBatchDueDatePrefill(true);
     }
 
     function loadFormData() {
@@ -459,6 +476,7 @@
         const form = document.getElementById('batchForm');
         form.reset();
         resetConfirmStep();
+        batchDueDateUserEdited = false;
         const label = labels();
         const title = modal.querySelector('.modal-title');
         if (title) {

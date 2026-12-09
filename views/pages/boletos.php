@@ -1711,7 +1711,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         return byType[String(exerciseYear || '')] || '';
     }
 
-    function refreshBatchDueDatePrefill() {
+    let batchDueDateUserEdited = false;
+
+    function refreshBatchDueDatePrefill(force = false) {
         const typeId = document.getElementById('batch_contribution_type_id')?.value || '';
         const year = document.getElementById('batch_exercise_year')?.value || '';
         const input = document.getElementById('batch_due_date');
@@ -1719,9 +1721,13 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (!input) {
             return;
         }
+        if (!force && batchDueDateUserEdited && input.value) {
+            return;
+        }
         const suggested = standardDueDateForContribution(typeId, year);
         if (suggested) {
             input.value = suggested;
+            batchDueDateUserEdited = false;
             if (hint) {
                 hint.textContent = 'Preenchido com o vencimento padrão da CCT; você pode alterar.';
             }
@@ -3336,6 +3342,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const form = document.getElementById('batchForm');
         form.reset();
         resetBatchConfirm();
+        batchDueDateUserEdited = false;
         delete form.dataset.forcedRegistrationMode;
         const modeRow = document.getElementById('batchRegistrationModeRow');
         if (modeRow) modeRow.classList.remove('d-none');
@@ -3375,6 +3382,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const form = document.getElementById('batchForm');
         form.reset();
         resetBatchConfirm();
+        batchDueDateUserEdited = false;
         form.dataset.forcedRegistrationMode = 'cnab';
         const modeRow = document.getElementById('batchRegistrationModeRow');
         if (modeRow) modeRow.classList.add('d-none');
@@ -3464,7 +3472,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             const modeSelect = document.getElementById('batch_registration_mode');
             button.disabled = years.length === 0 || Boolean(modeSelect && (modeSelect.disabled || !modeSelect.value));
         }
-        refreshBatchDueDatePrefill();
+        refreshBatchDueDatePrefill(true);
     }
 
     function refreshBatchCompanies() {
@@ -5981,6 +5989,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         document.getElementById('batchBackButton')?.addEventListener('click', resetBatchConfirm);
         document.getElementById('batchModal')?.addEventListener('hidden.bs.modal', resetBatchConfirm);
         document.getElementById('batch_contribution_type_id')?.addEventListener('change', () => {
+            batchDueDateUserEdited = false;
             refreshBatchExerciseOptions();
             if (!document.getElementById('batchForm')?.dataset.forcedRegistrationMode) {
                 refreshBatchRegistrationModeOptions();
@@ -5990,7 +5999,13 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             }
             refreshBatchCompanies();
         });
-        document.getElementById('batch_exercise_year')?.addEventListener('change', refreshBatchDueDatePrefill);
+        document.getElementById('batch_exercise_year')?.addEventListener('change', () => {
+            batchDueDateUserEdited = false;
+            refreshBatchDueDatePrefill(true);
+        });
+        document.getElementById('batch_due_date')?.addEventListener('input', () => {
+            batchDueDateUserEdited = true;
+        });
         document.getElementById('batch_registration_mode')?.addEventListener('change', (event) => {
             const hint = document.getElementById('batch_registration_hint');
             const button = document.getElementById('saveBatchButton');

@@ -81,16 +81,16 @@ final class BoletoFormDataRepository
     public function contributionTypeStandardDueDates(int $tenantId): array
     {
         $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT contribution_type_id, exercise_year, MAX(standard_due_date) AS standard_due_date
+            'SELECT contribution_type_id, exercise_year, standard_due_date
              FROM contribution_rates
              WHERE tenant_id = :tenant_id
                 AND status = 1
-                AND standard_due_date IS NOT NULL
-             GROUP BY contribution_type_id, exercise_year'
+                AND standard_due_date IS NOT NULL'
         );
         $statement->execute(['tenant_id' => $tenantId]);
 
-        $dates = [];
+        /** @var array<string, array<string, int>> */
+        $frequencyByKey = [];
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $typeId = (string) (int) $row['contribution_type_id'];
             $year = (string) (int) $row['exercise_year'];
@@ -98,8 +98,21 @@ final class BoletoFormDataRepository
             if ($due === '') {
                 continue;
             }
+            $key = $typeId . '|' . $year;
+            $frequencyByKey[$key][$due] = ($frequencyByKey[$key][$due] ?? 0) + 1;
+        }
+
+        $dates = [];
+        foreach ($frequencyByKey as $key => $frequencies) {
+            [$typeId, $year] = explode('|', $key, 2);
+            $maxCount = max($frequencies);
+            $candidates = array_keys(array_filter(
+                $frequencies,
+                static fn (int $count): bool => $count === $maxCount
+            ));
+            sort($candidates);
             $dates[$typeId] ??= [];
-            $dates[$typeId][$year] = $due;
+            $dates[$typeId][$year] = $candidates[0];
         }
 
         return $dates;

@@ -115,7 +115,7 @@ final class BoletoEmailRepository
     }
 
     /**
-     * @param array{status:string, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int} $filters
+     * @param array{status:string, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, city_id?:int} $filters
      * @return array<int, array<string, mixed>>
      */
     public function batchCandidates(int $tenantId, array $filters, int $limit): array
@@ -181,6 +181,11 @@ final class BoletoEmailRepository
         if (($filters['accountant_id'] ?? 0) > 0) {
             $sql .= ' AND companies.id_contador = :accountant_id';
             $params['accountant_id'] = (int) $filters['accountant_id'];
+        }
+
+        if (($filters['city_id'] ?? 0) > 0) {
+            $sql .= ' AND companies.city_id = :city_id';
+            $params['city_id'] = (int) $filters['city_id'];
         }
 
         $sql .= ' ORDER BY boletos.id ASC LIMIT :limit';

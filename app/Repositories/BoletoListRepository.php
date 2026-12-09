@@ -10,7 +10,7 @@ use PDO;
 final class BoletoListRepository
 {
     /**
-     * @param array{status:string, overdue?:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, billing_batch_id:int, created_date:string, bank_febraban?:string, include_caixa?:bool} $filters
+     * @param array{status:string, overdue?:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, city_id:int, billing_batch_id:int, created_date:string, bank_febraban?:string, include_caixa?:bool} $filters
      * @return array{rows: array<int, array<string, mixed>>, pagination: array{page:int, per_page:int, total:int, total_pages:int}}
      */
     public function paginatedList(int $tenantId, array $filters, int $page, int $perPage): array
@@ -114,7 +114,7 @@ final class BoletoListRepository
     }
 
     /**
-     * @param array{status:string, overdue?:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, billing_batch_id:int, created_date:string, bank_febraban?:string, include_caixa?:bool} $filters
+     * @param array{status:string, overdue?:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, city_id:int, billing_batch_id:int, created_date:string, bank_febraban?:string, include_caixa?:bool} $filters
      * @return array{0:string, 1:array<string, int|string>}
      */
     private function listBaseSql(int $tenantId, array $filters): array
@@ -175,6 +175,11 @@ final class BoletoListRepository
         if ($filters['accountant_id'] > 0) {
             $fromSql .= ' AND companies.id_contador = :accountant_id';
             $params['accountant_id'] = $filters['accountant_id'];
+        }
+
+        if (($filters['city_id'] ?? 0) > 0) {
+            $fromSql .= ' AND companies.city_id = :city_id';
+            $params['city_id'] = (int) $filters['city_id'];
         }
 
         if (($filters['billing_batch_id'] ?? 0) > 0) {
@@ -434,7 +439,7 @@ final class BoletoListRepository
 
     /**
      * @param array<string, mixed> $filters
-     * @return array{status:string, overdue:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, billing_batch_id:int, created_date:string, bank_febraban:string, include_caixa:bool}
+     * @return array{status:string, overdue:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, city_id:int, billing_batch_id:int, created_date:string, bank_febraban:string, include_caixa:bool}
      */
     private function normalizeListFilters(array $filters): array
     {
@@ -445,6 +450,7 @@ final class BoletoListRepository
             'contribution_type_id' => (int) ($filters['contribution_type_id'] ?? 0),
             'company_id' => (int) ($filters['company_id'] ?? 0),
             'accountant_id' => (int) ($filters['accountant_id'] ?? 0),
+            'city_id' => (int) ($filters['city_id'] ?? 0),
             'billing_batch_id' => (int) ($filters['billing_batch_id'] ?? 0),
             'created_date' => (string) ($filters['created_date'] ?? ''),
             'bank_febraban' => (string) ($filters['bank_febraban'] ?? ''),

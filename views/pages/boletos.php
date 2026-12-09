@@ -221,6 +221,10 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                         <label class="form-label" for="filterAccountant">Escritório</label>
                         <select class="form-select" id="filterAccountant"></select>
                     </div>
+                    <div>
+                        <label class="form-label" for="filterCity">Cidade</label>
+                        <select class="form-select" id="filterCity"></select>
+                    </div>
                     <div class="btn-list" style="min-width:0">
                         <button class="btn" type="button" id="applyFiltersButton">Filtrar</button>
                         <?php if ($canEmail): ?>
@@ -252,7 +256,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     </div>
                 </div>
                 <div class="form-hint mt-2">
-                    Os filtros acima afetam a lista, a impressão em lote, o envio por e-mail e o cancelamento em lote. Ao filtrar por escritório, entram apenas boletos de contribuintes da carteira selecionada.
+                    Os filtros acima afetam a lista, a impressão em lote, o envio por e-mail e o cancelamento em lote. Ao filtrar por escritório ou cidade, entram apenas boletos de contribuintes do recorte selecionado (cidade = cadastro do contribuinte).
                 </div>
             </div>
         </div>
@@ -708,6 +712,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                             <div class="form-hint" id="batch_accountant_hint">Deixe vazio para incluir todos os escritórios. Selecione um ou mais para limitar a geração às carteiras escolhidas.</div>
                         </div>
                         <div class="col-12">
+                            <label class="form-label" for="batch_city_ids">Cidades</label>
+                            <select class="form-select" id="batch_city_ids" multiple></select>
+                            <div class="form-hint" id="batch_city_hint">Deixe vazio para todas as cidades. São listadas apenas cidades com contribuintes ativos vinculados a tipos de contribuição.</div>
+                        </div>
+                        <div class="col-12">
                             <label class="form-label" for="batch_company_ids">Contribuintes</label>
                             <select class="form-select" id="batch_company_ids" multiple></select>
                             <div class="form-hint" id="batch_company_hint">Deixe vazio para gerar para todos os contribuintes ativos vinculados ao tipo selecionado. Com escritórios selecionados, o lote fica limitado às carteiras marcadas.</div>
@@ -774,6 +783,10 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                         <div>
                             <label class="form-label" for="diagnostic_accountant_id">Escritório</label>
                             <select class="form-select" id="diagnostic_accountant_id"></select>
+                        </div>
+                        <div>
+                            <label class="form-label" for="diagnostic_city_id">Cidade</label>
+                            <select class="form-select" id="diagnostic_city_id"></select>
                         </div>
                         <div>
                             <label class="form-label" for="diagnostic_status_filter">Situação</label>
@@ -1658,6 +1671,12 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         return `${item.name || '-'}${doc ? ` (${doc})` : ''}`;
     }
 
+    function cityLabel(item) {
+        const name = item.name || '-';
+        const uf = item.uf ? `/${item.uf}` : '';
+        return `${name}${uf}`;
+    }
+
     function normalizeAccountantName(value) {
         return String(value || '')
             .normalize('NFD')
@@ -1674,8 +1693,17 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         return select ? selectedValues(select) : [];
     }
 
+    function batchCityIdsSelected() {
+        const select = document.getElementById('batch_city_ids');
+        return select ? selectedValues(select) : [];
+    }
+
     function appendAccountantIdsToSearchParams(params, accountantIds) {
         (accountantIds || []).forEach((id) => params.append('accountant_ids[]', String(id)));
+    }
+
+    function appendCityIdsToSearchParams(params, cityIds) {
+        (cityIds || []).forEach((id) => params.append('city_ids[]', String(id)));
     }
 
     function companiesForAccountants(accountantIds) {
@@ -1686,6 +1714,16 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
 
         const allowed = new Set(ids);
         return (boletoFormData.companies || []).filter((item) => allowed.has(Number(item.accountant_id || 0)));
+    }
+
+    function companiesForBatchSelection(accountantIds, cityIds) {
+        let list = companiesForAccountants(accountantIds);
+        const cities = (cityIds || []).map(Number).filter(Boolean);
+        if (cities.length === 0) {
+            return list;
+        }
+        const allowedCities = new Set(cities);
+        return list.filter((item) => allowedCities.has(Number(item.city_id || 0)));
     }
 
     function setBatchAccountantSelection(accountantIds) {
@@ -2633,6 +2671,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 refreshBoletosYearOptions();
                 fillSelect(document.getElementById('filterCompany'), boletoFormData.companies || [], companyLabel, [], 'Todos', (c) => normalizeDocument(c.cnpj || ''));
                 fillSelect(document.getElementById('filterAccountant'), boletoFormData.accountants || [], accountantLabel, [], 'Todos');
+                fillSelect(document.getElementById('filterCity'), boletoFormData.generation_cities || [], cityLabel, [], 'Todas');
                 const gestaoBatches = boletoFormData.billing_batches_gestao || [];
                 fillSelect(
                     document.getElementById('filterBatch'),
@@ -2679,6 +2718,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                         emptyText: 'Escritório não encontrado.',
                         allowClear: true,
                     });
+                    window.SindGSearchableSelect.enhance(document.getElementById('filterCity'), {
+                        placeholder: 'Buscar cidade',
+                        emptyText: 'Cidade não encontrada.',
+                        allowClear: true,
+                    });
                     if (gestaoBatches.length > 0) {
                         window.SindGSearchableSelect.enhance(document.getElementById('filterBatch'), {
                             placeholder: 'Buscar lote',
@@ -2708,6 +2752,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const typeId = params.get('contribution_type_id') || '';
         const companyId = params.get('company_id') || '';
         const accountantId = params.get('accountant_id') || '';
+        const cityId = params.get('city_id') || '';
         const overdue = params.get('overdue') || '';
         const tab = params.get('tab') || '';
         const yearSelect = document.getElementById('filterYear');
@@ -2737,6 +2782,10 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
 
         if (accountantId) {
             document.getElementById('filterAccountant').value = accountantId;
+        }
+
+        if (cityId) {
+            document.getElementById('filterCity').value = cityId;
         }
 
         if (tab === 'cnab') {
@@ -2781,6 +2830,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const typeId = document.getElementById('filterType').value;
         const companyId = document.getElementById('filterCompany').value;
         const accountantId = document.getElementById('filterAccountant').value;
+        const cityId = document.getElementById('filterCity').value;
         const batchId = document.getElementById('filterBatch').value;
         const createdDate = document.getElementById('filterCreatedDate').value;
 
@@ -2796,6 +2846,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (typeId) params.set('contribution_type_id', typeId);
         if (companyId) params.set('company_id', companyId);
         if (accountantId) params.set('accountant_id', accountantId);
+        if (cityId) params.set('city_id', cityId);
         if (batchId) params.set('billing_batch_id', batchId);
         if (createdDate) params.set('created_date', createdDate);
 
@@ -3354,12 +3405,18 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         }
         fillSelect(document.getElementById('batch_contribution_type_id'), apiTypes, (item) => `${typeLabel(item)} / ${accountLabel(item)}`);
         fillSelect(document.getElementById('batch_accountant_ids'), boletoFormData.accountants || [], accountantLabel);
+        refreshBatchCityOptions();
         refreshBatchExerciseOptions();
         refreshBatchCompanies();
         if (window.SindGSearchableSelect) {
             window.SindGSearchableSelect.enhance(document.getElementById('batch_accountant_ids'), {
                 placeholder: 'Buscar e marcar escritórios',
                 emptyText: 'Escritório não encontrado.',
+                multiple: true,
+            });
+            window.SindGSearchableSelect.enhance(document.getElementById('batch_city_ids'), {
+                placeholder: 'Buscar e marcar cidades',
+                emptyText: 'Cidade não encontrada.',
                 multiple: true,
             });
             window.SindGSearchableSelect.enhance(document.getElementById('batch_company_ids'), {
@@ -3390,6 +3447,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (modalTitle) modalTitle.textContent = 'Gerar sindical';
         fillSelect(document.getElementById('batch_contribution_type_id'), sitcsTypes, (item) => `${typeLabel(item)} / ${accountLabel(item)}`);
         fillSelect(document.getElementById('batch_accountant_ids'), boletoFormData.accountants || [], accountantLabel);
+        refreshBatchCityOptions();
         refreshBatchExerciseOptions();
         refreshBatchCompanies();
         const saveBatchButton = document.getElementById('saveBatchButton');
@@ -3398,6 +3456,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             window.SindGSearchableSelect.enhance(document.getElementById('batch_accountant_ids'), {
                 placeholder: 'Buscar e marcar escritórios',
                 emptyText: 'Escritório não encontrado.',
+                multiple: true,
+            });
+            window.SindGSearchableSelect.enhance(document.getElementById('batch_city_ids'), {
+                placeholder: 'Buscar e marcar cidades',
+                emptyText: 'Cidade não encontrada.',
                 multiple: true,
             });
             window.SindGSearchableSelect.enhance(document.getElementById('batch_company_ids'), {
@@ -3477,14 +3540,25 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
 
     function refreshBatchCompanies() {
         const accountantIds = batchAccountantIdsSelected();
+        const cityIds = batchCityIdsSelected();
         fillSelect(
             document.getElementById('batch_company_ids'),
-            companiesForAccountants(accountantIds),
+            companiesForBatchSelection(accountantIds, cityIds),
             companyLabel,
             [],
             '',
             (c) => normalizeDocument(c.cnpj || '')
         );
+        window.SindGSearchableSelect?.refreshAll();
+    }
+
+    function refreshBatchCityOptions() {
+        const select = document.getElementById('batch_city_ids');
+        if (!select) {
+            return;
+        }
+        const selected = batchCityIdsSelected();
+        fillSelect(select, boletoFormData.generation_cities || [], cityLabel, selected, '');
         window.SindGSearchableSelect?.refreshAll();
     }
 
@@ -3515,14 +3589,22 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             ? new Date(payload.due_date + 'T12:00:00').toLocaleDateString('pt-BR')
             : '-';
         const accountantIds = Array.isArray(payload.accountant_ids) ? payload.accountant_ids : [];
+        const cityIds = Array.isArray(payload.city_ids) ? payload.city_ids : [];
         const accountantRow = accountantIds.length > 0
             ? `<tr><th>Escritórios</th><td>${escapeHtml(String(accountantIds.length))} selecionado(s)</td></tr>`
+            : '';
+        const cityRow = cityIds.length > 0
+            ? `<tr><th>Cidades</th><td>${escapeHtml(String(cityIds.length))} selecionada(s)</td></tr>`
             : '';
         const today = new Date().toISOString().slice(0, 10);
         const isPastDue = payload.due_date && payload.due_date < today;
         const isWeekend = shiftDueDateToBusinessDay && payload.due_date && (() => { const d = new Date(payload.due_date + 'T12:00:00'); return d.getDay() === 0 || d.getDay() === 6; })();
+        const scopeHints = [
+            accountantIds.length ? 'nas carteiras selecionadas' : '',
+            cityIds.length ? 'nas cidades selecionadas' : '',
+        ].filter(Boolean).join(' e ');
         const warnings = [
-            isAllEligible ? `<strong>Nenhum contribuinte selecionado.</strong> Serão gerados boletos para <strong>todos</strong> os ${escapeHtml(String(count))} contribuintes elegíveis${accountantIds.length ? ' nas carteiras selecionadas' : ' do tipo selecionado'}.` : '',
+            isAllEligible ? `<strong>Nenhum contribuinte selecionado.</strong> Serão gerados boletos para <strong>todos</strong> os ${escapeHtml(String(count))} contribuintes elegíveis${scopeHints ? ` ${scopeHints}` : ' do tipo selecionado'}.` : '',
             isPastDue ? `<strong>Vencimento anterior a hoje.</strong> Os boletos serão gerados já vencidos.` : '',
             isWeekend ? `<strong>Vencimento em fim de semana.</strong> O sistema adiará automaticamente para o próximo dia útil (feriados também são considerados por empresa).` : '',
         ].filter(Boolean).map((msg) => `<div class="form-hint text-warning mt-2">${msg}</div>`).join('');
@@ -3536,6 +3618,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     <tr><th>Exercício</th><td>${escapeHtml(String(payload.exercise_year))}</td></tr>
                     <tr><th>Vencimento</th><td>${escapeHtml(dueDateText)}</td></tr>
                     ${accountantRow}
+                    ${cityRow}
                     <tr><th>${generatedLabel}</th><td><strong>${escapeHtml(String(count))}</strong></td><td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary" id="btnBatchPreview">Ver</button></td></tr>
                 </tbody>
             </table>${warnings}${autoRemittanceHint}`;
@@ -4117,6 +4200,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             exercise_year: Number(document.getElementById('batch_exercise_year').value || 0),
             due_date: document.getElementById('batch_due_date').value,
             accountant_ids: batchAccountantIdsSelected(),
+            city_ids: batchCityIdsSelected(),
             company_ids: selectedValues(document.getElementById('batch_company_ids')),
             registration_mode: document.getElementById('batchForm')?.dataset.forcedRegistrationMode
                 || document.getElementById('batch_registration_mode')?.value || 'api',
@@ -4133,6 +4217,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 all: '1',
             });
             appendAccountantIdsToSearchParams(diagParamsSpec, payload.accountant_ids);
+            appendCityIdsToSearchParams(diagParamsSpec, payload.city_ids);
             if (payload.registration_mode) diagParamsSpec.set('registration_mode', String(payload.registration_mode));
             fetch(`/api/boletos/generation-diagnostics/?${diagParamsSpec.toString()}`)
                 .then((r) => r.json())
@@ -4171,6 +4256,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             all: '1',
         });
         appendAccountantIdsToSearchParams(diagParams, payload.accountant_ids);
+        appendCityIdsToSearchParams(diagParams, payload.city_ids);
         if (payload.registration_mode) diagParams.set('registration_mode', String(payload.registration_mode));
 
         fetch(`/api/boletos/generation-diagnostics/?${diagParams.toString()}`)
@@ -4207,6 +4293,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         form.reset();
         fillSelect(document.getElementById('diagnostic_contribution_type_id'), boletoFormData.contribution_types || [], (item) => `${typeLabel(item)} / ${accountLabel(item)}`);
         fillSelect(document.getElementById('diagnostic_accountant_id'), boletoFormData.accountants || [], accountantLabel, [], 'Todos os escritórios');
+        fillSelect(document.getElementById('diagnostic_city_id'), boletoFormData.generation_cities || [], cityLabel, [], 'Todas as cidades');
 
         const currentType = document.getElementById('filterType')?.value || '';
         const currentYear = document.getElementById('filterYear')?.value || '';
@@ -4231,6 +4318,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             window.SindGSearchableSelect.enhance(document.getElementById('diagnostic_accountant_id'), {
                 placeholder: 'Buscar escritório',
                 emptyText: 'Escritório não encontrado.',
+                allowClear: true,
+            });
+            window.SindGSearchableSelect.enhance(document.getElementById('diagnostic_city_id'), {
+                placeholder: 'Buscar cidade',
+                emptyText: 'Cidade não encontrada.',
                 allowClear: true,
             });
         }
@@ -4282,6 +4374,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const typeId = document.getElementById('diagnostic_contribution_type_id').value;
         const year = document.getElementById('diagnostic_exercise_year').value;
         const accountantId = document.getElementById('diagnostic_accountant_id').value;
+        const cityId = document.getElementById('diagnostic_city_id').value;
         const statusFilter = document.getElementById('diagnostic_status_filter').value;
         const button = document.getElementById('loadGenerationDiagnosticButton');
         const params = new URLSearchParams({
@@ -4293,6 +4386,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
 
         if (accountantId) {
             params.set('accountant_id', accountantId);
+        }
+        if (cityId) {
+            params.append('city_ids[]', cityId);
         }
         if (statusFilter) {
             params.set('status', statusFilter);
@@ -6020,6 +6116,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             }
         });
         document.getElementById('batch_accountant_ids')?.addEventListener('change', refreshBatchCompanies);
+        document.getElementById('batch_city_ids')?.addEventListener('change', refreshBatchCompanies);
         document.getElementById('batchAccountantSelectAll')?.addEventListener('click', () => {
             const accountants = boletoFormData.accountants || [];
             setBatchAccountantSelection(accountants.map((item) => Number(item.id || 0)).filter(Boolean));

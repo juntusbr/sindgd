@@ -16,7 +16,7 @@ final class BoletoFormDataRepository
     public function activeCompanies(int $tenantId): array
     {
         $statement = Database::getInstance()->getConnection()->prepare(
-            'SELECT id, cnpj, razao_social, capital_social, id_contador AS accountant_id
+            'SELECT id, cnpj, razao_social, capital_social, id_contador AS accountant_id, city_id
              FROM companies
              WHERE tenant_id = :tenant_id
                 AND status = 1
@@ -201,6 +201,33 @@ final class BoletoFormDataRepository
         }
 
         return $years;
+    }
+
+    /**
+     * Cidades com pelo menos um contribuinte ativo vinculado a algum tipo de contribuição.
+     *
+     * @return array<int, array{id:int, name:string, uf:string}>
+     */
+    public function generationCitiesInUse(int $tenantId): array
+    {
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT DISTINCT cities.id, cities.name, cities.uf
+             FROM companies
+             INNER JOIN cities ON cities.id = companies.city_id
+                AND cities.tenant_id = companies.tenant_id
+             INNER JOIN company_contribution_types cct ON cct.company_id = companies.id
+                AND cct.tenant_id = companies.tenant_id
+                AND cct.status = 1
+             WHERE companies.tenant_id = :tenant_id
+                AND companies.status = 1
+                AND companies.deleted_at IS NULL
+                AND companies.certificate_blocked = 0
+                AND companies.city_id IS NOT NULL
+             ORDER BY cities.name ASC, cities.uf ASC, cities.id ASC'
+        );
+        $statement->execute(['tenant_id' => $tenantId]);
+
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
     /**

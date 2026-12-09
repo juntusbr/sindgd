@@ -107,6 +107,11 @@
                                         <div class="form-hint">Deixe vazio para incluir todos os escritórios. Selecione um ou mais para limitar a geração às carteiras escolhidas.</div>
                                     </div>
                                     <div class="col-12">
+                                        <label class="form-label" for="batch_city_ids">Cidades</label>
+                                        <select class="form-select" id="batch_city_ids" multiple></select>
+                                        <div class="form-hint">Deixe vazio para todas as cidades. São listadas apenas cidades com contribuintes em uso.</div>
+                                    </div>
+                                    <div class="col-12">
                                         <label class="form-label" for="batch_company_ids">Contribuintes</label>
                                         <select class="form-select" id="batch_company_ids" multiple></select>
                                         <div class="form-hint" id="batch_company_hint">Deixe vazio para gerar para todos os contribuintes ativos vinculados ao tipo selecionado. Com escritórios selecionados, o lote fica limitado às carteiras marcadas.</div>
@@ -190,6 +195,12 @@
             accountantSelect.addEventListener('change', () => refreshCompanyOptions(Boolean(currentOptions.lockCompany && currentOptions.companyId)));
         }
 
+        const citySelect = document.getElementById('batch_city_ids');
+        if (citySelect && !citySelect.dataset.sindgBoletoGeneratorCityBound) {
+            citySelect.dataset.sindgBoletoGeneratorCityBound = '1';
+            citySelect.addEventListener('change', () => refreshCompanyOptions(Boolean(currentOptions.lockCompany && currentOptions.companyId)));
+        }
+
         const bindBatchAccountantShortcut = (id, handler) => {
             const button = document.getElementById(id);
             if (button && !button.dataset.sindgBoletoGeneratorBound) {
@@ -235,6 +246,12 @@
     function accountantLabel(item) {
         const doc = item.document || item.cnpj || '';
         return `${item.name || '-'}${doc ? ` — ${doc}` : ''}`;
+    }
+
+    function cityLabel(item) {
+        const name = item.name || '-';
+        const uf = item.uf ? `/${item.uf}` : '';
+        return `${name}${uf}`;
     }
 
     function fillSelect(select, rows, labelFactory, selectedValuesList) {
@@ -307,8 +324,17 @@
         return select ? selectedValues(select) : [];
     }
 
+    function batchCityIdsSelected() {
+        const select = document.getElementById('batch_city_ids');
+        return select ? selectedValues(select) : [];
+    }
+
     function appendAccountantIdsToSearchParams(params, accountantIds) {
         (accountantIds || []).forEach((id) => params.append('accountant_ids[]', String(id)));
+    }
+
+    function appendCityIdsToSearchParams(params, cityIds) {
+        (cityIds || []).forEach((id) => params.append('city_ids[]', String(id)));
     }
 
     function companiesForAccountants(accountantIds) {
@@ -319,6 +345,16 @@
 
         const allowed = new Set(ids);
         return (formData?.companies || []).filter((item) => allowed.has(Number(item.accountant_id || 0)));
+    }
+
+    function companiesForBatchSelection(accountantIds, cityIds) {
+        let list = companiesForAccountants(accountantIds);
+        const cities = (cityIds || []).map(Number).filter(Boolean);
+        if (cities.length === 0) {
+            return list;
+        }
+        const allowedCities = new Set(cities);
+        return list.filter((item) => allowedCities.has(Number(item.city_id || 0)));
     }
 
     function setBatchAccountantSelection(accountantIds) {
@@ -406,8 +442,18 @@
     function refreshCompanyOptions(lockCompany) {
         const select = document.getElementById('batch_company_ids');
         const selected = lockCompany ? [currentOptions.companyId] : selectedValues(select);
-        fillSelect(select, companiesForAccountants(batchAccountantIdsSelected()), companyLabel, selected);
+        fillSelect(select, companiesForBatchSelection(batchAccountantIdsSelected(), batchCityIdsSelected()), companyLabel, selected);
         refreshCompanyControl(lockCompany);
+    }
+
+    function refreshBatchCityOptions() {
+        const select = document.getElementById('batch_city_ids');
+        if (!select) {
+            return;
+        }
+        const selected = batchCityIdsSelected();
+        fillSelect(select, formData?.generation_cities || [], cityLabel, selected, '');
+        window.SindGSearchableSelect?.refreshAll();
     }
 
     function resetConfirmStep() {
@@ -439,11 +485,19 @@
         const dueDateText = payload.due_date
             ? new Date(payload.due_date + 'T12:00:00').toLocaleDateString('pt-BR')
             : '-';
+        const cityIds = Array.isArray(payload.city_ids) ? payload.city_ids : [];
+        const cityRow = cityIds.length > 0
+            ? `<tr><th>Cidades</th><td>${escapeHtml(String(cityIds.length))} selecionada(s)</td></tr>`
+            : '';
 
         const today = new Date().toISOString().slice(0, 10);
         const isPastDue = payload.due_date && payload.due_date < today;
+        const scopeHints = [
+            (payload.accountant_ids || []).length ? 'nas carteiras selecionadas' : '',
+            cityIds.length ? 'nas cidades selecionadas' : '',
+        ].filter(Boolean).join(' e ');
         const warnings = [
-            isAllEligible ? `<strong>Nenhum contribuinte selecionado.</strong> A geração será feita para <strong>todos</strong> os ${escapeHtml(String(count))} contribuintes elegíveis do tipo selecionado.` : '',
+            isAllEligible ? `<strong>Nenhum contribuinte selecionado.</strong> A geração será feita para <strong>todos</strong> os ${escapeHtml(String(count))} contribuintes elegíveis${scopeHints ? ` ${scopeHints}` : ' do tipo selecionado'}.` : '',
             isPastDue ? `<strong>Vencimento anterior a hoje.</strong> A geração ficará com vencimento já passado.` : '',
         ].filter(Boolean).map((msg) => `<div class="form-hint text-warning mt-2">${msg}</div>`).join('');
 
@@ -455,6 +509,7 @@
                     <tr><th class="w-40">Tipo</th><td>${escapeHtml(typeText)}</td></tr>
                     <tr><th>Exercício</th><td>${escapeHtml(String(payload.exercise_year))}</td></tr>
                     <tr><th>Vencimento</th><td>${escapeHtml(dueDateText)}</td></tr>
+                    ${cityRow}
                     <tr><th>${escapeHtml(label.plural.charAt(0).toUpperCase() + label.plural.slice(1))} a gerar</th><td><strong>${escapeHtml(String(count))}</strong></td></tr>
                 </tbody>
             </table>${warnings}
@@ -502,12 +557,18 @@
                 }
                 fillSelect(document.getElementById('batch_contribution_type_id'), contributionTypes, (item) => `${typeLabel(item)} / ${accountLabel(item)}`);
                 fillSelect(document.getElementById('batch_accountant_ids'), data.accountants || [], accountantLabel);
+                refreshBatchCityOptions();
                 refreshExerciseOptions();
                 refreshCompanyOptions(lockCompany);
                 if (window.SindGSearchableSelect) {
                     accountantControl = window.SindGSearchableSelect.enhance(document.getElementById('batch_accountant_ids'), {
                         placeholder: 'Buscar e marcar escritórios',
                         emptyText: 'Escritório não encontrado.',
+                        multiple: true,
+                    });
+                    window.SindGSearchableSelect.enhance(document.getElementById('batch_city_ids'), {
+                        placeholder: 'Buscar e marcar cidades',
+                        emptyText: 'Cidade não encontrada.',
                         multiple: true,
                     });
                 }
@@ -814,6 +875,7 @@
             exercise_year: Number(document.getElementById('batch_exercise_year').value),
             due_date: document.getElementById('batch_due_date').value,
             accountant_ids: batchAccountantIdsSelected(),
+            city_ids: batchCityIdsSelected(),
             company_ids: lockCompany ? [Number(currentOptions.companyId)] : selectedValues(select),
             registration_mode: isGuiasMode() ? 'cnab' : 'api',
         };
@@ -837,6 +899,7 @@
             due_date: String(payload.due_date || ''),
         });
         appendAccountantIdsToSearchParams(diagParams, payload.accountant_ids);
+        appendCityIdsToSearchParams(diagParams, payload.city_ids);
 
         fetch(`/api/boletos/generation-diagnostics/?${diagParams.toString()}`)
             .then((r) => r.json())

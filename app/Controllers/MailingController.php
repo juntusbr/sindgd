@@ -343,12 +343,15 @@ final class MailingController extends Controller
             $cards = $this->cardsForDestination($rows, $destination);
             $template = (new MailingLabelTemplateRepository())->forPrint($tenantId, $this->intQuery('template_id'));
 
+            $printOptions = $this->labelPrintOffset();
             $this->auditLog('MAILING_LABELS_PRINT', 'mailing', null, [], [
                 'filters' => $filters,
                 'destination' => $destination,
                 'template_id' => (int) ($template['id'] ?? 0),
                 'row_count' => count($rows),
                 'incomplete_address' => $cards['address_incomplete'],
+                'start_row' => $printOptions['start_row'],
+                'start_col' => $printOptions['start_col'],
             ], $tenantId);
             Logger::write('Impressão de etiquetas de mala direta solicitada', 'INFO', [
                 'tenant_id' => $tenantId,
@@ -366,7 +369,8 @@ final class MailingController extends Controller
                 $template,
                 $this->senderProfile($tenantId, $user),
                 $this->contributionInfoLine(),
-                $destination
+                $destination,
+                $printOptions
             );
         } catch (Throwable $exception) {
             $this->logError('Erro ao gerar etiquetas de mala direta', $exception);
@@ -1471,6 +1475,18 @@ final class MailingController extends Controller
         }
 
         return round(max($min, min($max, (float) $value)), 2);
+    }
+
+    /** @return array{start_row:int, start_col:int} */
+    private function labelPrintOffset(): array
+    {
+        $startRow = $this->intQuery('start_row');
+        $startCol = $this->intQuery('start_col');
+
+        return [
+            'start_row' => $startRow > 0 ? $startRow : 1,
+            'start_col' => $startCol > 0 ? $startCol : 1,
+        ];
     }
 
     private function intQuery(string $key): int

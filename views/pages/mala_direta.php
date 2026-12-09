@@ -163,6 +163,14 @@ $canExportMailing = in_array('tenant.mailing.export', is_array($permissions) ? $
                             <option value="escritorio">Escritório</option>
                         </select>
                     </div>
+                    <div>
+                        <label class="form-label" for="labelStartRow">1ª etiqueta na folha (linha)</label>
+                        <input class="form-control" type="number" id="labelStartRow" min="1" max="20" value="1" title="Folha parcial Pimaco: linha onde começa a primeira etiqueta">
+                    </div>
+                    <div>
+                        <label class="form-label" for="labelStartCol">1ª etiqueta na folha (coluna)</label>
+                        <input class="form-control" type="number" id="labelStartCol" min="1" max="10" value="1" title="Folha parcial Pimaco: coluna onde começa a primeira etiqueta">
+                    </div>
                     <?php endif; ?>
                     <div>
                         <label class="form-label" for="filterCity">Cidade</label>
@@ -975,6 +983,11 @@ $canExportMailing = in_array('tenant.mailing.export', is_array($permissions) ? $
 
         const dest = document.getElementById('filterDestination')?.value || 'contribuinte';
         if (dest !== 'contribuinte') params.set('destination', dest);
+
+        const startRow = Number(document.getElementById('labelStartRow')?.value || 1);
+        const startCol = Number(document.getElementById('labelStartCol')?.value || 1);
+        if (startRow > 1) params.set('start_row', String(startRow));
+        if (startCol > 1) params.set('start_col', String(startCol));
 
         const url = '/app/mala-direta/etiquetas/';
         window.open(params.toString() ? `${url}?${params.toString()}` : url, '_blank', 'noopener');

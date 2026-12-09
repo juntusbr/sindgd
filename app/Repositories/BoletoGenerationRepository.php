@@ -12,13 +12,15 @@ final class BoletoGenerationRepository
     /**
      * @param array<int, int> $companyIds
      * @param array<int, int> $accountantIds
+     * @param array<int, int> $cityIds
      * @return array<int, array<string, mixed>>
      */
-    public function companiesForGeneration(int $tenantId, int $contributionTypeId, array $companyIds, array $accountantIds = []): array
+    public function companiesForGeneration(int $tenantId, int $contributionTypeId, array $companyIds, array $accountantIds = [], array $cityIds = []): array
     {
         $params = [];
         $companyClause = '';
         $accountantClause = '';
+        $cityClause = '';
 
         if ($companyIds !== []) {
             $placeholders = implode(',', array_fill(0, count($companyIds), '?'));
@@ -34,6 +36,16 @@ final class BoletoGenerationRepository
             $placeholders = implode(',', array_fill(0, count($accountantIds), '?'));
             $accountantClause = " AND companies.id_contador IN ({$placeholders})";
             array_push($params, ...$accountantIds);
+        }
+
+        $cityIds = array_values(array_unique(array_filter(
+            array_map(static fn (mixed $id): int => (int) $id, $cityIds),
+            static fn (int $id): bool => $id > 0
+        )));
+        if ($cityIds !== []) {
+            $placeholders = implode(',', array_fill(0, count($cityIds), '?'));
+            $cityClause = " AND companies.city_id IN ({$placeholders})";
+            array_push($params, ...$cityIds);
         }
 
         $statement = Database::getInstance()->getConnection()->prepare(
@@ -58,6 +70,7 @@ final class BoletoGenerationRepository
                 AND companies.certificate_blocked = 0
                 {$companyClause}
                 {$accountantClause}
+                {$cityClause}
              ORDER BY companies.id ASC"
         );
 
@@ -71,14 +84,16 @@ final class BoletoGenerationRepository
      */
     /**
      * @param array<int, int> $accountantIds
+     * @param array<int, int> $cityIds
      */
-    public function companiesForDiagnostics(int $tenantId, int $contributionTypeId, array $accountantIds = []): array
+    public function companiesForDiagnostics(int $tenantId, int $contributionTypeId, array $accountantIds = [], array $cityIds = []): array
     {
         $params = [
             'tenant_id' => $tenantId,
             'contribution_type_id' => $contributionTypeId,
         ];
         $accountantClause = '';
+        $cityClause = '';
 
         $accountantIds = array_values(array_unique(array_filter(
             array_map(static fn (mixed $id): int => (int) $id, $accountantIds),
@@ -92,6 +107,20 @@ final class BoletoGenerationRepository
                 $params[$key] = $accountantId;
             }
             $accountantClause = ' AND companies.id_contador IN (' . implode(',', $named) . ')';
+        }
+
+        $cityIds = array_values(array_unique(array_filter(
+            array_map(static fn (mixed $id): int => (int) $id, $cityIds),
+            static fn (int $id): bool => $id > 0
+        )));
+        if ($cityIds !== []) {
+            $namedCities = [];
+            foreach ($cityIds as $index => $cityId) {
+                $key = 'city_id_' . $index;
+                $namedCities[] = ':' . $key;
+                $params[$key] = $cityId;
+            }
+            $cityClause = ' AND companies.city_id IN (' . implode(',', $namedCities) . ')';
         }
 
         $statement = Database::getInstance()->getConnection()->prepare(
@@ -123,6 +152,7 @@ final class BoletoGenerationRepository
                 AND companies.deleted_at IS NULL
                 AND companies.certificate_blocked = 0
                 {$accountantClause}
+                {$cityClause}
              ORDER BY accountants.name ASC, companies.razao_social ASC, companies.id ASC"
         );
         $statement->execute($params);

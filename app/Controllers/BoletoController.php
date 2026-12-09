@@ -72,6 +72,9 @@ final class BoletoController extends Controller
                 schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'accountant_id',       in: 'query', required: false,
                 schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'city_id',             in: 'query', required: false,
+                description: 'Cidade territorial do contribuinte (lista, envio e impressão em lote).',
+                schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
             new OA\Response(
@@ -163,6 +166,7 @@ final class BoletoController extends Controller
         $formData = new BoletoFormDataRepository();
         $this->respond(true, [
             'companies' => $formData->activeCompanies($tenantId),
+            'generation_cities' => $formData->generationCitiesInUse($tenantId),
             'accountants' => $formData->activeAccountants($tenantId),
             'contribution_types' => $formData->activeContributionTypes($tenantId),
             'contribution_type_years' => $formData->contributionTypeYears($tenantId),
@@ -199,6 +203,9 @@ final class BoletoController extends Controller
             new OA\Parameter(name: 'accountant_ids',       in: 'query', required: false,
                 schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')),
                 description: 'Filtrar por um ou mais escritórios. Substitui accountant_id quando informado.'),
+            new OA\Parameter(name: 'city_ids',             in: 'query', required: false,
+                schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')),
+                description: 'Filtrar por cidade do cadastro do contribuinte (uma ou mais).'),
         ],
         responses: [
             new OA\Response(
@@ -250,6 +257,7 @@ final class BoletoController extends Controller
         $exerciseYear = (int) ($_GET['exercise_year'] ?? 0);
         $dueDateForValidation = trim((string) ($_GET['due_date'] ?? ''));
         $accountantIds = $this->resolveAccountantIds($_GET);
+        $cityIds = $this->resolveCityIds($_GET);
         $statusFilter = (string) ($_GET['status'] ?? '');
         if (!in_array($statusFilter, ['generated', 'api_error', 'banking_invalid', 'missing', 'no_rate'], true)) {
             $statusFilter = '';
@@ -275,7 +283,7 @@ final class BoletoController extends Controller
         try {
             $pdo = Database::getInstance()->getConnection();
             $repo = new BoletoGenerationRepository();
-            $companies = $this->companiesForGenerationDiagnostics($tenantId, $typeId, $accountantIds);
+            $companies = $this->companiesForGenerationDiagnostics($tenantId, $typeId, $accountantIds, $cityIds);
             $requiresBankingValidation = $registrationMode === 'api'
                 && $this->requiresSicoobPayerValidation($tenantId, $type);
             $account = $this->fetchCnabAccount((int) ($type['bank_account_id'] ?? 0), $tenantId);
@@ -439,6 +447,7 @@ final class BoletoController extends Controller
                     'exercise_year' => $exerciseYear,
                     'accountant_id' => count($accountantIds) === 1 ? $accountantIds[0] : 0,
                     'accountant_ids' => $accountantIds,
+                    'city_ids' => $cityIds,
                 ],
                 'meta' => [
                     'pagination' => [
@@ -486,6 +495,8 @@ final class BoletoController extends Controller
                         description: 'Filtrar por um escritório (legado; use accountant_ids para vários).'),
                     new OA\Property(property: 'accountant_ids', type: 'array', items: new OA\Items(type: 'integer'),
                         description: 'Filtrar por um ou mais escritórios contábeis. Vazio = todos.'),
+                    new OA\Property(property: 'city_ids', type: 'array', items: new OA\Items(type: 'integer'),
+                        description: 'Filtrar por cidade do cadastro do contribuinte. Vazio = todas.'),
                 ]
             )
         ),
@@ -534,6 +545,7 @@ final class BoletoController extends Controller
         $dueDate = trim((string) ($payload['due_date'] ?? ''));
         $companyIds = $this->normalizeIntList($payload['company_ids'] ?? []);
         $accountantIds = $this->resolveAccountantIds($payload);
+        $cityIds = $this->resolveCityIds($payload);
         $accountantId = count($accountantIds) === 1 ? $accountantIds[0] : 0;
         $registrationMode = in_array(($payload['registration_mode'] ?? ''), ['api', 'cnab'], true)
             ? (string) $payload['registration_mode']
@@ -562,7 +574,7 @@ final class BoletoController extends Controller
             return;
         }
 
-        $companies = $this->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantIds);
+        $companies = $this->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantIds, $cityIds);
 
         if ($companies === []) {
             $this->respond(false, [], 'Nenhum contribuinte ativo e aplicável encontrado para geração.', 422);
@@ -4611,6 +4623,7 @@ final class BoletoController extends Controller
             'contribution_type_id' => (int) ($_GET['contribution_type_id'] ?? 0),
             'company_id' => (int) ($_GET['company_id'] ?? 0),
             'accountant_id' => (int) ($_GET['accountant_id'] ?? 0),
+            'city_id' => (int) ($_GET['city_id'] ?? 0),
             'billing_batch_id' => (int) ($_GET['billing_batch_id'] ?? 0),
             'created_date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $createdDate) ? $createdDate : '',
             'bank_febraban' => preg_match('/^\d{1,10}$/', $bankFebraban) ? $bankFebraban : '',
@@ -4635,6 +4648,7 @@ final class BoletoController extends Controller
             'contribution_type_id' => (int) ($source['contribution_type_id'] ?? 0),
             'company_id' => (int) ($source['company_id'] ?? 0),
             'accountant_id' => (int) ($source['accountant_id'] ?? 0),
+            'city_id' => (int) ($source['city_id'] ?? 0),
             'bank_febraban' => preg_match('/^\d{1,10}$/', $bankFebraban) ? $bankFebraban : '',
             'email_delivery' => in_array($emailDelivery, ['without_email', 'with_email'], true) ? $emailDelivery : '',
             'print_order' => in_array($order, [
@@ -4653,6 +4667,7 @@ final class BoletoController extends Controller
     {
         $payload = [
             'accountant_id' => (int) ($filters['accountant_id'] ?? 0),
+            'city_id' => (int) ($filters['city_id'] ?? 0),
             'bank_febraban' => (string) ($filters['bank_febraban'] ?? ''),
             'company_id' => (int) ($filters['company_id'] ?? 0),
             'contribution_type_id' => (int) ($filters['contribution_type_id'] ?? 0),
@@ -4800,6 +4815,11 @@ final class BoletoController extends Controller
         if ((int) ($filters['accountant_id'] ?? 0) > 0) {
             $sql .= ' AND companies.id_contador = :accountant_id';
             $params['accountant_id'] = (int) $filters['accountant_id'];
+        }
+
+        if ((int) ($filters['city_id'] ?? 0) > 0) {
+            $sql .= ' AND companies.city_id = :city_id';
+            $params['city_id'] = (int) $filters['city_id'];
         }
 
         $statement = Database::getInstance()->getConnection()->prepare($sql);
@@ -5041,6 +5061,11 @@ final class BoletoController extends Controller
         if ((int) ($filters['accountant_id'] ?? 0) > 0) {
             $sql .= ' AND companies.id_contador = :accountant_id';
             $params['accountant_id'] = (int) $filters['accountant_id'];
+        }
+
+        if ((int) ($filters['city_id'] ?? 0) > 0) {
+            $sql .= ' AND companies.city_id = :city_id';
+            $params['city_id'] = (int) $filters['city_id'];
         }
 
         $orderBy = match ((string) ($filters['print_order'] ?? 'city_accountant_company')) {
@@ -6686,17 +6711,18 @@ final class BoletoController extends Controller
     /**
      * @param array<int, int> $accountantIds
      */
-    private function companiesForGeneration(int $tenantId, int $contributionTypeId, array $companyIds, array $accountantIds = []): array
+    private function companiesForGeneration(int $tenantId, int $contributionTypeId, array $companyIds, array $accountantIds = [], array $cityIds = []): array
     {
-        return (new BoletoGenerationRepository())->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantIds);
+        return (new BoletoGenerationRepository())->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantIds, $cityIds);
     }
 
     /**
      * @param array<int, int> $accountantIds
+     * @param array<int, int> $cityIds
      */
-    private function companiesForGenerationDiagnostics(int $tenantId, int $contributionTypeId, array $accountantIds = []): array
+    private function companiesForGenerationDiagnostics(int $tenantId, int $contributionTypeId, array $accountantIds = [], array $cityIds = []): array
     {
-        return (new BoletoGenerationRepository())->companiesForDiagnostics($tenantId, $contributionTypeId, $accountantIds);
+        return (new BoletoGenerationRepository())->companiesForDiagnostics($tenantId, $contributionTypeId, $accountantIds, $cityIds);
     }
 
     /**
@@ -6713,6 +6739,15 @@ final class BoletoController extends Controller
         $single = (int) ($source['accountant_id'] ?? 0);
 
         return $single > 0 ? [$single] : [];
+    }
+
+    /**
+     * @param array<string, mixed> $source
+     * @return array<int, int>
+     */
+    private function resolveCityIds(array $source): array
+    {
+        return $this->normalizeIntList($source['city_ids'] ?? []);
     }
 
     /**

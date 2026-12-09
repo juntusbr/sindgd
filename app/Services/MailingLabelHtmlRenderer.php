@@ -12,13 +12,30 @@ final class MailingLabelHtmlRenderer
      * @param array<string, mixed> $template
      * @param array<string, mixed> $sender
      */
-    public function render(array $rows, array $cards, array $template, array $sender, string $contributionInfoLine = '', string $destination = 'contribuinte'): string
+    /**
+     * @param array{start_row?:int, start_col?:int} $printOptions
+     */
+    public function render(array $rows, array $cards, array $template, array $sender, string $contributionInfoLine = '', string $destination = 'contribuinte', array $printOptions = []): string
     {
         $isEscritorio = $destination === 'escritorio';
         $isSheet = ($template['template_type'] ?? 'adhesive') === 'adhesive';
         $columns = max(1, (int) ($template['columns_count'] ?? 2));
         $rowsCount = max(1, (int) ($template['rows_count'] ?? 5));
         $perPage = $isSheet ? $columns * $rowsCount : 1;
+        $rowsForLayout = $rows;
+        if ($isSheet) {
+            $startRow = max(1, (int) ($printOptions['start_row'] ?? 1));
+            $startCol = max(1, (int) ($printOptions['start_col'] ?? 1));
+            $startRow = min($startRow, $rowsCount);
+            $startCol = min($startCol, $columns);
+            $leading = ($startRow - 1) * $columns + ($startCol - 1);
+            if ($leading > 0) {
+                $rowsForLayout = array_merge(
+                    array_fill(0, $leading, ['__blank' => true]),
+                    $rows
+                );
+            }
+        }
         $orientation = (string) ($template['orientation'] ?? 'portrait');
         $paper = strtoupper((string) ($template['paper_size'] ?? 'A4'));
         // size:auto — browser uses the paper selected in the print dialog without scaling.
@@ -115,10 +132,11 @@ final class MailingLabelHtmlRenderer
         </div>
         <button type="button" onclick="document.getElementById('printOverlay').classList.remove('hidden')">Imprimir</button>
     </div>
-    <?php foreach (array_chunk($rows, $perPage) as $pageRows): ?>
+    <?php foreach (array_chunk($rowsForLayout, $perPage) as $pageRows): ?>
         <section class="<?= $isSheet ? 'sheet' : 'envelope-sheet' ?>">
             <?php foreach ($pageRows as $row): ?>
                 <article class="label <?= $isSheet ? '' : 'envelope-label' ?>">
+                    <?php if (empty($row['__blank'])): ?>
                     <?php if ($showSender): ?>
                         <div class="sender">
                             <strong>Remetente</strong><br>
@@ -158,6 +176,7 @@ final class MailingLabelHtmlRenderer
                             <div class="pending">Endereço incompleto</div>
                         <?php endif; ?>
                     </div>
+                    <?php endif; ?>
                 </article>
             <?php endforeach; ?>
             <?php for ($i = count($pageRows); $isSheet && $i < $perPage; $i++): ?>

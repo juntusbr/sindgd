@@ -1673,14 +1673,26 @@ final class CertificateIntegrationController extends Controller
         $accountant = null;
         if (!empty($company['id_contador'])) {
             $accountantStmt = Database::getInstance()->getConnection()->prepare(
-                'SELECT external_code, name FROM accountants WHERE id = :id AND tenant_id = :tenant_id AND deleted_at IS NULL LIMIT 1'
+                'SELECT id, external_code, name, crc_number, phone, responsible_name
+                 FROM accountants
+                 WHERE id = :id AND tenant_id = :tenant_id AND deleted_at IS NULL
+                 LIMIT 1'
             );
             $accountantStmt->execute(['id' => (int) $company['id_contador'], 'tenant_id' => $tenantId]);
             $accountantRow = $accountantStmt->fetch(PDO::FETCH_ASSOC);
             if ($accountantRow !== false) {
+                $accountantId = (int) ($accountantRow['id'] ?? 0);
                 $accountant = [
                     'external_code' => $accountantRow['external_code'] !== null ? (string) $accountantRow['external_code'] : null,
                     'name' => (string) $accountantRow['name'],
+                    'crc_number' => $accountantRow['crc_number'] !== null && $accountantRow['crc_number'] !== ''
+                        ? (string) $accountantRow['crc_number']
+                        : null,
+                    'phone' => !empty($accountantRow['phone']) ? (string) $accountantRow['phone'] : null,
+                    'responsible_name' => $accountantRow['responsible_name'] !== null && $accountantRow['responsible_name'] !== ''
+                        ? (string) $accountantRow['responsible_name']
+                        : null,
+                    'emails' => $this->activeContactEmails($accountantId, $tenantId),
                 ];
             }
         }

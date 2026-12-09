@@ -104,7 +104,7 @@ class HomeController extends Controller
                 $items[] = [
                     'label'    => $count === 1 ? '1 boleto aguardando remessa CNAB' : "{$count} boletos aguardando remessa CNAB",
                     'count'    => $count,
-                    'href'     => '/app/boletos/',
+                    'href'     => "/app/boletos/?tab=cnab&remittance=1&exercise_year={$exerciseYear}",
                     'severity' => 'warning',
                 ];
             }

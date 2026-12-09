@@ -120,7 +120,7 @@ final class BoletoEmailRepository
      */
     public function batchCandidates(int $tenantId, array $filters, int $limit): array
     {
-        $limit = max(1, min(2000, $limit));
+        $limit = max(1, min(10000, $limit));
         $sql = "SELECT boletos.id, boletos.protocol, boletos.due_date, boletos.amount_original,
                     boletos.exercise_year, boletos.contribution_type_id,
                     companies.id AS company_id,

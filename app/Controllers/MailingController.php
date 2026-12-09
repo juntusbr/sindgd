@@ -17,6 +17,7 @@ use App\Security\Permissions;
 use App\Services\MailingCampaignService;
 use App\Services\MailingEmailQueueService;
 use App\Services\MailingLabelHtmlRenderer;
+use App\Services\MailingBoletoScopeService;
 use App\Services\MailingOptOutPageRenderer;
 use App\Services\MailingOptOutService;
 use OpenApi\Attributes as OA;
@@ -157,7 +158,7 @@ final class MailingController extends Controller
 
         try {
             $tenantId = $this->tenantId($user);
-            $filters = $this->filters();
+            $filters = $this->resolveRecipientFilters($tenantId, $this->filters());
             $page = max(1, (int) ($_GET['page'] ?? 1));
             $perPage = max(10, min(self::LIMIT_LIST, (int) ($_GET['per_page'] ?? 50)));
             $destination = in_array($_GET['destination'] ?? '', ['contribuinte', 'escritorio'], true)
@@ -240,7 +241,7 @@ final class MailingController extends Controller
         }
 
         $tenantId = $this->tenantId($user);
-        $filters = $this->filters();
+        $filters = $this->resolveRecipientFilters($tenantId, $this->filters());
         $destination = in_array($_GET['destination'] ?? '', ['contribuinte', 'escritorio'], true)
             ? (string) $_GET['destination'] : 'contribuinte';
 
@@ -329,7 +330,7 @@ final class MailingController extends Controller
         }
 
         $tenantId = $this->tenantId($user);
-        $filters = $this->filters();
+        $filters = $this->resolveRecipientFilters($tenantId, $this->filters());
         $destination = in_array($_GET['destination'] ?? '', ['contribuinte', 'escritorio'], true)
             ? (string) $_GET['destination'] : 'contribuinte';
 
@@ -1186,6 +1187,8 @@ final class MailingController extends Controller
 
     private function filters(): array
     {
+        $boletoEmailDelivery = (string) ($_GET['boleto_email_delivery'] ?? '');
+
         return [
             'city_id' => $this->intQuery('city_id'),
             'accountant_city' => $this->stringQuery('accountant_city'),
@@ -1204,7 +1207,29 @@ final class MailingController extends Controller
             'contribution_type_id' => $this->intQuery('contribution_type_id'),
             'paid_from' => $this->dateQuery('paid_from'),
             'paid_to' => $this->dateQuery('paid_to'),
+            'open_boleto_exercise_year' => $this->intQuery('open_boleto_exercise_year'),
+            'open_boleto_contribution_type_id' => $this->intQuery('open_boleto_contribution_type_id'),
+            'boleto_email_delivery' => in_array($boletoEmailDelivery, ['without_email', 'with_email'], true)
+                ? $boletoEmailDelivery
+                : '',
         ];
+    }
+
+    /** @param array<string, mixed> $filters
+     *  @return array<string, mixed>
+     */
+    private function resolveRecipientFilters(int $tenantId, array $filters): array
+    {
+        $delivery = (string) ($filters['boleto_email_delivery'] ?? '');
+        if (!in_array($delivery, ['without_email', 'with_email'], true)) {
+            return $filters;
+        }
+
+        $companyIds = (new MailingBoletoScopeService())->companyIdsForEmailDelivery($tenantId, $filters, $delivery);
+        $filters['company_ids'] = $companyIds;
+        $filters['require_direct_mail'] = 0;
+
+        return $filters;
     }
 
     private function emptyFilters(): array
@@ -1222,10 +1247,14 @@ final class MailingController extends Controller
             'registered_to' => '',
             'include_incomplete_address' => 0,
             'paid_only' => 0,
+            'email_only' => 0,
             'exercise_year' => 0,
             'contribution_type_id' => 0,
             'paid_from' => '',
             'paid_to' => '',
+            'open_boleto_exercise_year' => 0,
+            'open_boleto_contribution_type_id' => 0,
+            'boleto_email_delivery' => '',
         ];
     }
 

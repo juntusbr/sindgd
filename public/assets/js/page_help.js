@@ -573,6 +573,8 @@
                         ['Filtros principais', 'Modelo de impressão, destino, cidade, CNAE, escritório e contribuinte ficam visíveis para segmentação rápida.'],
                         ['Filtros avançados', 'Regime, porte, REPIS, exercício/tipo pago, datas de pagamento, datas de cadastro, endereço pendente e pagantes no período ficam em área retrátil.'],
                         ['Filtros acumulados', 'Todos os filtros são cumulativos e valem tanto para CSV quanto para a impressão de etiquetas.'],
+                        ['Cidade e escritório', 'Cidade filtra o endereço do contribuinte (modo contribuinte) ou a cidade do escritório (modo escritório). Combine com escritório e exercício/tipo do boleto em aberto.'],
+                        ['Sem e-mail patronal', 'Em filtros avançados, marque "Somente boleto em aberto sem e-mail elegível" e informe exercício/tipo — mesma regra do envio e da impressão de boletos em Boletos e Adimplência. Não exige "Emitir mala direta" no cadastro.'],
                         ['Endereço', 'Registros com endereço incompleto aparecem sinalizados. A geração não é bloqueada, mas etiquetas incompletas devem ser revisadas antes de imprimir.'],
                     ],
                 },

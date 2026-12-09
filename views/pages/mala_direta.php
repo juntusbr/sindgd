@@ -145,7 +145,7 @@ $canExportMailing = in_array('tenant.mailing.export', is_array($permissions) ? $
 <div class="page-body">
     <div class="container-xl">
         <div class="alert alert-info">
-            Mala Direta usa apenas contribuintes ativos com a opção "Emitir mala direta" marcada. Etiquetas e CSV são imediatos; campanhas digitais entram em fila, respeitam opt-out/LGPD e usam o SMTP configurado em Institucional.
+            Por padrão, entram apenas contribuintes ativos com "Emitir mala direta". Com o filtro <strong>sem e-mail elegível (boleto em aberto)</strong>, a lista segue quem tem boleto em aberto/parcial sem destinatário de envio patronal — alinhado à impressão postal dos boletos. Etiquetas e CSV usam os filtros da tela; campanhas digitais usam fila e SMTP em Institucional.
         </div>
 
         <div class="card mb-3">
@@ -211,6 +211,14 @@ $canExportMailing = in_array('tenant.mailing.export', is_array($permissions) ? $
                             </select>
                         </div>
                         <div>
+                            <label class="form-label" for="filterBoletoYear">Exercício do boleto em aberto</label>
+                            <select class="form-select" id="filterBoletoYear"></select>
+                        </div>
+                        <div>
+                            <label class="form-label" for="filterBoletoType">Tipo do boleto em aberto</label>
+                            <select class="form-select" id="filterBoletoType"></select>
+                        </div>
+                        <div>
                             <label class="form-label" for="filterYear">Exercício pago</label>
                             <select class="form-select" id="filterYear"></select>
                         </div>
@@ -241,6 +249,10 @@ $canExportMailing = in_array('tenant.mailing.export', is_array($permissions) ? $
                         <label class="form-check mb-2 align-self-end">
                             <input class="form-check-input" type="checkbox" id="filterPaidOnly">
                             <span class="form-check-label">Etiquetas de contribuintes pagantes no período</span>
+                        </label>
+                        <label class="form-check mb-2 align-self-end">
+                            <input class="form-check-input" type="checkbox" id="filterBoletoWithoutEmail">
+                            <span class="form-check-label">Somente boleto em aberto sem e-mail elegível (envio patronal)</span>
                         </label>
                     </div>
                 </div>
@@ -763,6 +775,13 @@ $canExportMailing = in_array('tenant.mailing.export', is_array($permissions) ? $
         if (document.getElementById('filterPaidOnly').checked) {
             params.set('paid_only', '1');
         }
+        if (document.getElementById('filterBoletoWithoutEmail')?.checked) {
+            params.set('boleto_email_delivery', 'without_email');
+            const boletoYear = document.getElementById('filterBoletoYear')?.value || '';
+            const boletoType = document.getElementById('filterBoletoType')?.value || '';
+            if (boletoYear !== '') params.set('open_boleto_exercise_year', boletoYear);
+            if (boletoType !== '') params.set('open_boleto_contribution_type_id', boletoType);
+        }
 
         return params;
     }
@@ -906,12 +925,17 @@ $canExportMailing = in_array('tenant.mailing.export', is_array($permissions) ? $
                 fillSelect('filterSize', data.company_sizes || []);
                 fillSelect('filterAccountant', data.accountants || []);
                 fillSelect('filterCompany', data.companies || []);
-                fillSelect('filterYear', (data.years || []).map((year) => ({id: year, label: year})));
+                const yearOptions = (data.years || []).map((year) => ({id: year, label: year}));
+                fillSelect('filterYear', yearOptions);
                 fillSelect('filterType', data.contribution_types || []);
+                fillSelect('filterBoletoYear', yearOptions);
+                fillSelect('filterBoletoType', data.contribution_types || []);
                 refreshTemplatesFromPayload(data);
                 if (window.SindGSearchableSelect) {
                     [
                         ['filterYear', 'Buscar exercício'],
+                        ['filterBoletoYear', 'Buscar exercício'],
+                        ['filterBoletoType', 'Buscar tipo'],
                         ['filterCity', 'Buscar cidade'],
                         ['filterActivity', 'Buscar CNAE'],
                         ['filterAccountant', 'Buscar escritório'],

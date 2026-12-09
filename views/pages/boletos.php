@@ -2809,6 +2809,51 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         syncAdvancedFiltersBadge();
     }
 
+    function maybeOpenRemittanceFromUrl() {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('remittance') !== '1') {
+            return;
+        }
+
+        const year = params.get('exercise_year') || '';
+        const cnabTabButton = document.getElementById('tab-cnab-btn');
+        const cnabTabVisible = cnabTabButton && !cnabTabButton.closest('.nav-item')?.classList.contains('d-none');
+
+        if (!cnabTabVisible || !canRemittanceBoletos) {
+            if (['open', 'paid', 'partial', 'cancelled', 'voided'].includes(params.get('status') || '')) {
+                document.getElementById('filterStatus').value = params.get('status') || 'open';
+            } else {
+                document.getElementById('filterStatus').value = 'open';
+            }
+            if (/^\d{4}$/.test(year)) {
+                const yearSelect = document.getElementById('filterYear');
+                ensureYearOption(yearSelect, year);
+                yearSelect.value = year;
+            }
+            return;
+        }
+
+        if (!document.getElementById('tab-cnab')?.classList.contains('active')) {
+            cnabTabButton.click();
+        }
+
+        const guiasStatus = document.getElementById('filterGuiasStatus');
+        if (guiasStatus && params.get('overdue') !== '1') {
+            guiasStatus.value = 'open';
+        }
+
+        const remittanceYearSelect = document.getElementById('remittanceExerciseYear');
+        if (remittanceYearSelect && /^\d{4}$/.test(year)) {
+            ensureYearOption(remittanceYearSelect, year);
+            remittanceYearSelect.value = year;
+        }
+
+        const modalEl = document.getElementById('lotesModal');
+        if (modalEl) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    }
+
     function syncAdvancedFiltersBadge() {
         const batchVal = document.getElementById('filterBatch')?.value || '';
         const dateVal  = document.getElementById('filterCreatedDate')?.value || '';
@@ -6196,7 +6241,13 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             });
             document.getElementById('reconcileForm').addEventListener('submit', submitReconciliation);
         }
-        loadFormData().then(() => loadBoletos());
+        loadFormData().then(() => {
+            maybeOpenRemittanceFromUrl();
+            if (document.getElementById('tab-cnab')?.classList.contains('active')) {
+                return loadGuias(1);
+            }
+            return loadBoletos();
+        });
         document.querySelectorAll('#cnabToolbar [data-sindg-tooltip]').forEach((el) => bootstrap.Tooltip.getOrCreateInstance(el));
 
         const cnabTabBtn = document.getElementById('tab-cnab-btn');

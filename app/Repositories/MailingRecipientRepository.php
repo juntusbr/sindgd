@@ -259,9 +259,29 @@ final class MailingRecipientRepository
     {
         $where = 'WHERE companies.tenant_id = :tenant_id
             AND companies.status = 1
-            AND companies.deleted_at IS NULL
-            AND companies.direct_mail_enabled = 1';
+            AND companies.deleted_at IS NULL';
+        if ((int) ($filters['require_direct_mail'] ?? 1) === 1) {
+            $where .= ' AND companies.direct_mail_enabled = 1';
+        }
         $params = ['tenant_id' => $tenantId];
+
+        if (array_key_exists('company_ids', $filters)) {
+            $companyIds = array_values(array_unique(array_filter(
+                array_map('intval', is_array($filters['company_ids']) ? $filters['company_ids'] : []),
+                static fn (int $id): bool => $id > 0
+            )));
+            if ($companyIds === []) {
+                $where .= ' AND 1 = 0';
+            } else {
+                $placeholders = [];
+                foreach ($companyIds as $index => $companyId) {
+                    $key = 'mailing_company_id_' . $index;
+                    $placeholders[] = ':' . $key;
+                    $params[$key] = $companyId;
+                }
+                $where .= ' AND companies.id IN (' . implode(', ', $placeholders) . ')';
+            }
+        }
 
         foreach ([
             'city_id' => 'companies.city_id',

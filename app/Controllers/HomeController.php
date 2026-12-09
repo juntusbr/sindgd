@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Core\Database;
+use App\Services\BoletoRemittanceScope;
 
 class HomeController extends Controller
 {
@@ -90,21 +91,67 @@ class HomeController extends Controller
         }
 
         if ($can('tenant.boletos.remittance')) {
+            $minExerciseYear = (new BoletoRemittanceScope())->minExerciseYear($tenantId);
             $stmt = $pdo->prepare(
                 'SELECT COUNT(*) FROM boletos b
+                 INNER JOIN bank_accounts ba ON ba.id = b.bank_account_id AND ba.tenant_id = b.tenant_id
                  LEFT JOIN cnab_remittance_items ri
                      ON ri.boleto_id = b.id AND ri.tenant_id = b.tenant_id
                  WHERE b.tenant_id = :tid AND b.deleted_at IS NULL AND b.status = :st
                    AND b.exercise_year = :yr
-                   AND b.nosso_numero IS NULL AND ri.id IS NULL'
+                   AND b.exercise_year >= :min_exercise_year
+                   AND b.nosso_numero IS NULL AND ri.id IS NULL
+                   AND ba.caixa_sitcs_enabled = 1
+                   AND ba.boleto_registration_enabled = 1
+                   AND COALESCE(ba.account_type, "") <> :unused'
             );
-            $stmt->execute([':tid' => $tenantId, ':st' => 'open', ':yr' => $exerciseYear]);
+            $stmt->execute([
+                ':tid' => $tenantId,
+                ':st' => 'open',
+                ':yr' => $exerciseYear,
+                ':min_exercise_year' => $minExerciseYear,
+                ':unused' => 'unused',
+            ]);
             $count = (int) $stmt->fetchColumn();
             if ($count > 0) {
                 $items[] = [
-                    'label'    => $count === 1 ? '1 boleto aguardando remessa CNAB' : "{$count} boletos aguardando remessa CNAB",
+                    'label'    => $count === 1
+                        ? "1 guia SITCS aguardando remessa CNAB em {$exerciseYear}"
+                        : "{$count} guias SITCS aguardando remessa CNAB em {$exerciseYear}",
                     'count'    => $count,
                     'href'     => "/app/boletos/?tab=cnab&remittance=1&exercise_year={$exerciseYear}",
+                    'severity' => 'warning',
+                ];
+            }
+
+            $legacyStmt = $pdo->prepare(
+                'SELECT COUNT(*) FROM boletos b
+                 INNER JOIN bank_accounts ba ON ba.id = b.bank_account_id AND ba.tenant_id = b.tenant_id
+                 LEFT JOIN cnab_remittance_items ri
+                     ON ri.boleto_id = b.id AND ri.tenant_id = b.tenant_id
+                 WHERE b.tenant_id = :tid AND b.deleted_at IS NULL AND b.status = :st
+                   AND b.exercise_year < :yr
+                   AND b.exercise_year >= :min_exercise_year
+                   AND b.nosso_numero IS NULL AND ri.id IS NULL
+                   AND ba.caixa_sitcs_enabled = 1
+                   AND ba.boleto_registration_enabled = 1
+                   AND COALESCE(ba.account_type, "") <> :unused'
+            );
+            $legacyStmt->execute([
+                ':tid' => $tenantId,
+                ':st' => 'open',
+                ':yr' => $exerciseYear,
+                ':min_exercise_year' => $minExerciseYear,
+                ':unused' => 'unused',
+            ]);
+            $legacyCount = (int) $legacyStmt->fetchColumn();
+            if ($legacyCount > 0) {
+                $items[] = [
+                    'label'    => $legacyCount === 1
+                        ? '1 guia SITCS antiga (exercício anterior) aguardando remessa'
+                        : "{$legacyCount} guias SITCS antigas (exercícios anteriores) aguardando remessa",
+                    'count'    => $legacyCount,
+                    'href'     => '/app/boletos/?tab=cnab&remittance=1',
                     'severity' => 'warning',
                 ];
             }

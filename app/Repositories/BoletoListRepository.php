@@ -83,7 +83,29 @@ final class BoletoListRepository
                     bank_accounts.purpose AS bank_account_purpose,
                     bank_branches.code AS branch_code,
                     banks.code_febraban AS bank_code_febraban,
-                    banks.name AS bank_name
+                    banks.name AS bank_name,
+                    (SELECT rf.batch_number
+                       FROM cnab_remittance_items ri
+                      INNER JOIN cnab_remittance_files rf
+                              ON rf.id = ri.remittance_file_id
+                             AND rf.tenant_id = ri.tenant_id
+                      WHERE ri.boleto_id = boletos.id
+                        AND ri.tenant_id = boletos.tenant_id
+                        AND boletos.bank_registration_method = "caixa_sitcs"
+                        AND (boletos.nosso_numero IS NULL OR boletos.nosso_numero = "")
+                      ORDER BY rf.id DESC
+                      LIMIT 1) AS sitcs_pending_remittance_batch,
+                    (SELECT rf.created_at
+                       FROM cnab_remittance_items ri
+                      INNER JOIN cnab_remittance_files rf
+                              ON rf.id = ri.remittance_file_id
+                             AND rf.tenant_id = ri.tenant_id
+                      WHERE ri.boleto_id = boletos.id
+                        AND ri.tenant_id = boletos.tenant_id
+                        AND boletos.bank_registration_method = "caixa_sitcs"
+                        AND (boletos.nosso_numero IS NULL OR boletos.nosso_numero = "")
+                      ORDER BY rf.id DESC
+                      LIMIT 1) AS sitcs_pending_remittance_at
                 ' . $fromSql . '
                 ORDER BY boletos.id DESC
                 LIMIT :limit OFFSET :offset';

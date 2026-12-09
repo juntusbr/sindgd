@@ -31,6 +31,7 @@ use App\Services\BoletoApiRegistrationJobService;
 use App\Services\BoletoBankRegistrationService;
 use App\Services\BoletoGenerationService;
 use App\Services\BoletoPaymentService;
+use App\Services\BoletoRemittanceScope;
 use App\Services\CalculationService;
 use App\Services\CalendarService;
 use App\Services\BoletoStatusPollService;
@@ -1749,6 +1750,15 @@ final class BoletoController extends Controller
                     cnab_remittance_files.filename, cnab_remittance_files.status,
                     cnab_remittance_files.total_boletos, cnab_remittance_files.total_amount,
                     cnab_remittance_files.created_at, users.name AS created_by_name,
+                    (SELECT COUNT(*)
+                       FROM cnab_remittance_items ri
+                      INNER JOIN boletos b
+                              ON b.id = ri.boleto_id
+                             AND b.tenant_id = ri.tenant_id
+                      WHERE ri.remittance_file_id = cnab_remittance_files.id
+                        AND ri.tenant_id = cnab_remittance_files.tenant_id
+                        AND b.bank_registration_method = "caixa_sitcs"
+                        AND (b.nosso_numero IS NULL OR b.nosso_numero = "")) AS sitcs_pending_confirmation_count,
                     bank_accounts.number AS bank_account_number, bank_accounts.digit AS bank_account_digit,
                     bank_accounts.agreement_code, bank_accounts.wallet_code,
                     bank_branches.code AS branch_code, bank_branches.digit AS branch_digit,
@@ -1776,10 +1786,16 @@ final class BoletoController extends Controller
         $eligibleYears = $bankAccountId > 0
             ? $this->eligibleRemittanceYears($tenantId, $bankAccountId)
             : [];
+        $exerciseYearRaw = trim((string) ($_GET['exercise_year'] ?? ''));
+        $exerciseYearFilter = preg_match('/^\d{4}$/', $exerciseYearRaw) === 1 ? (int) $exerciseYearRaw : null;
+        $pendingRemittanceCount = $bankAccountId > 0
+            ? $this->countEligibleRemittanceBoletos($tenantId, $bankAccountId, $exerciseYearFilter)
+            : 0;
 
         $this->respond(true, [
             'remittances'   => $statement->fetchAll(PDO::FETCH_ASSOC),
             'eligible_years' => $eligibleYears,
+            'pending_remittance_count' => $pendingRemittanceCount,
         ], 'Remessas carregadas.');
     }
 
@@ -2227,9 +2243,18 @@ final class BoletoController extends Controller
             return;
         }
 
+        $items = $this->fetchRemittanceItems($id, $tenantId);
+        $pendingSitcsConfirmation = 0;
+        foreach ($items as $item) {
+            if ((int) ($item['awaiting_sitcs_confirmation'] ?? 0) === 1) {
+                $pendingSitcsConfirmation++;
+            }
+        }
+
         $this->respond(true, [
             'remittance' => $remittance,
-            'items' => $this->fetchRemittanceItems($id, $tenantId),
+            'items' => $items,
+            'pending_sitcs_confirmation_count' => $pendingSitcsConfirmation,
         ], 'Itens da remessa carregados.');
     }
 
@@ -5204,6 +5229,12 @@ final class BoletoController extends Controller
                     cnab_remittance_items.amount,
                     cnab_remittance_items.due_date,
                     cnab_remittance_items.status AS item_status,
+                    CASE
+                        WHEN boletos.bank_registration_method = "caixa_sitcs"
+                         AND (boletos.nosso_numero IS NULL OR boletos.nosso_numero = "")
+                        THEN 1
+                        ELSE 0
+                    END AS awaiting_sitcs_confirmation,
                     boletos.protocol,
                     boletos.exercise_year,
                     boletos.created_at AS emitted_at,
@@ -6373,6 +6404,9 @@ final class BoletoController extends Controller
             $idClause = ' AND boletos.id IN (' . implode(',', $placeholders) . ')';
         }
 
+        $minExerciseYear = (new BoletoRemittanceScope())->minExerciseYear($tenantId);
+        $params['min_remittance_exercise_year'] = $minExerciseYear;
+
         if ($exerciseYear !== null) {
             $yearClause = ' AND boletos.exercise_year = :exercise_year';
             $params['exercise_year'] = $exerciseYear;
@@ -6402,6 +6436,7 @@ final class BoletoController extends Controller
                     AND boletos.bank_account_id = :bank_account_id
                     AND boletos.deleted_at IS NULL
                     AND boletos.status = "open"
+                    AND boletos.exercise_year >= :min_remittance_exercise_year
                     AND boletos.nosso_numero IS NULL
                     AND cnab_remittance_items.id IS NULL'
                 . $idClause . $yearClause .
@@ -6487,7 +6522,12 @@ final class BoletoController extends Controller
 
     private function countEligibleRemittanceBoletos(int $tenantId, int $bankAccountId, ?int $exerciseYear = null): int
     {
-        $params = ['tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId];
+        $minExerciseYear = (new BoletoRemittanceScope())->minExerciseYear($tenantId);
+        $params = [
+            'tenant_id' => $tenantId,
+            'bank_account_id' => $bankAccountId,
+            'min_remittance_exercise_year' => $minExerciseYear,
+        ];
         $yearClause = '';
 
         if ($exerciseYear !== null) {
@@ -6504,6 +6544,7 @@ final class BoletoController extends Controller
                     AND boletos.bank_account_id = :bank_account_id
                     AND boletos.deleted_at IS NULL
                     AND boletos.status = "open"
+                    AND boletos.exercise_year >= :min_remittance_exercise_year
                     AND boletos.nosso_numero IS NULL
                     AND cnab_remittance_items.id IS NULL'
             . $yearClause
@@ -6515,6 +6556,7 @@ final class BoletoController extends Controller
 
     private function eligibleRemittanceYears(int $tenantId, int $bankAccountId): array
     {
+        $minExerciseYear = (new BoletoRemittanceScope())->minExerciseYear($tenantId);
         $statement = Database::getInstance()->getConnection()->prepare(
             'SELECT DISTINCT boletos.exercise_year
                 FROM boletos
@@ -6524,13 +6566,21 @@ final class BoletoController extends Controller
                     AND boletos.bank_account_id = :bank_account_id
                     AND boletos.deleted_at IS NULL
                     AND boletos.status = "open"
+                    AND boletos.exercise_year >= :min_remittance_exercise_year
                     AND boletos.nosso_numero IS NULL
                     AND cnab_remittance_items.id IS NULL
                 ORDER BY boletos.exercise_year DESC'
         );
-        $statement->execute(['tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId]);
+        $statement->execute([
+            'tenant_id' => $tenantId,
+            'bank_account_id' => $bankAccountId,
+            'min_remittance_exercise_year' => $minExerciseYear,
+        ]);
 
-        return array_column($statement->fetchAll(PDO::FETCH_ASSOC), 'exercise_year');
+        return array_map(
+            'intval',
+            array_column($statement->fetchAll(PDO::FETCH_ASSOC), 'exercise_year')
+        );
     }
 
     // Mesma regra do método de remessa: $limit=0 preserva o comportamento original (sem teto),

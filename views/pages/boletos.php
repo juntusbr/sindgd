@@ -510,7 +510,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     </div>
                     <button class="btn btn-orange" type="button" id="generateRemittanceButton">Gerar remessa</button>
                 </div>
-                <div class="form-hint mt-2">A remessa usa o pr&oacute;ximo sequencial da conta/conv&ecirc;nio Caixa SITCS selecionado e inclui apenas guias em aberto ainda n&atilde;o enviadas.</div>
+                <div class="form-hint mt-2">A remessa usa o pr&oacute;ximo sequencial da conta/conv&ecirc;nio Caixa SITCS selecionado e inclui apenas guias em aberto ainda n&atilde;o enviadas, a partir do exerc&iacute;cio em que o sindicato passou a usar o SindG. O combo lista anos com guias eleg&iacute;veis nesta conta (ou use <strong>Todos</strong>).</div>
+                <div id="remittancePendingSummary" class="alert alert-info d-none mt-3 mb-0" role="status"></div>
+                <div class="form-hint mt-2 mb-0">A rela&ccedil;&atilde;o abaixo mostra boletos de remessas <strong>j&aacute; geradas</strong>. Guias pendentes aparecem ao clicar em <strong>Gerar remessa</strong>.</div>
             </div>
             <div class="table-responsive">
                 <table class="table table-vcenter card-table" data-sindg-paginated>
@@ -532,6 +534,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     </div>
                     <a class="btn btn-sm d-none" id="remittanceItemsExport" href="#" target="_blank" rel="noopener">Exportar CSV</a>
                 </div>
+                <div id="remittanceItemsPendingAlert" class="alert alert-warning d-none mx-3 mb-0 py-2 small" role="status"></div>
                 <div class="table-responsive">
                     <table class="table table-vcenter card-table" data-sindg-paginated>
                         <thead>
@@ -1658,6 +1661,41 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             || Number(item?.sitcs_distribution_amount || 0) > 0;
     }
 
+    function sitcsPendingRemittanceMessage(item, remittance) {
+        if (String(item?.nosso_numero || '').trim() !== '') {
+            return '';
+        }
+
+        const batch = item?.sitcs_pending_remittance_batch ?? remittance?.batch_number;
+        const at = item?.sitcs_pending_remittance_at ?? remittance?.created_at;
+        const awaiting = Number(item?.awaiting_sitcs_confirmation || 0) === 1
+            || (Number(batch || 0) > 0 && String(item?.bank_registration_method || '') === 'caixa_sitcs');
+
+        if (!awaiting || !batch) {
+            return '';
+        }
+
+        const day = at ? dateLabel(String(at).slice(0, 10)) : '—';
+        return `A remessa feita no dia ${day}, Remessa ${batch}, ainda não foi confirmada ou enviada ao banco.`;
+    }
+
+    function sitcsPendingRemittanceHintHtml(item, remittance) {
+        const message = sitcsPendingRemittanceMessage(item, remittance);
+        if (!message) {
+            return '';
+        }
+
+        return `<div class="text-warning small mt-1" title="${escapeHtml(message)}">${escapeHtml(message)}</div>`;
+    }
+
+    function remittanceItemStatusLabel(item) {
+        if (Number(item?.awaiting_sitcs_confirmation || 0) === 1 && String(item?.item_status || '') === 'registered') {
+            return 'Enviado na remessa';
+        }
+
+        return item?.item_status || '-';
+    }
+
     function typeLabel(item) {
         return item.description;
     }
@@ -1856,9 +1894,12 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             : 'Sem Pix vinculado';
 
         document.getElementById('boletoDetailsSubtitle').innerHTML = `${escapeHtml(item.razao_social)} | ${documentInline(item.cnpj, 'CNPJ')}`;
+        const sitcsPendingMessage = sitcsPendingRemittanceMessage(item);
+
         document.getElementById('boletoDetailsBody').innerHTML = [
             detailItem('Protocolo', item.protocol),
             detailItem('Nosso número', item.nosso_numero),
+            sitcsPendingMessage ? detailHtml('Registro SITCS', `<span class="text-warning">${escapeHtml(sitcsPendingMessage)}</span>`) : '',
             detailItem('Tipo de contribuição', item.contribution_type_description),
             detailItem('Versão da tabela CCT', item.rate_version),
             detailItem('Faixa da tabela CCT', boletoRateRangeLabel(item)),
@@ -2257,7 +2298,10 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 </td>
                 <td class="d-none-until-800">${escapeHtml(item.contribution_type_description)}</td>
                 <td class="d-none-until-900">${escapeHtml(String(item.exercise_year))}</td>
-                <td><span class="text-muted">${escapeHtml(item.nosso_numero || '—')}</span></td>
+                <td>
+                    <span class="text-muted">${escapeHtml(item.nosso_numero || '—')}</span>
+                    ${sitcsPendingRemittanceHintHtml(item)}
+                </td>
                 <td>${dateLabel(item.due_date)}</td>
                 <td class="d-none-until-1100">${item.capital_social === null || item.capital_social === undefined || item.capital_social === '' ? '—' : money(item.capital_social)}</td>
                 <td>${money(totalDue)}</td>
@@ -2355,6 +2399,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 <td>
                     <div class="fw-semibold">Remessa ${escapeHtml(item.batch_number)} · ${escapeHtml(item.filename)}</div>
                     <div class="text-muted small">${dateLabel(String(item.created_at || '').slice(0, 10))} · ${escapeHtml(item.created_by_name || '-')}</div>
+                    ${Number(item.sitcs_pending_confirmation_count || 0) > 0
+                        ? `<div class="text-warning small">${escapeHtml(`Aguardando confirmação SITCS (${item.sitcs_pending_confirmation_count} guia(s)).`)}</div>`
+                        : ''}
                 </td>
                 <td>
                     <div>${money(item.total_amount)}</div>
@@ -2374,11 +2421,12 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         window.SindGAction?.refresh(body);
     }
 
-    function renderRemittanceItems(items, remittance) {
+    function renderRemittanceItems(items, remittance, pendingSitcsConfirmationCount) {
         const body = document.getElementById('remittanceItemsBody');
         const title = document.getElementById('remittanceItemsTitle');
         const subtitle = document.getElementById('remittanceItemsSubtitle');
         const exportButton = document.getElementById('remittanceItemsExport');
+        const pendingAlert = document.getElementById('remittanceItemsPendingAlert');
 
         if (!body) {
             return;
@@ -2390,6 +2438,10 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             subtitle.textContent = 'Selecione uma remessa no histórico para conferir os boletos enviados.';
             exportButton.classList.add('d-none');
             exportButton.href = '#';
+            if (pendingAlert) {
+                pendingAlert.classList.add('d-none');
+                pendingAlert.textContent = '';
+            }
             body.innerHTML = '<tr><td colspan="7" class="text-muted">Selecione uma remessa.</td></tr>';
             return;
         }
@@ -2399,6 +2451,22 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         subtitle.textContent = `${items.length} boleto(s) enviados no arquivo ${remittance.filename || '-'}.`;
         exportButton.href = `/api/boletos/remittances/export/?id=${encodeURIComponent(selectedRemittanceId)}`;
         exportButton.classList.toggle('d-none', items.length === 0);
+
+        const pendingCount = Number(pendingSitcsConfirmationCount ?? 0);
+        if (pendingAlert) {
+            if (pendingCount > 0) {
+                const day = dateLabel(String(remittance.created_at || '').slice(0, 10));
+                const batch = remittance.batch_number || selectedRemittanceId;
+                const summary = `A remessa feita no dia ${day}, Remessa ${batch}, ainda não foi confirmada ou enviada ao banco.`;
+                pendingAlert.classList.remove('d-none');
+                pendingAlert.textContent = pendingCount === 1
+                    ? `${summary} 1 guia abaixo ainda sem nosso número — envie o arquivo à Caixa e importe a confirmação SITCS.`
+                    : `${summary} ${pendingCount} guias abaixo ainda sem nosso número — envie o arquivo à Caixa e importe a confirmação SITCS.`;
+            } else {
+                pendingAlert.classList.add('d-none');
+                pendingAlert.textContent = '';
+            }
+        }
 
         if (!items.length) {
             body.innerHTML = '<tr><td colspan="7" class="text-muted">Nenhum item encontrado nesta remessa.</td></tr>';
@@ -2411,14 +2479,17 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     <div class="fw-semibold">${escapeHtml(item.razao_social)}</div>
                     <div class="text-muted small">${documentInline(item.cnpj, 'CNPJ')} · ${escapeHtml(item.protocol || '-')}</div>
                 </td>
-                <td>${escapeHtml(item.nosso_numero || '-')}</td>
+                <td>
+                    <div>${escapeHtml(item.nosso_numero || '-')}</div>
+                    ${sitcsPendingRemittanceHintHtml(item, remittance)}
+                </td>
                 <td>${escapeHtml(item.exercise_year || '-')}</td>
                 <td>${dateLabel(String(item.emitted_at || '').slice(0, 10))}</td>
                 <td>${dateLabel(item.due_date)}</td>
                 <td>${money(item.amount)}</td>
                 <td>
                     <div>${statusBadge(item.boleto_status)}</div>
-                    <div class="text-muted small">Item: ${escapeHtml(item.item_status || '-')}</div>
+                    <div class="text-muted small">Item: ${escapeHtml(remittanceItemStatusLabel(item))}</div>
                 </td>
             </tr>
         `).join('');
@@ -2992,7 +3063,15 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
 
     function loadRemittances() {
         const bankAccountId = selectedRemittanceAccountId();
-        const query = bankAccountId ? `?bank_account_id=${encodeURIComponent(bankAccountId)}` : '';
+        const params = new URLSearchParams();
+        if (bankAccountId) {
+            params.set('bank_account_id', String(bankAccountId));
+        }
+        const exerciseYear = document.getElementById('remittanceExerciseYear')?.value || '';
+        if (exerciseYear) {
+            params.set('exercise_year', exerciseYear);
+        }
+        const query = params.toString() ? `?${params.toString()}` : '';
 
         return fetch(`/api/boletos/remittances/${query}`)
             .then((response) => response.json())
@@ -3005,6 +3084,19 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
 
                 renderRemittances(payload.data.remittances || []);
                 populateRemittanceYearSelect(payload.data.eligible_years || []);
+                const pendingBox = document.getElementById('remittancePendingSummary');
+                const pendingCount = Number(payload.data?.pending_remittance_count || 0);
+                if (pendingBox) {
+                    if (pendingCount > 0) {
+                        pendingBox.classList.remove('d-none');
+                        pendingBox.textContent = pendingCount === 1
+                            ? '1 guia nesta conta aguarda remessa (em aberto, sem nosso número). Clique em Gerar remessa para ver a lista — algumas podem aparecer em amarelo se houver pendência cadastral SITCS.'
+                            : `${pendingCount} guias nesta conta aguardam remessa (em aberto, sem nosso número). Clique em Gerar remessa para ver a lista — algumas podem aparecer em amarelo se houver pendência cadastral SITCS.`;
+                    } else {
+                        pendingBox.classList.add('d-none');
+                        pendingBox.textContent = '';
+                    }
+                }
             })
             .catch(() => showToast('Não foi possível carregar remessas.'));
     }
@@ -3013,9 +3105,22 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const select = document.getElementById('remittanceExerciseYear');
         if (!select) return;
         const current = select.value;
+        const urlYear = new URLSearchParams(window.location.search).get('exercise_year') || '';
+        const normalized = [...new Set(
+            (years || [])
+                .map((y) => Number(y))
+                .filter((y) => y >= 1900 && y <= 9999),
+        )];
+        if (/^\d{4}$/.test(urlYear)) {
+            normalized.push(Number(urlYear));
+        }
+        normalized.sort((a, b) => b - a);
         select.innerHTML = '<option value="">Todos</option>'
-            + years.map((y) => `<option value="${escapeHtml(String(y))}">${escapeHtml(String(y))}</option>`).join('');
-        if (current && years.includes(Number(current))) select.value = current;
+            + normalized.map((y) => `<option value="${escapeHtml(String(y))}">${escapeHtml(String(y))}</option>`).join('');
+        const preferred = /^\d{4}$/.test(current) ? current : (/^\d{4}$/.test(urlYear) ? urlYear : '');
+        if (preferred && normalized.includes(Number(preferred))) {
+            select.value = preferred;
+        }
     }
 
     function loadRemittanceItems(remittanceId) {
@@ -3032,7 +3137,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     return;
                 }
 
-                renderRemittanceItems(payload.data.items || [], payload.data.remittance || null);
+                renderRemittanceItems(
+                    payload.data.items || [],
+                    payload.data.remittance || null,
+                    payload.data.pending_sitcs_confirmation_count
+                );
             })
             .catch(() => showToast('Não foi possível carregar itens da remessa.'));
     }

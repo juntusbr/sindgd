@@ -52,7 +52,17 @@ final class BoletoGenerationRepository
             "SELECT companies.id, companies.razao_social, companies.cnpj,
                     companies.capital_social, companies.company_size_id, companies.city_id,
                     companies.address, companies.number, companies.zip_code, companies.district,
-                    companies.email_1,
+                    companies.email_1, companies.email_2, companies.email_3,
+                    companies.id_contador AS accountant_id,
+                    accountants.status AS accountant_status,
+                    accountants.email AS accountant_general_email,
+                    (SELECT GROUP_CONCAT(ac.email ORDER BY ac.is_primary DESC, ac.id ASC SEPARATOR ',')
+                     FROM accountant_contacts ac
+                     WHERE ac.accountant_id = companies.id_contador
+                       AND ac.tenant_id = companies.tenant_id
+                       AND ac.status = 1
+                       AND ac.email IS NOT NULL
+                       AND ac.email <> '') AS accountant_contact_emails,
                     cities.name AS city_name, cities.uf AS city_uf,
                     activities.cnae_code AS activity_code
              FROM companies
@@ -60,6 +70,9 @@ final class BoletoGenerationRepository
                 AND cities.tenant_id = companies.tenant_id
              LEFT JOIN activities ON activities.id = companies.main_activity_id
                 AND activities.tenant_id = companies.tenant_id
+             LEFT JOIN accountants ON accountants.id = companies.id_contador
+                AND accountants.tenant_id = companies.tenant_id
+                AND accountants.deleted_at IS NULL
              INNER JOIN company_contribution_types ON company_contribution_types.company_id = companies.id
                 AND company_contribution_types.tenant_id = companies.tenant_id
                 AND company_contribution_types.contribution_type_id = ?
@@ -128,7 +141,18 @@ final class BoletoGenerationRepository
                     companies.address, companies.number, companies.district, companies.zip_code,
                     companies.capital_social, companies.company_size_id,
                     companies.id_contador, companies.city_id,
+                    companies.email_1, companies.email_2, companies.email_3,
+                    companies.id_contador AS accountant_id,
                     accountants.name AS accountant_name,
+                    accountants.status AS accountant_status,
+                    accountants.email AS accountant_general_email,
+                    (SELECT GROUP_CONCAT(ac.email ORDER BY ac.is_primary DESC, ac.id ASC SEPARATOR ',')
+                     FROM accountant_contacts ac
+                     WHERE ac.accountant_id = companies.id_contador
+                       AND ac.tenant_id = companies.tenant_id
+                       AND ac.status = 1
+                       AND ac.email IS NOT NULL
+                       AND ac.email <> '') AS accountant_contact_emails,
                     cities.name AS city_name, cities.uf AS city_uf,
                     activities.cnae_code AS activity_code,
                     company_sizes.acronym AS company_size_acronym,

@@ -720,6 +720,15 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                             <div class="form-hint" id="batch_city_hint">Deixe vazio para todas as cidades. São listadas apenas cidades com contribuintes ativos vinculados a tipos de contribuição.</div>
                         </div>
                         <div class="col-12">
+                            <label class="form-label" for="batch_email_delivery">E-mail para envio (patronal)</label>
+                            <select class="form-select" id="batch_email_delivery">
+                                <option value="">Todos (com e sem e-mail elegível)</option>
+                                <option value="with_email">Somente com e-mail elegível</option>
+                                <option value="without_email">Somente sem e-mail elegível (correio)</option>
+                            </select>
+                            <div class="form-hint">Mesma regra do envio por e-mail (Institucional). Gere um lote para quem recebe por e-mail e outro para quem precisa de correio ou impressão.</div>
+                        </div>
+                        <div class="col-12">
                             <label class="form-label" for="batch_company_ids">Contribuintes</label>
                             <select class="form-select" id="batch_company_ids" multiple></select>
                             <div class="form-hint" id="batch_company_hint">Deixe vazio para gerar para todos os contribuintes ativos vinculados ao tipo selecionado. Com escritórios selecionados, o lote fica limitado às carteiras marcadas.</div>
@@ -3750,6 +3759,13 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const cityRow = cityIds.length > 0
             ? `<tr><th>Cidades</th><td>${escapeHtml(String(cityIds.length))} selecionada(s)</td></tr>`
             : '';
+        const emailDelivery = String(payload.email_delivery || '');
+        const emailDeliveryLabel = emailDelivery === 'with_email'
+            ? 'Somente com e-mail elegível'
+            : (emailDelivery === 'without_email' ? 'Somente sem e-mail elegível (correio)' : '');
+        const emailRow = emailDeliveryLabel
+            ? `<tr><th>E-mail</th><td>${escapeHtml(emailDeliveryLabel)}</td></tr>`
+            : '';
         const today = new Date().toISOString().slice(0, 10);
         const isPastDue = payload.due_date && payload.due_date < today;
         const isWeekend = shiftDueDateToBusinessDay && payload.due_date && (() => { const d = new Date(payload.due_date + 'T12:00:00'); return d.getDay() === 0 || d.getDay() === 6; })();
@@ -3773,6 +3789,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     <tr><th>Vencimento</th><td>${escapeHtml(dueDateText)}</td></tr>
                     ${accountantRow}
                     ${cityRow}
+                    ${emailRow}
                     <tr><th>${generatedLabel}</th><td><strong>${escapeHtml(String(count))}</strong></td><td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary" id="btnBatchPreview">Ver</button></td></tr>
                 </tbody>
             </table>${warnings}${autoRemittanceHint}`;
@@ -4349,6 +4366,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         }
 
         // Phase 1: gather payload and show confirmation
+        const emailDelivery = document.getElementById('batch_email_delivery')?.value || '';
         const payload = {
             contribution_type_id: Number(document.getElementById('batch_contribution_type_id').value || 0),
             exercise_year: Number(document.getElementById('batch_exercise_year').value || 0),
@@ -4359,6 +4377,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             registration_mode: document.getElementById('batchForm')?.dataset.forcedRegistrationMode
                 || document.getElementById('batch_registration_mode')?.value || 'api',
         };
+        if (emailDelivery === 'with_email' || emailDelivery === 'without_email') {
+            payload.email_delivery = emailDelivery;
+        }
 
         if (payload.company_ids.length > 0) {
             batchDiagnosticRows = [];
@@ -4373,6 +4394,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             appendAccountantIdsToSearchParams(diagParamsSpec, payload.accountant_ids);
             appendCityIdsToSearchParams(diagParamsSpec, payload.city_ids);
             if (payload.registration_mode) diagParamsSpec.set('registration_mode', String(payload.registration_mode));
+            if (payload.email_delivery) diagParamsSpec.set('email_delivery', String(payload.email_delivery));
             fetch(`/api/boletos/generation-diagnostics/?${diagParamsSpec.toString()}`)
                 .then((r) => r.json())
                 .then((result) => {
@@ -4412,6 +4434,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         appendAccountantIdsToSearchParams(diagParams, payload.accountant_ids);
         appendCityIdsToSearchParams(diagParams, payload.city_ids);
         if (payload.registration_mode) diagParams.set('registration_mode', String(payload.registration_mode));
+        if (payload.email_delivery) diagParams.set('email_delivery', String(payload.email_delivery));
 
         fetch(`/api/boletos/generation-diagnostics/?${diagParams.toString()}`)
             .then((r) => r.json())

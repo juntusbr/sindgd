@@ -29,6 +29,7 @@ use App\Services\ApiRetryQueueService;
 use App\Services\BankingEligibilityService;
 use App\Services\BoletoApiRegistrationJobService;
 use App\Services\BoletoBankRegistrationService;
+use App\Services\BoletoGenerationEmailScopeService;
 use App\Services\BoletoGenerationService;
 use App\Services\BoletoPaymentService;
 use App\Services\BoletoRemittanceScope;
@@ -284,7 +285,12 @@ final class BoletoController extends Controller
         try {
             $pdo = Database::getInstance()->getConnection();
             $repo = new BoletoGenerationRepository();
-            $companies = $this->companiesForGenerationDiagnostics($tenantId, $typeId, $accountantIds, $cityIds);
+            $emailDelivery = $this->resolveGenerationEmailDelivery($_GET);
+            $companies = (new BoletoGenerationEmailScopeService())->filterCompanies(
+                $tenantId,
+                $this->companiesForGenerationDiagnostics($tenantId, $typeId, $accountantIds, $cityIds),
+                $emailDelivery
+            );
             $requiresBankingValidation = $registrationMode === 'api'
                 && $this->requiresSicoobPayerValidation($tenantId, $type);
             $account = $this->fetchCnabAccount((int) ($type['bank_account_id'] ?? 0), $tenantId);
@@ -498,6 +504,8 @@ final class BoletoController extends Controller
                         description: 'Filtrar por um ou mais escritórios contábeis. Vazio = todos.'),
                     new OA\Property(property: 'city_ids', type: 'array', items: new OA\Items(type: 'integer'),
                         description: 'Filtrar por cidade do cadastro do contribuinte. Vazio = todas.'),
+                    new OA\Property(property: 'email_delivery', type: 'string', enum: ['with_email', 'without_email'],
+                        description: 'Opcional. Limita a geração à mesma elegibilidade de e-mail do envio patronal (Institucional).'),
                 ]
             )
         ),
@@ -547,6 +555,7 @@ final class BoletoController extends Controller
         $companyIds = $this->normalizeIntList($payload['company_ids'] ?? []);
         $accountantIds = $this->resolveAccountantIds($payload);
         $cityIds = $this->resolveCityIds($payload);
+        $emailDelivery = $this->resolveGenerationEmailDelivery($payload);
         $accountantId = count($accountantIds) === 1 ? $accountantIds[0] : 0;
         $registrationMode = in_array(($payload['registration_mode'] ?? ''), ['api', 'cnab'], true)
             ? (string) $payload['registration_mode']
@@ -575,10 +584,16 @@ final class BoletoController extends Controller
             return;
         }
 
-        $companies = $this->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantIds, $cityIds);
+        $companies = (new BoletoGenerationEmailScopeService())->filterCompanies(
+            $tenantId,
+            $this->companiesForGeneration($tenantId, $contributionTypeId, $companyIds, $accountantIds, $cityIds),
+            $emailDelivery
+        );
 
         if ($companies === []) {
-            $this->respond(false, [], 'Nenhum contribuinte ativo e aplicável encontrado para geração.', 422);
+            $this->respond(false, [], $emailDelivery !== ''
+                ? $this->generationEmailDeliveryEmptyMessage($emailDelivery)
+                : 'Nenhum contribuinte ativo e aplicável encontrado para geração.', 422);
             return;
         }
 
@@ -6798,6 +6813,25 @@ final class BoletoController extends Controller
     private function resolveCityIds(array $source): array
     {
         return $this->normalizeIntList($source['city_ids'] ?? []);
+    }
+
+    /**
+     * @param array<string, mixed> $source
+     */
+    private function resolveGenerationEmailDelivery(array $source): string
+    {
+        $value = (string) ($source['email_delivery'] ?? '');
+
+        return in_array($value, ['with_email', 'without_email'], true) ? $value : '';
+    }
+
+    private function generationEmailDeliveryEmptyMessage(string $delivery): string
+    {
+        return match ($delivery) {
+            'with_email' => 'Nenhum contribuinte com e-mail elegível para envio encontrado nos filtros atuais.',
+            'without_email' => 'Nenhum contribuinte sem e-mail elegível para envio encontrado nos filtros atuais (correio).',
+            default => 'Nenhum contribuinte ativo e aplicável encontrado para geração.',
+        };
     }
 
     /**

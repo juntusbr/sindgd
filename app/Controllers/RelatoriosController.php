@@ -448,6 +448,7 @@ final class RelatoriosController extends Controller
             [$where, $params] = $this->companyWhere($tenantId, $filters);
             $dimension = $this->companySummaryDimension();
             $label = $this->companySummaryLabel($dimension);
+            $hasEmailSql = $this->companyEmailPresentSql();
 
             $statement = Database::getInstance()->getConnection()->prepare(
                 "SELECT
@@ -456,7 +457,9 @@ final class RelatoriosController extends Controller
                     SUM(CASE WHEN companies.status = 1 THEN 1 ELSE 0 END) AS active,
                     SUM(CASE WHEN companies.status = 0 THEN 1 ELSE 0 END) AS inactive,
                     SUM(CASE WHEN companies.status_repis = 1 THEN 1 ELSE 0 END) AS repis,
-                    SUM(CASE WHEN companies.direct_mail_enabled = 1 THEN 1 ELSE 0 END) AS direct_mail
+                    SUM(CASE WHEN companies.direct_mail_enabled = 1 THEN 1 ELSE 0 END) AS direct_mail,
+                    SUM(CASE WHEN {$hasEmailSql} THEN 1 ELSE 0 END) AS with_email,
+                    SUM(CASE WHEN NOT {$hasEmailSql} THEN 1 ELSE 0 END) AS without_email
                  {$this->companyFrom()}
                  {$where}
                  GROUP BY label
@@ -1355,6 +1358,13 @@ final class RelatoriosController extends Controller
                 LEFT JOIN accountants ON accountants.id = companies.id_contador AND accountants.tenant_id = companies.tenant_id";
     }
 
+    private function companyEmailPresentSql(): string
+    {
+        return '(TRIM(COALESCE(companies.email_1, "")) <> ""
+              OR TRIM(COALESCE(companies.email_2, "")) <> ""
+              OR TRIM(COALESCE(companies.email_3, "")) <> "")';
+    }
+
     private function companyOrder(array $filters): string
     {
         return match ($filters['company_order']) {
@@ -1815,6 +1825,7 @@ final class RelatoriosController extends Controller
         [$where, $params] = $this->companyWhere($tenantId, $filters);
         $dimension = $this->companySummaryDimension();
         $label = $this->companySummaryLabel($dimension);
+        $hasEmailSql = $this->companyEmailPresentSql();
         $statement = Database::getInstance()->getConnection()->prepare(
             "SELECT
                 {$label} AS label,
@@ -1822,7 +1833,9 @@ final class RelatoriosController extends Controller
                 SUM(CASE WHEN companies.status = 1 THEN 1 ELSE 0 END) AS active,
                 SUM(CASE WHEN companies.status = 0 THEN 1 ELSE 0 END) AS inactive,
                 SUM(CASE WHEN companies.status_repis = 1 THEN 1 ELSE 0 END) AS repis,
-                SUM(CASE WHEN companies.direct_mail_enabled = 1 THEN 1 ELSE 0 END) AS direct_mail
+                SUM(CASE WHEN companies.direct_mail_enabled = 1 THEN 1 ELSE 0 END) AS direct_mail,
+                SUM(CASE WHEN {$hasEmailSql} THEN 1 ELSE 0 END) AS with_email,
+                SUM(CASE WHEN NOT {$hasEmailSql} THEN 1 ELSE 0 END) AS without_email
              {$this->companyFrom()}
              {$where}
              GROUP BY label
@@ -1831,8 +1844,9 @@ final class RelatoriosController extends Controller
         );
         $statement->execute($params);
 
-        return [['Agrupamento', 'Total', 'Ativos', 'Inativos', 'REPIS', 'Mala Direta'], array_map(static fn (array $row): array => [
+        return [['Agrupamento', 'Total', 'Ativos', 'Inativos', 'REPIS', 'Mala Direta', 'Com e-mail', 'Sem e-mail'], array_map(static fn (array $row): array => [
             $row['label'], (int) $row['total'], (int) $row['active'], (int) $row['inactive'], (int) $row['repis'], (int) $row['direct_mail'],
+            (int) $row['with_email'], (int) $row['without_email'],
         ], $statement->fetchAll(PDO::FETCH_ASSOC))];
     }
 
@@ -2227,7 +2241,7 @@ final class RelatoriosController extends Controller
                 continue;
             }
 
-            if (is_string($key) && (str_starts_with($key, 'boletos_') || str_starts_with($key, 'total_') || str_starts_with($key, 'contribuintes_') || in_array($key, ['active', 'inactive'], true))) {
+            if (is_string($key) && (str_starts_with($key, 'boletos_') || str_starts_with($key, 'total_') || str_starts_with($key, 'contribuintes_') || in_array($key, ['active', 'inactive', 'total', 'repis', 'direct_mail', 'with_email', 'without_email'], true))) {
                 $row[$key] = (int) $value;
             }
         }
@@ -2648,7 +2662,7 @@ final class RelatoriosController extends Controller
                     : ['Agrupamento', 'Boletos', 'Contribuintes', 'Em aberto', 'Vencido'],
                 'overdue' => ['Contribuinte', 'Tipos', 'Boletos vencidos', 'Vencimento mais antigo', 'Valor vencido'],
                 'by_dimension' => ['Dimensão', 'Emitidos', 'Pagos', 'Vencidos', 'Previsto', 'Recebido', 'Em aberto'],
-                'company_summary' => ['Agrupamento', 'Total', 'Ativos', 'Inativos', 'REPIS', 'Mala direta'],
+                'company_summary' => ['Agrupamento', 'Total', 'Ativos', 'Inativos', 'REPIS', 'Mala direta', 'Com e-mail', 'Sem e-mail'],
                 'repis_protocols' => ['Contribuinte', 'Exercício', 'Protocolo', 'Recebido em', 'Situação', 'Expedido em', 'Escritório', 'Origem'],
                 default => ['Contribuinte', 'Tipo', 'Exercício', 'Vencimento', 'Original', 'Pago', 'Saldo', 'Status', 'Protocolo'],
             };
@@ -2693,6 +2707,7 @@ final class RelatoriosController extends Controller
                 'company_summary' => [
                     'agrupamento' => 'label', 'total' => 'total', 'ativos' => 'active', 'inativos' => 'inactive',
                     'repis' => 'repis', 'mala direta' => 'direct_mail',
+                    'com e mail' => 'with_email', 'sem e mail' => 'without_email',
                 ],
                 'contribuintes' => [
                     'contribuinte' => 'companies.razao_social', 'escritorio' => 'accountants.name',
@@ -3362,6 +3377,8 @@ final class RelatoriosController extends Controller
                 ['label' => 'Inativos', 'value' => (string) ((int) $sum($indexOf('Inativos')))],
                 ['label' => 'REPIS', 'value' => (string) ((int) $sum($indexOf('REPIS')))],
                 ['label' => 'Mala Direta', 'value' => (string) ((int) $sum($indexOf('Mala Direta')))],
+                ['label' => 'Com E-mail', 'value' => (string) ((int) $sum($indexOf('Com e-mail')) ?: $sum($indexOf('Com E-mail')))],
+                ['label' => 'Sem E-mail', 'value' => (string) ((int) $sum($indexOf('Sem e-mail')) ?: $sum($indexOf('Sem E-mail')))],
             ],
             'contribuintes' => [
                 ['label' => 'Contribuintes Listados', 'value' => (string) count($rows)],

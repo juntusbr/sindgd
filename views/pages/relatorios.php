@@ -1195,7 +1195,7 @@ $showReportIndicators = (int) ($uiPreferences['reports_show_indicators'] ?? 1) =
 
     function renderCompanySummary(payload) {
         const rows = payload?.rows || [];
-        setHead('cadastralHead', ['Agrupamento', 'Total', 'Ativos', 'Inativos', 'REPIS', 'Mala direta']);
+        setHead('cadastralHead', ['Agrupamento', 'Total', 'Ativos', 'Inativos', 'REPIS', 'Mala direta', 'Com e-mail', 'Sem e-mail']);
         setRows('cadastralBody', rows, (row) => `
             <tr>
                 <td><strong>${escapeHtml(row.label || '-')}</strong></td>
@@ -1204,8 +1204,10 @@ $showReportIndicators = (int) ($uiPreferences['reports_show_indicators'] ?? 1) =
                 <td>${escapeHtml(row.inactive || 0)}</td>
                 <td>${escapeHtml(row.repis || 0)}</td>
                 <td>${escapeHtml(row.direct_mail || 0)}</td>
+                <td>${escapeHtml(row.with_email ?? 0)}</td>
+                <td>${escapeHtml(row.without_email ?? 0)}</td>
             </tr>
-        `, 6);
+        `, 8);
     }
 
     function contribuinteCityLabel(row) {

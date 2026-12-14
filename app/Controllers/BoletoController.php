@@ -35,7 +35,7 @@ use App\Services\BoletoPaymentService;
 use App\Services\BoletoRemittanceScope;
 use App\Services\CalculationService;
 use App\Services\CalendarService;
-use App\Services\BoletoStatusPollService;
+use App\Services\SicoobMovementReconciliationService;
 use App\Services\CaixaSitcsBarcodeService;
 use App\Services\CnabCaixaSitcs240PreCriticaService;
 use App\Services\CompanyBankingReadinessService;
@@ -3976,6 +3976,150 @@ final class BoletoController extends Controller
         ], 'Histórico de e-mails carregado.');
     }
 
+    /**
+     * POST /api/boletos/email/history/retry  {log_id}
+     * Reenvia (envio individual) um e-mail de boleto que falhou por erro SMTP temporário, após 1h.
+     * O destinatário é resolvido pelas configurações e cadastros atuais.
+     */
+    public function retryEmailHistory(): void
+    {
+        $user = $this->requireEmail(true);
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $logId = (int) ($this->jsonPayload()['log_id'] ?? 0);
+        $smtp = $this->smtpSettings($tenantId);
+        if ($smtp === [] || (int) ($smtp['enabled'] ?? 0) !== 1) {
+            $this->respond(false, [], 'SMTP não configurado ou não liberado em Configurações → E-mail e SMTP.', 422);
+            return;
+        }
+
+        $result = $this->retryEmailLog($tenantId, $user, $logId, $smtp, $this->boletoEmailSettings($tenantId));
+        $this->respond($result['ok'], [], $result['message'], $result['ok'] ? 200 : $result['status']);
+    }
+
+    /**
+     * POST /api/boletos/email/history/retry-all  {log_ids: int[]}
+     * Reenvia todos os itens liberados; para no primeiro erro temporário de SMTP.
+     */
+    public function retryEmailHistoryAll(): void
+    {
+        $user = $this->requireEmail(true);
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $ids = array_values(array_unique(array_filter(
+            array_map('intval', (array) ($this->jsonPayload()['log_ids'] ?? [])),
+            static fn (int $id): bool => $id > 0
+        )));
+        if ($ids === []) {
+            $this->respond(false, [], 'Nenhum envio selecionado.', 422);
+            return;
+        }
+        $ids = array_slice($ids, 0, $this->boletoEmailBatchLimit($tenantId));
+
+        $smtp = $this->smtpSettings($tenantId);
+        if ($smtp === [] || (int) ($smtp['enabled'] ?? 0) !== 1) {
+            $this->respond(false, [], 'SMTP não configurado ou não liberado em Configurações → E-mail e SMTP.', 422);
+            return;
+        }
+        $emailSettings = $this->boletoEmailSettings($tenantId);
+
+        $sent = 0;
+        $skipped = 0;
+        $failed = 0;
+        $stopped = false;
+        foreach ($ids as $logId) {
+            $result = $this->retryEmailLog($tenantId, $user, $logId, $smtp, $emailSettings);
+            if ($result['ok']) {
+                $sent++;
+            } elseif ($result['status'] === 502) {
+                $failed++;
+                $stopped = true;
+                break;
+            } else {
+                $skipped++;
+            }
+        }
+
+        $pending = count($ids) - $sent - $skipped - $failed;
+        $message = "Reenviados: {$sent}";
+        if ($skipped > 0) {
+            $message .= " | Ignorados: {$skipped}";
+        }
+        if ($stopped) {
+            $message .= " | Interrompido por erro de SMTP; restantes: {$pending}. Tente novamente mais tarde.";
+        }
+        $this->respond(!$stopped, compact('sent', 'skipped', 'failed', 'pending'), $message);
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $smtp
+     * @param array<string, mixed> $emailSettings
+     * @return array{ok:bool, message:string, status:int}
+     */
+    private function retryEmailLog(int $tenantId, array $user, int $logId, array $smtp, array $emailSettings): array
+    {
+        $repository = new BoletoEmailRepository();
+        $log = $logId > 0 ? $repository->findRetryableFailure($tenantId, $logId) : null;
+        if ($log === null) {
+            return ['ok' => false, 'status' => 422, 'message' => 'Este envio não está liberado para nova tentativa (aguarde 1h após a falha, ou já foi reenviado).'];
+        }
+
+        $boletoId = (int) $log['boleto_id'];
+        $boleto = $this->fetchBoleto($boletoId, $tenantId);
+        if ($boleto === null || $this->boletoRemovedFromPlatform($boleto)) {
+            return ['ok' => false, 'status' => 404, 'message' => 'Boleto não encontrado.'];
+        }
+
+        $candidate = null;
+        foreach ($repository->batchCandidates($tenantId, [
+            'exercise_year' => 0,
+            'contribution_type_id' => 0,
+            'company_id' => (int) ($boleto['company_id'] ?? 0),
+        ], 2000) as $row) {
+            if ((int) $row['id'] === $boletoId) {
+                $candidate = $row;
+                break;
+            }
+        }
+        $recipients = $candidate !== null ? (new BoletoEmailRecipientService())->recipients($candidate, $emailSettings) : [];
+        if ($recipients === []) {
+            return ['ok' => false, 'status' => 422, 'message' => 'Boleto não está mais em aberto ou não há e-mail de destinatário cadastrado.'];
+        }
+
+        $result = (new BoletoEmailSendService())->sendSingle(
+            $tenantId,
+            (int) ($user['id'] ?? 0),
+            $boleto,
+            array_map(static fn (array $r): string => (string) $r['email'], $recipients),
+            (string) ($candidate['razao_social'] ?? ''),
+            (string) ($emailSettings['default_subject'] ?? 'Boleto de Contribuição — Vcto {vencimento}'),
+            '',
+            $smtp,
+            $emailSettings,
+            rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/'),
+            $this->generatePublicToken($tenantId, $boletoId)
+        );
+
+        $this->auditLog('BOLETO_EMAIL_RETRY', 'boletos', $boletoId, [], [
+            'log_id' => $logId,
+            'sent' => $result['sent'],
+            'failed' => $result['failed'],
+        ], $tenantId);
+
+        if ($result['sent'] === 0) {
+            return ['ok' => false, 'status' => 502, 'message' => 'Nova tentativa falhou. ' . ($result['last_error'] ?? '')];
+        }
+
+        return ['ok' => true, 'status' => 200, 'message' => 'E-mail reenviado com sucesso.'];
+    }
+
     #[OA\Post(
         path: '/api/boletos/email/batch',
         operationId: 'boletosEmailBatchSend',
@@ -7558,32 +7702,92 @@ final class BoletoController extends Controller
             return;
         }
 
-        $tenantId = $this->tenantId($user);
+        $payload = json_decode((string) file_get_contents('php://input'), true);
+        $payload = is_array($payload) ? $payload : [];
+        $from = trim((string) ($payload['from'] ?? ''));
+        $to = trim((string) ($payload['to'] ?? ''));
 
-        try {
-            $result = (new BoletoStatusPollService())->poll($tenantId, 0, 50, 180, 150);
-        } catch (Throwable $e) {
-            Logger::write('pollPayments: erro inesperado', 'ERROR', ['error' => $e->getMessage()]);
-            $this->respond(false, [], 'Erro interno ao consultar status dos boletos.', 500);
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) {
+            $this->respond(false, [], 'Informe o período no formato AAAA-MM-DD.', 422);
             return;
         }
 
-        $queried = $result['queried'];
-        $paid    = $result['paid'];
-        $errors  = $result['errors'];
-
-        $msg = $queried > 0
-            ? "{$queried} boleto(s) consultado(s)."
-            : 'Sem boletos registrados via API para consultar.';
-
-        if ($paid > 0) {
-            $msg .= " {$paid} pagamento(s) registrado(s).";
-        }
-        if ($errors > 0) {
-            $msg .= " {$errors} erro(s) ao consultar.";
+        $start = DateTimeImmutable::createFromFormat('!Y-m-d', $from);
+        $end = DateTimeImmutable::createFromFormat('!Y-m-d', $to);
+        if (!$start instanceof DateTimeImmutable || !$end instanceof DateTimeImmutable || $end < $start) {
+            $this->respond(false, [], 'A data inicial não pode ser maior que a data final.', 422);
+            return;
         }
 
-        $this->respond(true, $result, $msg);
+        if ($start->diff($end)->days > 14) {
+            $this->respond(false, [], 'O período máximo é de 15 dias. O Sicoob entrega as liquidações em janelas de 2 dias.', 422);
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        set_time_limit(240);
+
+        try {
+            $result = (new SicoobMovementReconciliationService())->reconcileLiquidations(
+                $tenantId,
+                0,
+                $from,
+                $to,
+                false,
+                30,
+                5
+            );
+        } catch (Throwable $e) {
+            Logger::write('pollPayments: erro inesperado', 'ERROR', ['error' => $e->getMessage()]);
+            $this->respond(false, [], 'Erro interno ao consultar liquidações do Sicoob.', 500);
+            return;
+        }
+
+        $this->respond(true, $result, $this->pollPaymentsMessage($from, $to, $result));
+    }
+
+    /**
+     * @param array{accounts:int, requests:int, files:int, items:int, matched:int, updated:int, paid:int, skipped:int, pending:int, missing:int, errors:int} $result
+     */
+    private function pollPaymentsMessage(string $from, string $to, array $result): string
+    {
+        $fromLabel = DateTimeImmutable::createFromFormat('!Y-m-d', $from);
+        $toLabel = DateTimeImmutable::createFromFormat('!Y-m-d', $to);
+        $period = ($fromLabel instanceof DateTimeImmutable ? $fromLabel->format('d/m/Y') : $from)
+            . ' a '
+            . ($toLabel instanceof DateTimeImmutable ? $toLabel->format('d/m/Y') : $to);
+
+        if ($result['accounts'] === 0) {
+            return 'Nenhuma conta Sicoob em produção para consultar liquidações.';
+        }
+
+        $parts = ["Período {$period}."];
+
+        if ($result['files'] === 0 && $result['pending'] > 0) {
+            $parts[] = 'O Sicoob ainda está gerando o arquivo de liquidações. Sincronize de novo em instantes.';
+        } elseif ($result['items'] === 0) {
+            $parts[] = 'Nenhuma liquidação nesse período.';
+        } else {
+            $parts[] = "{$result['items']} liquidação(ões) no Sicoob.";
+        }
+
+        if ($result['paid'] > 0) {
+            $parts[] = "{$result['paid']} baixa(s) registrada(s).";
+        }
+        if ($result['skipped'] > 0) {
+            $parts[] = "{$result['skipped']} já estava(m) baixada(s).";
+        }
+        if ($result['missing'] > 0) {
+            $parts[] = "{$result['missing']} título(s) sem boleto correspondente.";
+        }
+        if ($result['pending'] > 0 && $result['files'] > 0) {
+            $parts[] = 'Parte do arquivo ainda não ficou pronta. Sincronize de novo para completar o período.';
+        }
+        if ($result['errors'] > 0) {
+            $parts[] = "{$result['errors']} erro(s) na consulta.";
+        }
+
+        return implode(' ', $parts);
     }
 
     #[OA\Patch(

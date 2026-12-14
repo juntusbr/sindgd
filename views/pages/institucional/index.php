@@ -735,7 +735,7 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                         <h3 class="card-title">Conta de envio</h3>
                                         <div class="card-options">
                                             <?php if ($canManageProfile): ?>
-                                            <button class="btn btn-primary btn-sm" id="saveSmtpSettingsBtn" type="button">Salvar SMTP</button>
+                                            <button class="btn btn-primary btn-sm js-save-smtp" id="saveSmtpSettingsBtn" type="button">Salvar SMTP</button>
                                             <?php endif; ?>
                                             <button class="btn btn-sm institutional-section-toggle" type="button" data-sindg-section-toggle aria-expanded="true">Recolher</button>
                                         </div>
@@ -783,6 +783,9 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                         <div class="card-options">
                                             <?php if ($canManageProfile): ?>
                                             <button class="btn btn-sm" id="testSmtpSettingsBtn" type="button">Testar conexão</button>
+                                            <?php endif; ?>
+                                            <?php if ($canManageProfile): ?>
+                                            <button class="btn btn-primary btn-sm js-save-smtp" type="button">Salvar SMTP</button>
                                             <?php endif; ?>
                                             <button class="btn btn-sm institutional-section-toggle" type="button" data-sindg-section-toggle aria-expanded="false">Expandir</button>
                                         </div>
@@ -841,6 +844,9 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                     <div class="card-header">
                                         <h3 class="card-title">Limites de envio</h3>
                                         <div class="card-options">
+                                            <?php if ($canManageProfile): ?>
+                                            <button class="btn btn-primary btn-sm js-save-smtp" type="button">Salvar SMTP</button>
+                                            <?php endif; ?>
                                             <button class="btn btn-sm institutional-section-toggle" type="button" data-sindg-section-toggle aria-expanded="false">Expandir</button>
                                         </div>
                                     </div>
@@ -1697,11 +1703,11 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         }
 
         function saveSmtpSettings() {
-            const btn = document.getElementById('saveSmtpSettingsBtn');
-            if (btn) {
+            const btns = document.querySelectorAll('.js-save-smtp');
+            btns.forEach((btn) => {
                 btn.disabled = true;
                 btn.textContent = 'Salvando…';
-            }
+            });
             smtpSettingsAlert?.classList.add('d-none');
 
             fetch('/api/settings/smtp/', {
@@ -1733,10 +1739,10 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                 })
                 .catch(() => showSmtpAlert('Falha na comunicação com o servidor.', 'danger'))
                 .finally(() => {
-                    if (btn) {
+                    btns.forEach((btn) => {
                         btn.disabled = false;
                         btn.textContent = 'Salvar SMTP';
-                    }
+                    });
                 });
         }
 
@@ -1984,7 +1990,7 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         document.getElementById('refreshPublicPortalUsageButton')?.addEventListener('click', loadPublicPortalUsage);
         document.getElementById('publicPortalUsageDays')?.addEventListener('change', loadPublicPortalUsage);
         document.querySelector('a[href="#tab-portal"]')?.addEventListener('shown.bs.tab', loadPublicPortalUsage);
-        document.getElementById('saveSmtpSettingsBtn')?.addEventListener('click', saveSmtpSettings);
+        document.querySelectorAll('.js-save-smtp').forEach((btn) => btn.addEventListener('click', saveSmtpSettings));
         document.getElementById('testSmtpSettingsBtn')?.addEventListener('click', testSmtpSettings);
         document.getElementById('saveBoletoEmailSettingsBtn')?.addEventListener('click', saveBoletoEmailSettings);
         document.getElementById('saveMailingSettingsBtn')?.addEventListener('click', saveMailingSettings);

@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Reconcilia tarifas reais de boletos Sicoob via API de movimentações.
+ * Baixa boletos liquidados no Sicoob e reconcilia a tarifa real via API de movimentações.
  *
  * Uso:
  *   php tasks/sync_sicoob_movements.php --tenant 13 --from 2026-07-01 --to 2026-07-02

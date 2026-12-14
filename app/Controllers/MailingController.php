@@ -1124,6 +1124,64 @@ final class MailingController extends Controller
         $this->respond(true, $result, 'Processamento da fila executado.');
     }
 
+    /**
+     * POST /api/mailing/queue/retry?campaign_id=X[&id=Y]
+     * Reenfileira itens que falharam por limite do provedor SMTP, após 1h da falha.
+     */
+    public function queueRetry(): void
+    {
+        $user = $this->requireEmailAccess(true);
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $campaignId = $this->intQuery('campaign_id');
+        $queueId = $this->intQuery('id');
+        if ($campaignId <= 0) {
+            $this->respond(false, [], 'Campanha inválida.', 422);
+            return;
+        }
+
+        try {
+            $db = Database::getInstance()->getConnection();
+            $sql = "UPDATE mailing_email_queue
+                    SET status = 'queued', attempts = 0, next_attempt_at = NULL
+                    WHERE tenant_id = :tenant_id AND campaign_id = :campaign_id
+                      AND status = 'failed'
+                      AND (last_error LIKE 'O provedor SMTP recusou ou adiou%'
+                           OR last_error LIKE 'O servidor SMTP não respondeu dentro do tempo limite%'
+                           OR last_error LIKE 'Falha ao conectar ao servidor SMTP%')
+                      AND updated_at <= DATE_SUB(NOW(), INTERVAL 1 HOUR)";
+            $params = ['tenant_id' => $tenantId, 'campaign_id' => $campaignId];
+            if ($queueId > 0) {
+                $sql .= ' AND id = :id';
+                $params['id'] = $queueId;
+            }
+            $stmt = $db->prepare($sql);
+            $stmt->execute($params);
+            $count = $stmt->rowCount();
+
+            if ($count > 0) {
+                $db->prepare(
+                    "UPDATE mailing_email_campaigns c
+                     SET c.status = 'processing',
+                         c.failed_count = (SELECT COUNT(*) FROM mailing_email_queue q WHERE q.campaign_id = c.id AND q.status = 'failed')
+                     WHERE c.id = :id AND c.tenant_id = :tenant_id"
+                )->execute(['id' => $campaignId, 'tenant_id' => $tenantId]);
+                $this->auditLog('MAILING_EMAIL_QUEUE_RETRY', 'mailing_email_queue', $queueId ?: $campaignId, [], ['requeued' => $count], $tenantId);
+            }
+
+            $message = $count > 0
+                ? "{$count} e-mail(s) reenfileirado(s). Use \"Processar fila\" para enviar."
+                : 'Nenhum item liberado para nova tentativa (aguarde 1h após a falha por limite).';
+            $this->respond($count > 0, ['requeued' => $count], $message, $count > 0 ? 200 : 422);
+        } catch (Throwable $exception) {
+            $this->logError('Erro ao reenfileirar e-mails da mala direta', $exception);
+            $this->respond(false, [], 'Não foi possível reenfileirar.', 500);
+        }
+    }
+
     public function optOut(): void
     {
         $token = trim((string) ($_GET['token'] ?? ''));

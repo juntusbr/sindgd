@@ -391,7 +391,7 @@
                         ['Filtros', 'Status, exercício, tipo, contribuinte, escritório, lote interno e dia gerado afetam a lista, impressão em lote, envio por e-mail e cancelamento em lote. Escritório filtra a carteira do contador.'],
                         ['Segunda via', 'Disponível para boletos em aberto ou parciais. O preview recalcula encargos para a data de referência sem gravar esses valores no boleto.'],
                         ['API bancária', 'Boletos registrados via API podem sincronizar status, alterar vencimento e receber Bolepix quando a conta estiver configurada. Alteração de vencimento só atualiza localmente se o banco aceitar.'],
-                        ['Sincronizar pagamentos', 'Consulta boletos API em aberto/parciais e aplica pagamentos confirmados pelo banco. Erros bancários devem aparecer como mensagem operacional, sem expor token, stack trace ou payload bruto.'],
+                        ['Sincronizar pagamentos', 'Pede ao Sicoob as liquidações do período informado (máximo de 15 dias, em janelas de 2 dias) e registra a baixa dos boletos encontrados. A mensagem permanece na tela. Erros bancários aparecem como texto operacional, sem token, stack trace ou payload bruto.'],
                     ],
                 },
                 {

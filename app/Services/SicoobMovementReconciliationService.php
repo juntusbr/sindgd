@@ -15,7 +15,12 @@ use PDO;
 use Throwable;
 
 /**
- * Reconcilia tarifas reais enviadas pela API Sicoob no arquivo de movimentações.
+ * Lê o arquivo de liquidações da API Sicoob (tipo 5) por período e aplica a
+ * baixa dos boletos encontrados. A tarifa real do mesmo arquivo continua
+ * sendo gravada em bank_fee.
+ *
+ * A API aceita no máximo 2 dias por solicitação; períodos maiores são
+ * fatiados automaticamente.
  */
 final class SicoobMovementReconciliationService
 {
@@ -29,7 +34,7 @@ final class SicoobMovementReconciliationService
     }
 
     /**
-     * @return array{accounts:int, requests:int, files:int, items:int, matched:int, updated:int, missing:int, errors:int}
+     * @return array{accounts:int, requests:int, files:int, items:int, matched:int, updated:int, paid:int, skipped:int, pending:int, missing:int, errors:int}
      */
     public function reconcileLiquidations(
         int $tenantId,
@@ -47,6 +52,9 @@ final class SicoobMovementReconciliationService
             'items' => 0,
             'matched' => 0,
             'updated' => 0,
+            'paid' => 0,
+            'skipped' => 0,
+            'pending' => 0,
             'missing' => 0,
             'errors' => 0,
         ];
@@ -71,6 +79,11 @@ final class SicoobMovementReconciliationService
                     $result['requests']++;
 
                     $fileIds = $this->waitForFiles($provider, $account, $codigo, $waitSeconds, $pollSeconds);
+                    if ($fileIds === []) {
+                        $result['pending']++;
+                        continue;
+                    }
+
                     foreach ($fileIds as $fileId) {
                         $items = $provider->downloadMovementItems($account, $codigo, $fileId);
                         $result['files']++;
@@ -183,14 +196,12 @@ final class SicoobMovementReconciliationService
     /**
      * @param array<string, mixed> $account
      * @param array<string, mixed> $item
-     * @param array{accounts:int, requests:int, files:int, items:int, matched:int, updated:int, missing:int, errors:int} $result
+     * @param array{accounts:int, requests:int, files:int, items:int, matched:int, updated:int, paid:int, skipped:int, pending:int, missing:int, errors:int} $result
      */
     private function applyMovementItem(array $account, array $item, bool $dryRun, array &$result): void
     {
         $numeroTitulo = $this->numericString($item['numeroTitulo'] ?? null);
-        $fee = $this->moneyOrNull($item['valorTarifaMovimento'] ?? null);
-
-        if ($numeroTitulo === '' || $fee === null) {
+        if ($numeroTitulo === '' || (int) $numeroTitulo === 0) {
             return;
         }
 
@@ -206,19 +217,65 @@ final class SicoobMovementReconciliationService
 
         $result['matched']++;
 
-        $current = round((float) $boleto['bank_fee'], 2);
+        $fee = $this->moneyOrNull($item['valorTarifaMovimento'] ?? null);
+        $paidAmount = $this->paidAmount($item);
+        $status = (string) ($boleto['status'] ?? '');
+        $canSettle = $paidAmount !== null
+            && $paidAmount > 0
+            && in_array($status, ['open', 'partial'], true);
+
+        $paymentApplied = false;
+        if ($canSettle) {
+            if ($dryRun) {
+                $result['paid']++;
+                $paymentApplied = true;
+            } else {
+                try {
+                    $breakdown = $fee !== null ? $this->feeBreakdown($fee) : null;
+                    $applied = (new BoletoPaymentService())->apply(
+                        (int) $account['tenant_id'],
+                        (string) $boleto['nosso_numero'],
+                        $paidAmount,
+                        $this->movementDate($item),
+                        'Sicoob-movimentacao',
+                        $fee,
+                        $breakdown
+                    );
+                    if ($applied === 'skipped') {
+                        $result['skipped']++;
+                    } else {
+                        $result['paid']++;
+                        $paymentApplied = true;
+                    }
+                } catch (Throwable $e) {
+                    $result['errors']++;
+                    Logger::write('SicoobMovementReconciliationService: erro ao aplicar baixa', 'ERROR', [
+                        'tenant_id' => (int) ($account['tenant_id'] ?? 0),
+                        'account_id' => (int) ($account['id'] ?? 0),
+                        'nosso_numero' => (string) $boleto['nosso_numero'],
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+        } elseif ($paidAmount !== null && $paidAmount > 0) {
+            $result['skipped']++;
+        }
+
+        if ($fee === null) {
+            return;
+        }
+
+        $current = round((float) ($boleto['bank_fee'] ?? 0), 2);
         if (abs($current - $fee) <= 0.001) {
             return;
         }
 
-        // Só existe um item por movimentação de Liquidação (TIPO_MOVIMENTO_LIQUIDACAO
-        // = 5) e o arquivo de movimentação não traz texto de descrição por item
-        // (ao contrário de listaHistorico do queryBoletoStatus) — descrição fixa é a
-        // única opção real aqui.
-        $breakdown = json_encode(
-            [['descricao' => 'Tarifa de liquidação (movimentação Sicoob)', 'valor' => $fee, 'data' => null]],
-            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
-        );
+        // O arquivo de liquidação não traz descrição por item. A baixa já grava
+        // a tarifa quando o pagamento é aplicado agora.
+        if ($paymentApplied) {
+            $result['updated']++;
+            return;
+        }
 
         if (!$dryRun) {
             $stmt = $this->pdo->prepare(
@@ -229,7 +286,7 @@ final class SicoobMovementReconciliationService
             );
             $stmt->execute([
                 'fee' => $fee,
-                'breakdown' => $breakdown,
+                'breakdown' => json_encode($this->feeBreakdown($fee), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'id' => (int) $boleto['id'],
                 'tenant_id' => (int) $account['tenant_id'],
             ]);
@@ -238,11 +295,61 @@ final class SicoobMovementReconciliationService
         $result['updated']++;
     }
 
+    /**
+     * Valor pago pelo sacado. valorTitulo + mora - desconto - abatimento é o
+     * bruto. valorLiquido é o crédito na conta, já sem a tarifa.
+     *
+     * @param array<string, mixed> $item
+     */
+    private function paidAmount(array $item): ?float
+    {
+        $titulo = $this->moneyOrNull($item['valorTitulo'] ?? null);
+        if ($titulo !== null && $titulo > 0) {
+            $mora = $this->moneyOrNull($item['valorMora'] ?? null) ?? 0.0;
+            $desconto = $this->moneyOrNull($item['valorDesconto'] ?? null) ?? 0.0;
+            $abatimento = $this->moneyOrNull($item['valorAbatimento'] ?? null) ?? 0.0;
+
+            return round(max(0.0, $titulo + $mora - $desconto - $abatimento), 2);
+        }
+
+        $liquido = $this->moneyOrNull($item['valorLiquido'] ?? null);
+        if ($liquido === null || $liquido <= 0) {
+            return null;
+        }
+
+        $fee = $this->moneyOrNull($item['valorTarifaMovimento'] ?? null) ?? 0.0;
+
+        return round($liquido + $fee, 2);
+    }
+
+    /** @param array<string, mixed> $item */
+    private function movementDate(array $item): string
+    {
+        foreach (['dataLiquidacao', 'dataMovimentoLiquidacao', 'dataPrevisaoCredito', 'dataInicioMovimento'] as $key) {
+            $raw = trim((string) ($item[$key] ?? ''));
+            if (preg_match('/^(\d{4}-\d{2}-\d{2})/', $raw, $match) === 1) {
+                return $match[1];
+            }
+        }
+
+        return date('Y-m-d');
+    }
+
+    /** @return list<array{descricao: string, valor: float, data: null}> */
+    private function feeBreakdown(float $fee): array
+    {
+        return [[
+            'descricao' => 'Tarifa de liquidação (movimentação Sicoob)',
+            'valor' => $fee,
+            'data' => null,
+        ]];
+    }
+
     /** @return array<string, mixed>|null */
     private function findBoleto(int $tenantId, int $accountId, string $numeroTitulo): ?array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT id, nosso_numero, bank_fee, deleted_at
+            'SELECT id, nosso_numero, status, bank_fee, deleted_at
                FROM boletos
               WHERE tenant_id = :tenant_id
                 AND bank_account_id = :account_id

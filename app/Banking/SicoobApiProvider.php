@@ -691,6 +691,10 @@ final class SicoobApiProvider implements BankingProvider
             $ms = (int) ((hrtime(true) - $start) / 1e6);
             $body = (string) $e->getResponse()->getBody();
             $code = $e->getResponse()->getStatusCode();
+            if ($this->movementStillProcessing($body)) {
+                $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'listMovementFiles', null, $query, ['processing' => true], $code, $ms, true);
+                return [];
+            }
             $this->apiLogger->log($tenantId, $accountId, self::LAYOUT, 'listMovementFiles', null, $query, null, $code, $ms, false, $body);
             throw BankingApiException::fromBankError(self::LAYOUT, 'listMovementFiles', $code, $body, 'O Sicoob recusou a consulta de movimentações.', $e);
         } catch (TransferException $e) {
@@ -1040,6 +1044,28 @@ final class SicoobApiProvider implements BankingProvider
         $timestamp = strtotime($date . ' +1 day');
 
         return $timestamp !== false ? date('Y-m-d', $timestamp) : $date;
+    }
+
+    private function movementStillProcessing(string $body): bool
+    {
+        $decoded = json_decode($body, true);
+        $messages = is_array($decoded) ? ($decoded['mensagens'] ?? []) : [];
+        if (is_array($messages)) {
+            foreach ($messages as $message) {
+                if (!is_array($message)) {
+                    continue;
+                }
+                if ((string) ($message['codigo'] ?? '') === '5002') {
+                    return true;
+                }
+                $text = mb_strtolower((string) ($message['mensagem'] ?? ''), 'UTF-8');
+                if (str_contains($text, 'em processamento')) {
+                    return true;
+                }
+            }
+        }
+
+        return str_contains(mb_strtolower($body, 'UTF-8'), 'em processamento');
     }
 
     /** @param array<string, mixed> $body @return list<int> */

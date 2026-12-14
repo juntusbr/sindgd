@@ -305,13 +305,20 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             <div class="card-header">
                 <h3 class="card-title">Boletos</h3>
                 <?php if ($canManage): ?>
-                    <div class="card-actions">
+                    <div class="card-actions d-flex flex-wrap align-items-center gap-2">
+                        <label class="form-label mb-0" for="pollPaymentsFrom">De</label>
+                        <input class="form-control form-control-sm" type="date" id="pollPaymentsFrom" style="width: 9.5rem;" required>
+                        <label class="form-label mb-0" for="pollPaymentsTo">até</label>
+                        <input class="form-control form-control-sm" type="date" id="pollPaymentsTo" style="width: 9.5rem;" required>
                         <button class="btn btn-outline-secondary" type="button" id="pollPaymentsButton">
                             Sincronizar pagamentos
                         </button>
                     </div>
                 <?php endif; ?>
             </div>
+            <?php if ($canManage): ?>
+                <div id="pollPaymentsResult" class="alert d-none mx-3 mt-3 mb-0" role="status"></div>
+            <?php endif; ?>
             <div class="table-responsive sindg-table-card" id="boletosTableWrap">
                 <table class="table table-vcenter card-table" id="boletosTable" data-page-size="50" data-sindg-sort="false">
                     <thead>
@@ -1420,6 +1427,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     <div class="btn-list">
                         <button class="btn" type="button" id="emailHistoryFilterButton">Filtrar</button>
                         <button class="btn" type="button" id="emailHistoryClearButton">Limpar</button>
+                        <button class="btn btn-primary d-none" type="button" id="emailHistoryRetryAllButton">Reenviar todos</button>
                     </div>
                 </div>
                 <div class="table-responsive" style="max-height: 420px;">
@@ -1435,10 +1443,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                                 <th>Envio</th>
                                 <th>Status</th>
                                 <th>Erro</th>
+                                <th></th>
                             </tr>
                         </thead>
                         <tbody id="emailHistoryRows">
-                            <tr><td colspan="9" class="text-muted">Carregando histórico...</td></tr>
+                            <tr><td colspan="10" class="text-muted">Carregando histórico...</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -1553,7 +1562,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     let emailHistoryModal = null;
     let emailHistoryPager = null;
     let emailHistoryPagination = {page: 1, per_page: 50, total: 0, total_pages: 1};
-    const emailHistoryColspan = 9;
+    const emailHistoryColspan = 10;
     let emailBatchSendablePreview = [];
     let emailBatchIgnoredPreview = [];
 
@@ -5520,6 +5529,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 <td class="small text-muted">1 boleto</td>
                 <td>${emailHistoryStatusBadge(row.status)}</td>
                 <td>${escapeHtml(row.error_message || '')}</td>
+                <td>${emailHistoryRetryCell(row)}</td>
             </tr>`;
     }
 
@@ -5543,8 +5553,79 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 <td class="small"><strong>1 e-mail</strong> · ${nLabel}</td>
                 <td>${emailHistoryStatusBadge(head.status)}</td>
                 <td>${escapeHtml(head.error_message || '')}</td>
+                <td></td>
             </tr>`;
     }
+
+    const emailHistoryRetryablePrefixes = [
+        'O provedor SMTP recusou ou adiou',
+        'O servidor SMTP não respondeu dentro do tempo limite',
+        'Falha ao conectar ao servidor SMTP',
+    ];
+
+    function emailHistoryRetryCell(row) {
+        if (row.status !== 'failed' || Number(row.has_later_log) === 1) return '';
+        if (!emailHistoryRetryablePrefixes.some((prefix) => String(row.error_message || '').startsWith(prefix))) return '';
+        if (Number(row.retry_ready) !== 1) {
+            const at = new Date(String(row.created_at || '').replace(' ', 'T'));
+            const hhmm = isNaN(at.getTime()) ? '' : new Date(at.getTime() + 3600 * 1000).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'});
+            return `<button type="button" class="btn btn-sm" disabled title="Disponível${hhmm ? ' às ' + hhmm : ' em até 1h'}">Tentar de novo${hhmm ? ` (${hhmm})` : ''}</button>`;
+        }
+        return `<button type="button" class="btn btn-sm btn-primary" data-email-history-retry="${Number(row.id)}">Tentar de novo</button>`;
+    }
+
+    function retryEmailHistoryItem(logId, button) {
+        if (button) button.disabled = true;
+        fetch('/api/boletos/email/history/retry', {
+            method: 'POST',
+            headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
+            body: JSON.stringify({log_id: logId}),
+        })
+            .then((response) => response.json())
+            .then((payload) => {
+                showToast(payload.message || 'Concluído.');
+                loadEmailHistory(emailHistoryPagination.page || 1);
+            })
+            .catch(() => {
+                if (button) button.disabled = false;
+                showToast('Não foi possível reenviar o e-mail.');
+            });
+    }
+
+    document.getElementById('emailHistoryRows')?.addEventListener('click', (event) => {
+        const btn = event.target.closest('[data-email-history-retry]');
+        if (btn && !btn.disabled) retryEmailHistoryItem(Number(btn.dataset.emailHistoryRetry), btn);
+    });
+
+    function updateEmailHistoryRetryAll() {
+        const btn = document.getElementById('emailHistoryRetryAllButton');
+        if (!btn) return;
+        const onlyFailed = document.getElementById('emailHistoryStatus')?.value === 'failed';
+        const n = onlyFailed ? document.querySelectorAll('#emailHistoryRows [data-email-history-retry]:not([disabled])').length : 0;
+        btn.classList.toggle('d-none', n === 0);
+        btn.textContent = `Reenviar todos (${n})`;
+    }
+
+    document.getElementById('emailHistoryRetryAllButton')?.addEventListener('click', (event) => {
+        const btn = event.currentTarget;
+        const ids = Array.from(document.querySelectorAll('#emailHistoryRows [data-email-history-retry]:not([disabled])'))
+            .map((el) => Number(el.dataset.emailHistoryRetry));
+        if (ids.length === 0) return;
+        btn.disabled = true;
+        btn.textContent = 'Reenviando…';
+        fetch('/api/boletos/email/history/retry-all', {
+            method: 'POST',
+            headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
+            body: JSON.stringify({log_ids: ids}),
+        })
+            .then((response) => response.json())
+            .then((payload) => showToast(payload.message || 'Concluído.'))
+            .catch(() => showToast('Não foi possível reenviar os e-mails.'))
+            .finally(() => {
+                btn.disabled = false;
+                loadEmailHistory(emailHistoryPagination.page || 1);
+            });
+    });
 
     function renderEmailHistoryRows(data) {
         const rows = document.getElementById('emailHistoryRows');
@@ -5585,6 +5666,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const emptyLabel = emailHistoryHasFilters()
             ? 'Nenhum e-mail encontrado para os filtros.'
             : 'Nenhum e-mail de boleto enviado ainda.';
+        window.setTimeout(updateEmailHistoryRetryAll, 0);
         rows.innerHTML = htmlParts.length
             ? htmlParts.join('')
             : `<tr><td colspan="${emailHistoryColspan}" class="text-muted">${emptyLabel}</td></tr>`;
@@ -5708,24 +5790,72 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             }), sendLabel);
     }
 
+    function isoDateOffset(days) {
+        const date = new Date();
+        date.setDate(date.getDate() + days);
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        return `${date.getFullYear()}-${month}-${day}`;
+    }
+
+    const pollPaymentsFrom = document.getElementById('pollPaymentsFrom');
+    const pollPaymentsTo = document.getElementById('pollPaymentsTo');
+    if (pollPaymentsFrom && !pollPaymentsFrom.value) {
+        pollPaymentsFrom.value = isoDateOffset(-7);
+    }
+    if (pollPaymentsTo && !pollPaymentsTo.value) {
+        pollPaymentsTo.value = isoDateOffset(0);
+    }
+
+    function showPollPaymentsResult(message, tone) {
+        const box = document.getElementById('pollPaymentsResult');
+        if (!box) {
+            showToast(message);
+            return;
+        }
+        box.className = `alert alert-${tone} mx-3 mt-3 mb-0`;
+        box.textContent = message;
+        showToast(message);
+    }
+
     document.getElementById('pollPaymentsButton')?.addEventListener('click', function () {
         const btn = this;
-        runButtonLoading(btn, () => fetch('/api/boletos/poll-payments/', { method: 'POST' })
+        const from = pollPaymentsFrom?.value || '';
+        const to = pollPaymentsTo?.value || '';
+        if (!from || !to || from > to) {
+            showPollPaymentsResult('Informe um período válido para consultar as liquidações.', 'warning');
+            return;
+        }
+        const spanDays = Math.round((new Date(`${to}T00:00:00`) - new Date(`${from}T00:00:00`)) / 86400000);
+        if (spanDays > 14) {
+            showPollPaymentsResult('O período máximo é de 15 dias.', 'warning');
+            return;
+        }
+
+        runButtonLoading(btn, () => fetch('/api/boletos/poll-payments/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ from, to }),
+        })
             .then((r) => r.json())
             .then((payload) => {
+                const message = payload.message || 'Erro ao sincronizar pagamentos.';
                 if (payload.success) {
-                    showToast(payload.message);
                     const d = payload.data || {};
-                    if (Number(d.paid || 0) > 0 || Number(d.cancelled || 0) > 0) {
+                    const tone = Number(d.errors || 0) > 0 || Number(d.pending || 0) > 0
+                        ? 'warning'
+                        : (Number(d.paid || 0) > 0 ? 'success' : 'info');
+                    showPollPaymentsResult(message, tone);
+                    if (Number(d.paid || 0) > 0) {
                         loadBoletos();
                     }
                 } else {
-                    showToast(payload.message || 'Erro ao sincronizar pagamentos.');
+                    showPollPaymentsResult(message, 'danger');
                 }
             })
             .catch(() => {
-                showToast('Erro de rede ao sincronizar pagamentos.');
-            }), 'Consultando pagamentos no banco...');
+                showPollPaymentsResult('Erro de rede ao sincronizar pagamentos. Se o período for longo, tente de novo: o Sicoob pode ainda estar gerando o arquivo.', 'danger');
+            }), 'Consultando liquidações no Sicoob...');
     });
 
     window.syncBankStatus = function (boletoId, btn) {

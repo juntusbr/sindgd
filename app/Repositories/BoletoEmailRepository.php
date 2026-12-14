@@ -199,6 +199,48 @@ final class BoletoEmailRepository
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    /** Prefixos de erro SMTP temporários que permitem nova tentativa manual. */
+    public const RETRYABLE_ERROR_PREFIXES = [
+        'O provedor SMTP recusou ou adiou',
+        'O servidor SMTP não respondeu dentro do tempo limite',
+        'Falha ao conectar ao servidor SMTP',
+    ];
+
+    /**
+     * Retorna o log de falha elegível para retry (falhou por erro temporário, há mais de 1h,
+     * sem envio posterior do mesmo boleto) ou null.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findRetryableFailure(int $tenantId, int $logId): ?array
+    {
+        $like = implode(' OR ', array_map(
+            static fn (int $i): string => "bel.error_message LIKE :p{$i}",
+            array_keys(self::RETRYABLE_ERROR_PREFIXES)
+        ));
+        $statement = Database::getInstance()->getConnection()->prepare(
+            "SELECT bel.id, bel.boleto_id, bel.recipient_name
+             FROM boleto_email_logs bel
+             WHERE bel.id = :id AND bel.tenant_id = :tenant_id
+               AND bel.status = 'failed'
+               AND ({$like})
+               AND bel.created_at <= DATE_SUB(NOW(), INTERVAL 1 HOUR)
+               AND NOT EXISTS (SELECT 1 FROM boleto_email_logs later
+                               WHERE later.tenant_id = bel.tenant_id AND later.boleto_id = bel.boleto_id
+                                 AND later.id > bel.id)
+             LIMIT 1"
+        );
+        $statement->bindValue(':id', $logId, PDO::PARAM_INT);
+        $statement->bindValue(':tenant_id', $tenantId, PDO::PARAM_INT);
+        foreach (self::RETRYABLE_ERROR_PREFIXES as $i => $prefix) {
+            $statement->bindValue(":p{$i}", $prefix . '%');
+        }
+        $statement->execute();
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+
+        return $row === false ? null : $row;
+    }
+
     /**
      * Histórico paginado de envios. Filtros vazios devolvem a página pedida, sem teto cego.
      *
@@ -242,7 +284,11 @@ final class BoletoEmailRepository
             "SELECT bel.id, bel.boleto_id, bel.recipient_email_masked, bel.recipient_name,
                     bel.subject, bel.status, bel.error_message, bel.message_id, bel.created_at,
                     boletos.protocol, companies.razao_social,
-                    accountants.name AS accountant_name
+                    accountants.name AS accountant_name,
+                    (bel.created_at <= DATE_SUB(NOW(), INTERVAL 1 HOUR)) AS retry_ready,
+                    EXISTS (SELECT 1 FROM boleto_email_logs later
+                            WHERE later.tenant_id = bel.tenant_id AND later.boleto_id = bel.boleto_id
+                              AND later.id > bel.id) AS has_later_log
              {$from}
              ORDER BY bel.created_at DESC, bel.id DESC
              LIMIT :limit OFFSET :offset"
@@ -293,6 +339,12 @@ final class BoletoEmailRepository
         if (in_array($status, ['sent', 'failed'], true)) {
             $where[] = 'bel.status = :status';
             $params['status'] = $status;
+            if ($status === 'failed') {
+                // Falha já resolvida por um envio posterior bem-sucedido do mesmo boleto não é pendência.
+                $where[] = "NOT EXISTS (SELECT 1 FROM boleto_email_logs resolved
+                    WHERE resolved.tenant_id = bel.tenant_id AND resolved.boleto_id = bel.boleto_id
+                      AND resolved.status = 'sent' AND resolved.id > bel.id)";
+            }
         }
 
         $dateFrom = (string) ($filters['date_from'] ?? '');

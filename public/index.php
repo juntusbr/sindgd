@@ -528,6 +528,7 @@ $router->get('/api/mailing/campaigns', [$mailingController, 'campaigns']);
 $router->get('/api/mailing/campaigns/preview', [$mailingController, 'campaignPreview']);
 $router->post('/api/mailing/campaigns', [$mailingController, 'campaignCreate']);
 $router->get('/api/mailing/queue', [$mailingController, 'queue']);
+$router->post('/api/mailing/queue/retry', [$mailingController, 'queueRetry']);
 $router->delete('/api/mailing/campaigns', static fn (): mixed => $mailingController->campaignCancel([]));
 $router->post('/api/mailing/email-templates/preview', [$mailingController, 'emailTemplatePreview']);
 $router->post('/api/mailing/process', [$mailingController, 'processEmailQueue']);
@@ -586,6 +587,8 @@ $router->get('/api/boletos/email/batch', [$boletoController, 'countEmailBatch'])
 $router->post('/api/boletos/email/batch', [$boletoController, 'sendEmailBatch']);
 $router->get('/api/boletos/email/history', [$boletoController, 'emailHistory']);
 $router->get('/api/boletos/email/history/', [$boletoController, 'emailHistory']);
+$router->post('/api/boletos/email/history/retry', [$boletoController, 'retryEmailHistory']);
+$router->post('/api/boletos/email/history/retry-all', [$boletoController, 'retryEmailHistoryAll']);
 $router->get('/api/boletos/form-data', [$boletoController, 'formData']);
 $router->get('/app/boletos/segunda-via', [$boletoController, 'secondCopyPrint']);
 $router->get('/boleto', [$boletoController, 'publicSecondCopy']);

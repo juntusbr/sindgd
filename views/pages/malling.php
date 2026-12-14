@@ -546,6 +546,7 @@ $mlAccountantPolicyLabel = match ($mlAccountantPolicy) {
                                 <th>Tentativas</th>
                                 <th>Enviado em</th>
                                 <th>Erro</th>
+                                <th></th>
                             </tr>
                         </thead>
                         <tbody id="campaignQueueBody"></tbody>
@@ -997,17 +998,54 @@ $mlAccountantPolicyLabel = match ($mlAccountantPolicy) {
         return `<span class="badge ${cls}">${label}</span>`;
     }
 
+    const RETRYABLE_ERROR_PREFIXES = [
+        'O provedor SMTP recusou ou adiou',
+        'O servidor SMTP não respondeu dentro do tempo limite',
+        'Falha ao conectar ao servidor SMTP',
+    ];
+
+    function queueRetryCell(row, campaignId) {
+        if (row.status !== 'failed' || !RETRYABLE_ERROR_PREFIXES.some((prefix) => String(row.last_error || '').startsWith(prefix))) return '';
+        const failedAt = new Date(String(row.updated_at || '').replace(' ', 'T'));
+        const releaseAt = new Date(failedAt.getTime() + 3600 * 1000);
+        if (isNaN(releaseAt.getTime()) || releaseAt > new Date()) {
+            const hhmm = isNaN(releaseAt.getTime()) ? '' : ` às ${releaseAt.toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'})}`;
+            return `<button type="button" class="btn btn-sm" disabled title="Disponível${hhmm}">Tentar de novo${hhmm ? ` (${hhmm.trim()})` : ''}</button>`;
+        }
+        return `<button type="button" class="btn btn-sm btn-primary" data-retry-campaign-id="${Number(campaignId)}" data-retry-queue-id="${Number(row.id)}">Tentar de novo</button>`;
+    }
+
+    function retryQueueItem(campaignId, queueId, button) {
+        if (button) button.disabled = true;
+        fetch(`/api/mailing/queue/retry/?campaign_id=${encodeURIComponent(campaignId)}&id=${encodeURIComponent(queueId)}`, {
+            method: 'POST',
+            headers: {'Accept': 'application/json'},
+        })
+            .then((response) => response.json())
+            .then((payload) => {
+                showToast(payload.message || 'Concluído.');
+                if (payload.success) {
+                    openCampaignQueue(campaignId, document.getElementById('campaignQueueTitle').textContent.replace(/^Fila — /, ''));
+                    loadCampaigns();
+                } else if (button) button.disabled = false;
+            })
+            .catch(() => {
+                if (button) button.disabled = false;
+                showToast('Nao foi possivel reenfileirar.');
+            });
+    }
+
     function openCampaignQueue(campaignId, campaignName) {
         if (!campaignQueueModal) return;
         document.getElementById('campaignQueueTitle').textContent = `Fila — ${campaignName}`;
         const body = document.getElementById('campaignQueueBody');
-        body.innerHTML = '<tr><td colspan="6" class="text-muted">Carregando...</td></tr>';
+        body.innerHTML = '<tr><td colspan="7" class="text-muted">Carregando...</td></tr>';
         campaignQueueModal.show();
         fetch(`/api/mailing/queue/?campaign_id=${encodeURIComponent(campaignId)}`, {headers: {'Accept': 'application/json'}})
             .then((response) => response.json())
             .then((payload) => {
                 if (!payload.success) {
-                    body.innerHTML = `<tr><td colspan="6" class="text-muted">${escapeHtml(payload.message || 'Nao foi possivel carregar a fila.')}</td></tr>`;
+                    body.innerHTML = `<tr><td colspan="7" class="text-muted">${escapeHtml(payload.message || 'Nao foi possivel carregar a fila.')}</td></tr>`;
                     return;
                 }
                 const rows = payload.data?.queue || [];
@@ -1019,14 +1057,15 @@ $mlAccountantPolicyLabel = match ($mlAccountantPolicy) {
                         <td>${escapeHtml(row.attempts)}</td>
                         <td>${row.sent_at ? dateLabel(String(row.sent_at).substring(0, 10)) : '-'}</td>
                         <td class="text-muted small">${escapeHtml(row.last_error || '')}</td>
+                        <td>${queueRetryCell(row, campaignId)}</td>
                     </tr>
-                `).join('') : '<tr><td colspan="6" class="text-muted">Nenhum item na fila.</td></tr>';
+                `).join('') : '<tr><td colspan="7" class="text-muted">Nenhum item na fila.</td></tr>';
                 const pager = window.SindGTablePager?.init(document.getElementById('campaignQueueTable'));
                 pager?.setPage(1);
                 pager?.refresh();
             })
             .catch(() => {
-                body.innerHTML = '<tr><td colspan="6" class="text-muted">Nao foi possivel carregar a fila.</td></tr>';
+                body.innerHTML = '<tr><td colspan="7" class="text-muted">Nao foi possivel carregar a fila.</td></tr>';
             });
     }
 
@@ -1151,7 +1190,7 @@ $mlAccountantPolicyLabel = match ($mlAccountantPolicy) {
                             ${['queued', 'processing'].includes(campaign.status) ? `<button class="btn btn-sm btn-outline-danger ms-1" type="button" data-cancel-campaign-id="${Number(campaign.id)}">Cancelar</button>` : ''}
                         </td>
                     </tr>
-                `).join('') : '<tr><td colspan="6" class="text-muted">Nenhuma campanha criada.</td></tr>';
+                `).join('') : '<tr><td colspan="7" class="text-muted">Nenhuma campanha criada.</td></tr>';
                 const pager = window.SindGTablePager?.init(document.getElementById('campaignsTable'));
                 pager?.setPage(1);
                 pager?.refresh();
@@ -1289,6 +1328,11 @@ $mlAccountantPolicyLabel = match ($mlAccountantPolicy) {
             })
             .catch(() => showToast('Nao foi possivel processar fila.')), 'Processando fila de e-mails...');
     }
+
+    document.getElementById('campaignQueueBody')?.addEventListener('click', (event) => {
+        const btn = event.target.closest('[data-retry-queue-id]');
+        if (btn && !btn.disabled) retryQueueItem(Number(btn.dataset.retryCampaignId), Number(btn.dataset.retryQueueId), btn);
+    });
 
     if (canEmailMalling && document.getElementById('emailTemplateModal')) {
         emailTemplateModal = new bootstrap.Modal(document.getElementById('emailTemplateModal'));

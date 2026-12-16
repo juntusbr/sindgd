@@ -493,7 +493,11 @@ final class BoletoController extends Controller
                         description: 'Tipo de contribuição ativo com tabela CCT cadastrada.'),
                     new OA\Property(property: 'exercise_year', type: 'integer', example: 2024),
                     new OA\Property(property: 'due_date', type: 'string', format: 'date', example: '2024-03-31',
-                        description: 'Vencimento desejado — ajustado automaticamente para dia útil.'),
+                        description: 'Vencimento desejado — ajustado automaticamente para dia útil. Na cobrança parcelada, é a data da primeira parcela.'),
+                    new OA\Property(property: 'installment_count', type: 'integer', example: 1, minimum: 1, maximum: 3,
+                        description: '1 à vista, 2 ou 3 parcelas de valor igual. Guias SITCS aceitam apenas 1.'),
+                    new OA\Property(property: 'due_dates', type: 'array', items: new OA\Items(type: 'string', format: 'date'),
+                        description: 'Uma data por parcela, distintas e em ordem crescente. Obrigatório quando installment_count é 2 ou 3.'),
                     new OA\Property(property: 'registration_mode', type: 'string', enum: ['api', 'cnab'], example: 'api',
                         description: 'API registra online e exige credenciais. CNAB gera boletos internos para remessa manual/contingência.'),
                     new OA\Property(property: 'company_ids', type: 'array', items: new OA\Items(type: 'integer'),
@@ -705,6 +709,12 @@ final class BoletoController extends Controller
             }
         }
 
+        $schedule = $this->resolveInstallmentSchedule($payload, $dueDate, $isSitcsGeneration);
+        if (isset($schedule['error'])) {
+            $this->respond(false, [], $schedule['error'], 422);
+            return;
+        }
+
         try {
             $localBatch = (new BoletoGenerationService())->generateLocalBatch(
                 $tenantId,
@@ -713,7 +723,8 @@ final class BoletoController extends Controller
                 $exerciseYear,
                 $dueDate,
                 $companies,
-                (int) ($user['id'] ?? 0) ?: null
+                (int) ($user['id'] ?? 0) ?: null,
+                $schedule['dates']
             );
             $batchId = (int) $localBatch['batch_id'];
             $generated = $localBatch['generated'];
@@ -771,6 +782,8 @@ final class BoletoController extends Controller
             'registration_mode' => $registrationMode,
             'requested_due_date' => $dueDate,
             'due_date' => $batchDueDate,
+            'installment_count' => count($schedule['dates']),
+            'due_dates' => $schedule['dates'],
             'total_boletos' => count($generated),
             'total_amount' => round($total, 2),
             'skipped' => $skipped,
@@ -7045,6 +7058,52 @@ final class BoletoController extends Controller
     private function validYear(int $year): bool
     {
         return $year >= 2000 && $year <= 2100;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array{dates: list<string>}|array{error: string}
+     */
+    private function resolveInstallmentSchedule(array $payload, string $dueDate, bool $sitcs): array
+    {
+        $count = (int) ($payload['installment_count'] ?? 1);
+        if ($count < 1 || $count > 3) {
+            return ['error' => 'O parcelamento aceita de 1 a 3 parcelas.'];
+        }
+
+        if ($sitcs && $count > 1) {
+            return ['error' => 'Guias SITCS não aceitam parcelamento. Gere à vista.'];
+        }
+
+        if ($count === 1) {
+            return ['dates' => [$dueDate]];
+        }
+
+        $rawDates = $payload['due_dates'] ?? null;
+        if (!is_array($rawDates) || count($rawDates) !== $count) {
+            return ['error' => 'Informe uma data para cada parcela.'];
+        }
+
+        $dates = [];
+        foreach ($rawDates as $rawDate) {
+            $date = trim((string) $rawDate);
+            if (!$this->validDate($date)) {
+                return ['error' => 'Informe datas válidas para todas as parcelas.'];
+            }
+            $dates[] = $date;
+        }
+
+        if ($dates[0] !== $dueDate) {
+            return ['error' => 'A primeira parcela deve usar o vencimento informado.'];
+        }
+
+        for ($index = 1; $index < count($dates); $index++) {
+            if ($dates[$index] <= $dates[$index - 1]) {
+                return ['error' => 'As datas das parcelas devem ser distintas e em ordem crescente.'];
+            }
+        }
+
+        return ['dates' => $dates];
     }
 
     private function validDate(string $date): bool

@@ -711,6 +711,23 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                             <input class="form-control" id="batch_due_date" type="date" required>
                             <div class="form-hint" id="batch_due_date_hint">Selecione tipo e exercício ou informe o vencimento.</div>
                         </div>
+                        <div class="col-md-3" id="batchInstallmentWrap">
+                            <label class="form-label" for="batch_installment_count">Parcelas</label>
+                            <select class="form-select" id="batch_installment_count">
+                                <option value="1">À vista</option>
+                                <option value="2">2x</option>
+                                <option value="3">3x</option>
+                            </select>
+                            <div class="form-hint">O valor da CCT é dividido em partes iguais. O centavo restante fica na última.</div>
+                        </div>
+                        <div class="col-md-3 d-none" id="batchDueDate2Wrap">
+                            <label class="form-label" for="batch_due_date_2">2ª parcela</label>
+                            <input class="form-control" id="batch_due_date_2" type="date">
+                        </div>
+                        <div class="col-md-3 d-none" id="batchDueDate3Wrap">
+                            <label class="form-label" for="batch_due_date_3">3ª parcela</label>
+                            <input class="form-control" id="batch_due_date_3" type="date">
+                        </div>
                         <div class="col-12">
                             <label class="form-label" for="batch_accountant_ids">Escritórios</label>
                             <div class="d-flex flex-wrap gap-2 mb-2">
@@ -1834,6 +1851,63 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         }
     }
 
+    function syncBatchInstallmentFields() {
+        const allow = document.getElementById('batchForm')?.dataset.allowInstallments === '1';
+        const count = allow ? Number(document.getElementById('batch_installment_count')?.value || 1) : 1;
+        document.getElementById('batchInstallmentWrap')?.classList.toggle('d-none', !allow);
+        document.getElementById('batchDueDate2Wrap')?.classList.toggle('d-none', !(allow && count >= 2));
+        document.getElementById('batchDueDate3Wrap')?.classList.toggle('d-none', !(allow && count >= 3));
+        const label = document.querySelector('label[for="batch_due_date"]');
+        if (label) {
+            label.textContent = allow && count > 1 ? '1ª parcela' : 'Vencimento';
+        }
+    }
+
+    function batchInstallmentSchedule(payload) {
+        if (document.getElementById('batchForm')?.dataset.allowInstallments !== '1') {
+            payload.installment_count = 1;
+            return payload;
+        }
+        const count = Number(document.getElementById('batch_installment_count')?.value || 1);
+        payload.installment_count = count;
+        if (count <= 1) {
+            return payload;
+        }
+        const dates = [
+            payload.due_date,
+            document.getElementById('batch_due_date_2')?.value || '',
+        ];
+        if (count === 3) {
+            dates.push(document.getElementById('batch_due_date_3')?.value || '');
+        }
+        if (dates.some((date) => !date)) {
+            showToast('Informe a data de cada parcela.');
+            return null;
+        }
+        for (let index = 1; index < dates.length; index++) {
+            if (dates[index] <= dates[index - 1]) {
+                showToast('As datas das parcelas devem ser distintas e em ordem crescente.');
+                return null;
+            }
+        }
+        payload.due_dates = dates;
+        return payload;
+    }
+
+    function splitInstallmentAmounts(total, count) {
+        const cents = Math.round(Number(total || 0) * 100);
+        const parts = Math.min(3, Math.max(1, Number(count || 1)));
+        const base = Math.floor(cents / parts);
+        const amounts = [];
+        let allocated = 0;
+        for (let index = 1; index < parts; index++) {
+            amounts.push(base / 100);
+            allocated += base;
+        }
+        amounts.push((cents - allocated) / 100);
+        return amounts;
+    }
+
     function documentInline(value, label = 'CNPJ') {
         return window.SindGCopy ? window.SindGCopy.inlineDocument(value, label) : escapeHtml(value || '-');
     }
@@ -1925,6 +1999,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             detailItem('Exercício', item.exercise_year),
             detailHtml('Status', statusBadge(item.status)),
             detailItem('Vencimento', dateLabel(item.due_date)),
+            Number(item.installment_count || 1) > 1 ? detailItem('Parcela', `${Number(item.installment_number || 1)}/${Number(item.installment_count)}`) : '',
             detailItem('Valor original', money(baseAmount)),
             detailItem('Multa + juros', charges > 0 ? `${money(charges)} (${Number(item.days_late || 0)} dias de atraso)` : '-'),
             detailItem('Total devido', money(totalDue)),
@@ -2150,7 +2225,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     ${Number(item.is_required_for_certificate) === 1 ? '<span class="badge bg-blue-lt">Certificado</span>' : ''}
                 </td>
                 <td class="boleto-col-fit d-none-until-1000">${escapeHtml(item.exercise_year)}</td>
-                <td class="boleto-col-fit">${dateLabel(item.due_date)}</td>
+                <td class="boleto-col-fit">${dateLabel(item.due_date)}${Number(item.installment_count || 1) > 1 ? `<div class="text-muted small">Parcela ${Number(item.installment_number || 1)}/${Number(item.installment_count)}</div>` : ''}</td>
                 <td class="boleto-col-valor">
                     <div class="fw-semibold">${money(totalDue)}</div>
                     ${chargesAmount > 0 ? `<div class="text-muted small">Base ${money(baseAmount)} + encargos ${money(chargesAmount)} (${Number(item.days_late || 0)} dias)</div>` : `<div class="text-muted small">Base ${money(baseAmount)}</div>`}
@@ -3567,6 +3642,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         resetBatchConfirm();
         batchDueDateUserEdited = false;
         delete form.dataset.forcedRegistrationMode;
+        form.dataset.allowInstallments = '1';
         const modeRow = document.getElementById('batchRegistrationModeRow');
         if (modeRow) modeRow.classList.remove('d-none');
         const modalTitle = document.querySelector('#batchModal .modal-title');
@@ -3597,6 +3673,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 multiple: true,
             });
         }
+        syncBatchInstallmentFields();
         batchModal.show();
     }
 
@@ -3613,6 +3690,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         resetBatchConfirm();
         batchDueDateUserEdited = false;
         form.dataset.forcedRegistrationMode = 'cnab';
+        form.dataset.allowInstallments = '0';
         const modeRow = document.getElementById('batchRegistrationModeRow');
         if (modeRow) modeRow.classList.add('d-none');
         const modalTitle = document.querySelector('#batchModal .modal-title');
@@ -3641,6 +3719,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 multiple: true,
             });
         }
+        syncBatchInstallmentFields();
         batchModal.show();
     }
 
@@ -3757,9 +3836,17 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const autoRemittanceHint = isGuia && canRemittanceBoletos
             ? '<div class="form-hint text-info mt-2">Ao confirmar, o sistema também criará a remessa SITCS dessas guias e abrirá o download do arquivo.</div>'
             : '';
-        const dueDateText = payload.due_date
-            ? new Date(payload.due_date + 'T12:00:00').toLocaleDateString('pt-BR')
+        const installmentCount = Math.min(3, Math.max(1, Number(payload.installment_count || 1)));
+        const installmentDates = installmentCount > 1 && Array.isArray(payload.due_dates)
+            ? payload.due_dates
+            : [payload.due_date].filter(Boolean);
+        const dueDateText = installmentDates.length
+            ? installmentDates.map((date) => new Date(date + 'T12:00:00').toLocaleDateString('pt-BR')).join(', ')
             : '-';
+        const boletoCount = count * installmentCount;
+        const installmentRow = installmentCount > 1
+            ? `<tr><th>Parcelas</th><td>${installmentCount}x — o valor da CCT é dividido em partes iguais</td></tr>`
+            : '';
         const accountantIds = Array.isArray(payload.accountant_ids) ? payload.accountant_ids : [];
         const cityIds = Array.isArray(payload.city_ids) ? payload.city_ids : [];
         const accountantRow = accountantIds.length > 0
@@ -3776,8 +3863,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             ? `<tr><th>E-mail</th><td>${escapeHtml(emailDeliveryLabel)}</td></tr>`
             : '';
         const today = new Date().toISOString().slice(0, 10);
-        const isPastDue = payload.due_date && payload.due_date < today;
-        const isWeekend = shiftDueDateToBusinessDay && payload.due_date && (() => { const d = new Date(payload.due_date + 'T12:00:00'); return d.getDay() === 0 || d.getDay() === 6; })();
+        const isPastDue = installmentDates.some((date) => date && date < today);
+        const isWeekend = shiftDueDateToBusinessDay && installmentDates.some((date) => {
+            const parsed = new Date(date + 'T12:00:00');
+            return parsed.getDay() === 0 || parsed.getDay() === 6;
+        });
         const scopeHints = [
             accountantIds.length ? 'nas carteiras selecionadas' : '',
             cityIds.length ? 'nas cidades selecionadas' : '',
@@ -3795,11 +3885,12 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 <tbody>
                     <tr><th class="w-40">Tipo</th><td>${escapeHtml(typeText)}</td></tr>
                     <tr><th>Exercício</th><td>${escapeHtml(String(payload.exercise_year))}</td></tr>
-                    <tr><th>Vencimento</th><td>${escapeHtml(dueDateText)}</td></tr>
+                    <tr><th>${installmentCount > 1 ? 'Vencimentos' : 'Vencimento'}</th><td>${escapeHtml(dueDateText)}</td></tr>
+                    ${installmentRow}
                     ${accountantRow}
                     ${cityRow}
                     ${emailRow}
-                    <tr><th>${generatedLabel}</th><td><strong>${escapeHtml(String(count))}</strong></td><td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary" id="btnBatchPreview">Ver</button></td></tr>
+                    <tr><th>${generatedLabel}</th><td><strong>${escapeHtml(String(boletoCount))}</strong>${installmentCount > 1 ? ` <span class="text-muted">(${escapeHtml(String(count))} contribuintes)</span>` : ''}</td><td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary" id="btnBatchPreview">Ver</button></td></tr>
                 </tbody>
             </table>${warnings}${autoRemittanceHint}`;
         confirmDiv.classList.remove('d-none');
@@ -3852,16 +3943,29 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             return r.company_size || '—';
         };
 
+        const previewInstallmentCount = Math.min(3, Math.max(1, Number(batchPendingPayload?.installment_count || 1)));
+        const previewDates = previewInstallmentCount > 1 && Array.isArray(batchPendingPayload?.due_dates)
+            ? batchPendingPayload.due_dates
+            : [effectiveDueDateStr];
         const renderGenerateRows = (rows) => rows.length === 0
             ? '<tr><td colspan="6" class="text-muted text-center">Nenhum contribuinte encontrado para este filtro.</td></tr>'
             : rows.map((r) => {
                 const porte = r.company_size || '—';
                 const rangeTitle = r.rate_range_start != null ? faixaLabel(r) : '';
+                const amounts = previewInstallmentCount > 1
+                    ? splitInstallmentAmounts(r.amount, previewInstallmentCount)
+                    : [r.amount];
+                const amountHtml = previewInstallmentCount > 1
+                    ? amounts.map((amount, index) => `<div>${escapeHtml(fmtBrl(amount))} <span class="text-muted">${index + 1}/${previewInstallmentCount}</span></div>`).join('')
+                    : escapeHtml(fmtBrl(r.amount));
+                const dateHtml = previewInstallmentCount > 1
+                    ? previewDates.map((date) => `<div>${escapeHtml(new Date(date + 'T12:00:00').toLocaleDateString('pt-BR'))}</div>`).join('')
+                    : dueDateLabel;
                 return `<tr>
                     <td class="small">${escapeHtml(r.razao_social || '—')}</td>
                     <td class="text-muted small" style="white-space:nowrap">${escapeHtml(r.cnpj || '—')}</td>
-                    <td class="small" style="white-space:nowrap">${escapeHtml(fmtBrl(r.amount))}</td>
-                    <td class="small" style="white-space:nowrap">${dueDateLabel}</td>
+                    <td class="small" style="white-space:nowrap">${amountHtml}</td>
+                    <td class="small" style="white-space:nowrap">${dateHtml}</td>
                     <td class="small"${rangeTitle ? ` title="${escapeHtml(rangeTitle)}" style="cursor:help"` : ''}>${escapeHtml(porte)}</td>
                     <td class="small">${escapeHtml(r.accountant_name || '—')}</td>
                   </tr>`;
@@ -4388,6 +4492,10 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         };
         if (emailDelivery === 'with_email' || emailDelivery === 'without_email') {
             payload.email_delivery = emailDelivery;
+        }
+        const scheduledPayload = batchInstallmentSchedule(payload);
+        if (!scheduledPayload) {
+            return;
         }
 
         if (payload.company_ids.length > 0) {
@@ -6406,6 +6514,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             batchDueDateUserEdited = false;
             refreshBatchDueDatePrefill(true);
         });
+        document.getElementById('batch_installment_count')?.addEventListener('change', syncBatchInstallmentFields);
         document.getElementById('batch_due_date')?.addEventListener('input', () => {
             batchDueDateUserEdited = true;
         });

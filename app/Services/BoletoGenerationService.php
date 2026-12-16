@@ -15,6 +15,7 @@ final class BoletoGenerationService
     /**
      * @param array<string, mixed> $type
      * @param array<int, array<string, mixed>> $companies
+     * @param list<string> $installmentDueDates Datas pedidas, em ordem. Vazio usa só $dueDate (à vista).
      * @return array{
      *     batch_id:int,
      *     generated:array<int, array<string, mixed>>,
@@ -30,11 +31,14 @@ final class BoletoGenerationService
         int $exerciseYear,
         string $dueDate,
         array $companies,
-        ?int $createdBy
+        ?int $createdBy,
+        array $installmentDueDates = []
     ): array {
+        $requestedDates = $this->requestedDueDates($dueDate, $installmentDueDates);
+        $installmentCount = count($requestedDates);
         $calendar = new CalendarService();
         $batchCityId = $this->singleCityId($companies);
-        $batchDueDate = $this->effectiveDueDate($calendar, $dueDate, $batchCityId, $tenantId);
+        $batchDueDate = $this->effectiveDueDate($calendar, $requestedDates[0], $batchCityId, $tenantId);
         $pdo = Database::getInstance()->getConnection();
         $pdo->beginTransaction();
         $generated = [];
@@ -56,12 +60,6 @@ final class BoletoGenerationService
             $repository = new BoletoGenerationRepository();
 
             foreach ($companies as $company) {
-                $companyDueDate = $this->effectiveDueDate(
-                    $calendar,
-                    $dueDate,
-                    isset($company['city_id']) ? (int) $company['city_id'] : null,
-                    $tenantId
-                );
                 $result = $calculator->calculate((int) $company['id'], $contributionTypeId, $exerciseYear, $pdo, $tenantId);
 
                 if ($result === null) {
@@ -87,39 +85,50 @@ final class BoletoGenerationService
 
                 $repository->purgeUnregisteredCancelledBoletos($tenantId, (int) $company['id'], $contributionTypeId, $exerciseYear, (int) $rate['id'], (int) $type['bank_account_id']);
 
-                $protocol = $this->newProtocol($tenantId, $exerciseYear);
-                $insert->execute([
-                    'tenant_id' => $tenantId,
-                    'billing_batch_id' => $batchId,
-                    'company_id' => (int) $company['id'],
-                    'contribution_type_id' => $contributionTypeId,
-                    'contribution_rate_id' => (int) $rate['id'],
-                    'bank_account_id' => (int) $type['bank_account_id'],
-                    'exercise_year' => $exerciseYear,
-                    'protocol' => $protocol,
-                    'due_date' => $companyDueDate,
-                    'amount_original' => $amount,
-                    'total_due_amount' => $amount,
-                ]);
+                $amounts = self::splitInstallmentAmounts($amount, $installmentCount);
+                $cityId = isset($company['city_id']) ? (int) $company['city_id'] : null;
+                foreach ($requestedDates as $index => $requestedDate) {
+                    $companyDueDate = $this->effectiveDueDate($calendar, $requestedDate, $cityId, $tenantId);
+                    $installmentAmount = $amounts[$index];
+                    $installmentNumber = $index + 1;
+                    $protocol = $this->newProtocol($tenantId, $exerciseYear);
+                    $insert->execute([
+                        'tenant_id' => $tenantId,
+                        'billing_batch_id' => $batchId,
+                        'company_id' => (int) $company['id'],
+                        'contribution_type_id' => $contributionTypeId,
+                        'contribution_rate_id' => (int) $rate['id'],
+                        'bank_account_id' => (int) $type['bank_account_id'],
+                        'exercise_year' => $exerciseYear,
+                        'installment_number' => $installmentNumber,
+                        'installment_count' => $installmentCount,
+                        'protocol' => $protocol,
+                        'due_date' => $companyDueDate,
+                        'amount_original' => $installmentAmount,
+                        'total_due_amount' => $installmentAmount,
+                    ]);
 
-                $boletoId = (int) $pdo->lastInsertId();
-                $generated[] = [
-                    'id' => $boletoId,
-                    'company_id' => (int) $company['id'],
-                    'protocol' => $protocol,
-                    'amount_original' => $amount,
-                    'due_date' => $companyDueDate,
-                    'razao_social' => (string) ($company['razao_social'] ?? ''),
-                    'cnpj' => (string) ($company['cnpj'] ?? ''),
-                    'address' => (string) ($company['address'] ?? ''),
-                    'number' => (string) ($company['number'] ?? ''),
-                    'district' => (string) ($company['district'] ?? ''),
-                    'zip_code' => (string) ($company['zip_code'] ?? ''),
-                    'city_name' => (string) ($company['city_name'] ?? ''),
-                    'city_uf' => (string) ($company['city_uf'] ?? ''),
-                    'email_1' => (string) ($company['email_1'] ?? ''),
-                ];
-                $total += $amount;
+                    $boletoId = (int) $pdo->lastInsertId();
+                    $generated[] = [
+                        'id' => $boletoId,
+                        'company_id' => (int) $company['id'],
+                        'protocol' => $protocol,
+                        'amount_original' => $installmentAmount,
+                        'due_date' => $companyDueDate,
+                        'installment_number' => $installmentNumber,
+                        'installment_count' => $installmentCount,
+                        'razao_social' => (string) ($company['razao_social'] ?? ''),
+                        'cnpj' => (string) ($company['cnpj'] ?? ''),
+                        'address' => (string) ($company['address'] ?? ''),
+                        'number' => (string) ($company['number'] ?? ''),
+                        'district' => (string) ($company['district'] ?? ''),
+                        'zip_code' => (string) ($company['zip_code'] ?? ''),
+                        'city_name' => (string) ($company['city_name'] ?? ''),
+                        'city_uf' => (string) ($company['city_uf'] ?? ''),
+                        'email_1' => (string) ($company['email_1'] ?? ''),
+                    ];
+                    $total += $installmentAmount;
+                }
             }
 
             if ($generated === []) {
@@ -179,12 +188,14 @@ final class BoletoGenerationService
         return $pdo->prepare(
             'INSERT INTO boletos
                 (tenant_id, billing_batch_id, company_id, contribution_type_id,
-                 contribution_rate_id, bank_account_id, exercise_year, protocol,
+                 contribution_rate_id, bank_account_id, exercise_year,
+                 installment_number, installment_count, protocol,
                  due_date, amount_original, fine_amount, interest_amount, total_due_amount,
                  days_late, status)
              VALUES
                 (:tenant_id, :billing_batch_id, :company_id, :contribution_type_id,
-                 :contribution_rate_id, :bank_account_id, :exercise_year, :protocol,
+                 :contribution_rate_id, :bank_account_id, :exercise_year,
+                 :installment_number, :installment_count, :protocol,
                  :due_date, :amount_original, 0.00, 0.00, :total_due_amount, 0, "open")'
         );
     }
@@ -201,6 +212,48 @@ final class BoletoGenerationService
             'id' => $batchId,
             'tenant_id' => $tenantId,
         ]);
+    }
+
+    /**
+     * Divide o valor da CCT em partes iguais. O centavo restante fica na última parcela.
+     *
+     * @return list<float>
+     */
+    public static function splitInstallmentAmounts(float $total, int $count): array
+    {
+        $count = max(1, min(3, $count));
+        $cents = (int) round($total * 100);
+        $base = intdiv($cents, $count);
+        $amounts = [];
+        $allocated = 0;
+        for ($index = 1; $index < $count; $index++) {
+            $amounts[] = round($base / 100, 2);
+            $allocated += $base;
+        }
+        $amounts[] = round(($cents - $allocated) / 100, 2);
+
+        return $amounts;
+    }
+
+    /**
+     * @param list<string> $installmentDueDates
+     * @return list<string>
+     */
+    private function requestedDueDates(string $dueDate, array $installmentDueDates): array
+    {
+        $dates = [];
+        foreach ($installmentDueDates as $date) {
+            $date = trim((string) $date);
+            if ($date !== '') {
+                $dates[] = $date;
+            }
+        }
+
+        if ($dates === []) {
+            return [$dueDate];
+        }
+
+        return array_slice($dates, 0, 3);
     }
 
     private function effectiveDueDate(CalendarService $calendar, string $date, ?int $cityId, int $tenantId): string

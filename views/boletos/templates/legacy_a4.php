@@ -41,6 +41,9 @@ $documentDate = $this->datePt(substr((string) ($boleto['created_at'] ?? ''), 0, 
 $processingDate = $this->datePt(date('Y-m-d'));
 $amount = $this->moneyPt((float) ($boleto['amount_original'] ?? 0));
 $amountPlain = str_replace('R$ ', '', $amount);
+$installmentCount = (int) ($boleto['installment_count'] ?? 1);
+$installmentNumber = (int) ($boleto['installment_number'] ?? 1);
+$installmentLabel = $installmentCount > 1 ? 'Parcela ' . $installmentNumber . '/' . $installmentCount : '';
 $pixCopyPaste = $boleto['pix_copy_paste'] ?? '';
 $pixQrCode = $boleto['pix_qr_code'] ?? '';
 $pixText = trim(is_scalar($pixCopyPaste) ? (string) $pixCopyPaste : '');
@@ -298,7 +301,7 @@ if ($pixImageSrc === '' && $pixText !== '' && class_exists(\BaconQrCode\Writer::
                 </div>
                 <div class="cell receipt-sacado"><span class="label">Sacado</span><span class="value value-left"><?= $this->e((string) $boleto['razao_social']) ?></span></div>
                 <div class="cell receipt-nosso"><span class="label">Nosso Número</span><span class="value"><?= $this->e($nossoNumero) ?></span></div>
-                <div class="cell receipt-vencimento"><span class="label">Vencimento</span><span class="value"><?= $this->datePt((string) $boleto['due_date']) ?></span></div>
+                <div class="cell receipt-vencimento"><span class="label">Vencimento</span><span class="value"><?= $this->datePt((string) $boleto['due_date']) ?><?= $installmentLabel !== '' ? ' · ' . $this->e($installmentLabel) : '' ?></span></div>
                 <div class="cell receipt-documento"><span class="label">Número do Documento</span><span class="value"><?= $this->e($documentNumber) ?></span></div>
                 <div class="cell receipt-especie"><span class="label">Espécie</span><span class="value">RC</span></div>
                 <div class="cell receipt-valor"><span class="label">(=) Valor do Documento</span><span class="value"><?= $this->e($amountPlain) ?></span></div>
@@ -330,7 +333,7 @@ if ($pixImageSrc === '' && $pixText !== '' && class_exists(\BaconQrCode\Writer::
             </div>
             <div class="comp-grid">
                 <div class="cell comp-local"><span class="label">Local de Pagamento</span><span class="value">PAGÁVEL EM QUALQUER BANCO ATÉ O VENCIMENTO</span></div>
-                <div class="cell comp-vencimento right-none"><span class="label">Vencimento</span><span class="value strong"><?= $this->datePt((string) $boleto['due_date']) ?></span></div>
+                <div class="cell comp-vencimento right-none"><span class="label">Vencimento</span><span class="value strong"><?= $this->datePt((string) $boleto['due_date']) ?><?= $installmentLabel !== '' ? ' · ' . $this->e($installmentLabel) : '' ?></span></div>
                 <div class="cell comp-cedente"><span class="label">Cedente</span><span class="value value-left"><?= $this->e(mb_strtoupper($tenantName)) ?></span></div>
                 <div class="cell comp-cnpj"><span class="label">C.N.P.J.</span><span class="value"><?= $this->e($tenantDocument) ?></span></div>
                 <div class="cell comp-agency right-none"><span class="label">Agência/Código Cedente</span><span class="value"><?= $this->e($beneficiaryCode) ?></span></div>
@@ -351,6 +354,7 @@ if ($pixImageSrc === '' && $pixText !== '' && class_exists(\BaconQrCode\Writer::
                     <span class="exercise">Exercício de <?= $this->e((string) $boleto['exercise_year']) ?></span>
                     <div class="body">
                         <div><?= $this->e($title) ?></div>
+                        <?php if ($installmentLabel !== ''): ?><div class="strong"><?= $this->e($installmentLabel) ?></div><?php endif; ?>
                         <?php foreach (['instruction_1', 'instruction_2', 'instruction_3', 'instruction_4'] as $field): ?>
                             <?php if (trim((string) ($boleto[$field] ?? '')) !== ''): ?><div><?= $this->e((string) $boleto[$field]) ?></div><?php endif; ?>
                         <?php endforeach; ?>

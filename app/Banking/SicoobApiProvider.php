@@ -906,7 +906,7 @@ final class SicoobApiProvider implements BankingProvider
             'valor' => round((float) ($boleto['amount_original'] ?? 0), 2),
             'dataVencimento' => $dueDate,
             'tipoDesconto' => 0,
-            'numeroParcela' => 1,
+            'numeroParcela' => max(1, min(99, (int) ($boleto['installment_number'] ?? 1))),
             'aceite' => false,
             'pagador' => [
                 'numeroCpfCnpj' => $cnpj,

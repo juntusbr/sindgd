@@ -25,7 +25,8 @@ final class BoletoListRepository
 
         $sql = 'SELECT boletos.id, boletos.protocol, boletos.nosso_numero,
                     boletos.contribution_type_id, boletos.exercise_year,
-                    boletos.due_date, boletos.amount_original, boletos.amount_paid,
+                    boletos.due_date, boletos.installment_number, boletos.installment_count,
+                    boletos.amount_original, boletos.amount_paid,
                     boletos.sitcs_net_credit_amount, boletos.sitcs_distribution_amount,
                     boletos.bank_fee, boletos.bank_fee_breakdown,
                     boletos.fine_amount, boletos.interest_amount, boletos.total_due_amount,

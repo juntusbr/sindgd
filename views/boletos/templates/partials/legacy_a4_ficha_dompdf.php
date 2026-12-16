@@ -54,7 +54,7 @@ $valL = 'display:block;font-size:9px;line-height:1.05;text-align:left';
         </td>
     </tr>
     <tr>
-        <td style="<?= $cell ?>"><span style="<?= $label ?>">Vencimento</span><span style="<?= $val ?>"><?= $this->datePt((string) $boleto['due_date']) ?></span></td>
+        <td style="<?= $cell ?>"><span style="<?= $label ?>">Vencimento</span><span style="<?= $val ?>"><?= $this->datePt((string) $boleto['due_date']) ?><?= $installmentLabel !== '' ? ' · ' . $this->e($installmentLabel) : '' ?></span></td>
         <td style="<?= $cell ?>"><span style="<?= $label ?>">Número do Documento</span><span style="<?= $val ?>"><?= $this->e($documentNumber) ?></span></td>
         <td style="<?= $cell ?>"><span style="<?= $label ?>">Espécie</span><span style="<?= $val ?>">RC</span></td>
         <td style="<?= $cell ?>"><span style="<?= $label ?>">Valor</span><span style="<?= $val ?>"><?= $this->e($amountPlain) ?></span></td>
@@ -88,7 +88,7 @@ $valL = 'display:block;font-size:9px;line-height:1.05;text-align:left';
 <table style="<?= $tbl ?>">
     <tr>
         <td style="<?= $cell ?>" colspan="5"><span style="<?= $label ?>">Local de Pagamento</span><span style="<?= $val ?>;text-align:left">PAGÁVEL EM QUALQUER BANCO ATÉ O VENCIMENTO</span></td>
-        <td style="<?= $cell ?>;width:22%"><span style="<?= $label ?>">Vencimento</span><span style="<?= $val ?>;font-weight:800"><?= $this->datePt((string) $boleto['due_date']) ?></span></td>
+        <td style="<?= $cell ?>;width:22%"><span style="<?= $label ?>">Vencimento</span><span style="<?= $val ?>;font-weight:800"><?= $this->datePt((string) $boleto['due_date']) ?><?= $installmentLabel !== '' ? ' · ' . $this->e($installmentLabel) : '' ?></span></td>
     </tr>
     <tr>
         <td style="<?= $cell ?>" colspan="4"><span style="<?= $label ?>">Cedente</span><span style="<?= $valL ?>"><?= $this->e(mb_strtoupper($tenantName)) ?></span></td>
@@ -117,6 +117,7 @@ $valL = 'display:block;font-size:9px;line-height:1.05;text-align:left';
             <span style="float:right;font-weight:800;font-size:9px">Exercício de <?= $this->e((string) $boleto['exercise_year']) ?></span>
             <div style="font-size:9px;line-height:1.15;margin-top:4px">
                 <div><?= $this->e($title) ?></div>
+                <?php if ($installmentLabel !== ''): ?><div style="font-weight:800"><?= $this->e($installmentLabel) ?></div><?php endif; ?>
                 <?php foreach (['instruction_1', 'instruction_2', 'instruction_3', 'instruction_4'] as $field): ?>
                     <?php if (trim((string) ($boleto[$field] ?? '')) !== ''): ?><div><?= $this->e((string) $boleto[$field]) ?></div><?php endif; ?>
                 <?php endforeach; ?>

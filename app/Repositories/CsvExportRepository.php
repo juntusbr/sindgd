@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories;
 
 use App\Core\Database;
+use App\Support\ContributionAliquot;
 use InvalidArgumentException;
 use PDO;
 
@@ -446,7 +447,7 @@ final class CsvExportRepository
                 $row['size_acronym'],
                 $row['range_start'],
                 $row['range_end'],
-                $row['aliquot'],
+                ContributionAliquot::fractionToPercentPoints((float) $row['aliquot']),
                 $row['add_amount'],
                 $row['min_amount'],
                 $row['max_amount'],

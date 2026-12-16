@@ -1969,7 +1969,11 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (item.rate_aliquot === null || item.rate_aliquot === undefined || item.rate_aliquot === '') {
             return '-';
         }
-        return String(item.rate_aliquot);
+        const pct = Number(item.rate_aliquot) * 100;
+        if (!Number.isFinite(pct) || pct === 0) {
+            return '-';
+        }
+        return pct.toLocaleString('pt-BR', { maximumFractionDigits: 6 }) + '%';
     }
 
     function openBoletoDetails(item) {

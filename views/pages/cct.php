@@ -93,7 +93,7 @@ $canManage = in_array('tenant.cct.create', is_array($permissions) ? $permissions
                         <th class="d-none-until-1200">Dt. Decisão</th>
                         <th class="d-none-until-1300">Vencimento CCT</th>
                         <th>Faixa / Porte</th>
-                        <th class="d-none-until-900">Alíquota</th>
+                        <th class="d-none-until-900">Alíquota (%)</th>
                         <th>Valor / Parcela</th>
                         <th class="d-none-until-1000">Mínimo</th>
                         <th class="d-none-until-1100">Máximo</th>
@@ -158,8 +158,9 @@ $canManage = in_array('tenant.cct.create', is_array($permissions) ? $permissions
                             <input class="form-control" id="range_end" name="range_end" type="number" step="0.01" min="0">
                         </div>
                         <div class="col-md-3 rate-progressive-field">
-                            <label class="form-label" for="aliquot">Alíquota</label>
-                            <input class="form-control" id="aliquot" name="aliquot" type="number" step="0.000001" min="0">
+                            <label class="form-label" for="aliquot">Alíquota (%)</label>
+                            <input class="form-control" id="aliquot" name="aliquot" type="number" step="0.000001" min="0" aria-describedby="aliquotPreview">
+                            <div class="form-hint" id="aliquotPreview" aria-live="polite"></div>
                         </div>
                         <div class="col-md-3 rate-progressive-field">
                             <label class="form-label" for="min_amount">Mínimo</label>
@@ -278,6 +279,71 @@ $canManage = in_array('tenant.cct.create', is_array($permissions) ? $permissions
         return new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'}).format(Number(value));
     }
 
+    /** Pontos percentuais do formulário (0.20 = 0,20%). */
+    function parseAliquotPercentPoints(raw) {
+        if (raw === null || raw === undefined || raw === '') {
+            return null;
+        }
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+    }
+
+    function formatAliquotPercentPoints(raw) {
+        const n = parseAliquotPercentPoints(raw);
+        if (n === null) {
+            return null;
+        }
+        return n.toLocaleString('pt-BR', {maximumFractionDigits: 6}) + '%';
+    }
+
+    function aliquotDisplayLabel(raw) {
+        const n = parseAliquotPercentPoints(raw);
+        if (n === null || n === 0) {
+            return '—';
+        }
+        return formatAliquotPercentPoints(n);
+    }
+
+    function syncAliquotPreview() {
+        const el = document.getElementById('aliquotPreview');
+        const input = document.getElementById('aliquot');
+        if (!el || !input) {
+            return;
+        }
+
+        if (selectedTypeStrategy() === 'fixed_by_size') {
+            el.textContent = '';
+            el.className = 'form-hint';
+            return;
+        }
+
+        const n = parseAliquotPercentPoints(input.value);
+        if (n === null) {
+            el.textContent = 'Informe como na tabela (ex.: 0,20 para aplicar 0,20% sobre o capital social).';
+            el.className = 'form-hint text-muted';
+            return;
+        }
+
+        if (n === 0) {
+            el.textContent = 'Sem percentual sobre o capital — entram parcela e limites mín./máx.';
+            el.className = 'form-hint text-muted';
+            return;
+        }
+
+        const pct = formatAliquotPercentPoints(n);
+        const sampleCapital = 100000;
+        const samplePortion = sampleCapital * (n / 100);
+        let html = `Será aplicado <strong>${escapeHtml(pct)}</strong> sobre o capital social (+ parcela). `
+            + `<span class="text-muted">Ex.: capital ${money(sampleCapital)} → ${money(samplePortion)} só do percentual.</span>`;
+
+        el.className = 'form-hint';
+        if (n >= 1) {
+            html += ' <span class="text-warning d-block mt-1">Alíquota alta — confira a tabela da convenção. '
+                + 'Valores como <strong>0,20</strong> significam <strong>0,20%</strong> (não digite <strong>20</strong> nesse caso).</span>';
+        }
+        el.innerHTML = html;
+    }
+
     function dateLabel(value) {
         if (!value) {
             return '—';
@@ -323,7 +389,7 @@ $canManage = in_array('tenant.cct.create', is_array($permissions) ? $permissions
             detailItem('Estratégia de cálculo', isFixed ? 'Fixo por porte' : 'Progressivo por capital social'),
             detailItem('Faixa / Porte', faixaOuPorte),
             detailItem('Descrição impressa', item.row_description),
-            detailItem('Alíquota', isFixed ? '—' : item.aliquot),
+            detailItem('Alíquota', isFixed ? '—' : aliquotDisplayLabel(item.aliquot)),
             detailItem('Valor / Parcela adicional', money(item.add_amount)),
             detailItem('Valor mínimo', isFixed ? '—' : money(item.min_amount)),
             detailItem('Valor máximo', isFixed ? '—' : (item.max_amount !== null ? money(item.max_amount) : 'Sem limite')),
@@ -421,7 +487,7 @@ $canManage = in_array('tenant.cct.create', is_array($permissions) ? $permissions
             const faixaOuPorte = isFixed
                 ? sizeLabelById(item.company_size_id)
                 : `${money(item.range_start)} — ${item.range_end !== null ? money(item.range_end) : 'Sem teto'}`;
-            const aliquotaCell = isFixed ? '—' : escapeHtml(item.aliquot);
+            const aliquotaCell = isFixed ? '—' : escapeHtml(aliquotDisplayLabel(item.aliquot));
             const minimoCell = isFixed ? '—' : money(item.min_amount);
             const maximoCell = isFixed ? '—' : (item.max_amount !== null ? money(item.max_amount) : 'Sem limite');
             const detailsButton = window.SindGAction
@@ -723,6 +789,7 @@ $canManage = in_array('tenant.cct.create', is_array($permissions) ? $permissions
             document.getElementById('aliquot').setAttribute('required', '');
             document.getElementById('min_amount').setAttribute('required', '');
         }
+        syncAliquotPreview();
         const sizeSelect = document.getElementById('company_size_id');
         if (isFixed) {
             sizeSelect.setAttribute('required', '');
@@ -972,6 +1039,7 @@ $canManage = in_array('tenant.cct.create', is_array($permissions) ? $permissions
         }
 
         setRateKeyLocked(editing);
+        syncAliquotPreview();
         rateModal.show();
     }
 
@@ -998,6 +1066,8 @@ $canManage = in_array('tenant.cct.create', is_array($permissions) ? $permissions
         rateDescriptionModal = new bootstrap.Modal(document.getElementById('rateDescriptionModal'));
 
         document.getElementById('contribution_type_id').addEventListener('change', toggleRateFields);
+        document.getElementById('aliquot').addEventListener('input', syncAliquotPreview);
+        document.getElementById('aliquot').addEventListener('change', syncAliquotPreview);
 
         document.getElementById('newRateButton').addEventListener('click', () => openRateModal());
 

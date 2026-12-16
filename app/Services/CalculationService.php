@@ -131,6 +131,7 @@ final class CalculationService
             return null;
         }
 
+        // aliquot is a decimal fraction in DB (0.002 = 0,20%); see ContributionAliquot.
         $amount = ($capitalSocial * (float) $rate['aliquot']) + (float) $rate['add_amount'];
         $amount = max($amount, (float) $rate['min_amount']);
 

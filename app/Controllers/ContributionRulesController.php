@@ -8,6 +8,7 @@ use App\Core\Database;
 use App\Core\Logger;
 use App\Security\Permissions;
 use App\Services\ContributionRateOverlapService;
+use App\Support\ContributionAliquot;
 use OpenApi\Attributes as OA;
 use PDO;
 use PDOException;
@@ -635,6 +636,7 @@ final class ContributionRulesController extends Controller
         $rows = array_map(static function (array $row): array {
             $row['boletos_count'] = (int) $row['boletos_count'];
             $row['in_use'] = $row['boletos_count'] > 0;
+            $row['aliquot'] = ContributionAliquot::fractionToPercentPoints((float) ($row['aliquot'] ?? 0));
 
             return $row;
         }, $statement->fetchAll(PDO::FETCH_ASSOC));
@@ -1226,7 +1228,7 @@ final class ContributionRulesController extends Controller
                 'company_size_label' => trim((string) (($row['company_size_acronym'] ?? '') . ' - ' . ($row['company_size_name'] ?? '')), ' -'),
                 'range_start' => (float) $row['range_start'],
                 'range_end' => $row['range_end'] === null ? null : (float) $row['range_end'],
-                'aliquot' => (float) $row['aliquot'],
+                'aliquot' => ContributionAliquot::fractionToPercentPoints((float) $row['aliquot']),
                 'add_amount' => (float) $row['add_amount'],
                 'min_amount' => (float) $row['min_amount'],
                 'max_amount' => $row['max_amount'] === null ? null : (float) $row['max_amount'],
@@ -1456,7 +1458,7 @@ final class ContributionRulesController extends Controller
             'exercise_year' => (int) ($payload['exercise_year'] ?? date('Y')),
             'range_start' => $this->decimalValue($payload['range_start'] ?? 0),
             'range_end' => ($rangeEnd === '' || $rangeEnd === null) ? null : $this->decimalValue($rangeEnd),
-            'aliquot' => $this->decimalValue($payload['aliquot'] ?? 0),
+            'aliquot' => ContributionAliquot::percentPointsToFraction($this->decimalValue($payload['aliquot'] ?? 0)),
             'add_amount' => $this->decimalValue($payload['add_amount'] ?? 0),
             'min_amount' => $this->decimalValue($payload['min_amount'] ?? 0),
             'max_amount' => ($maxAmount === '' || $maxAmount === null) ? null : $this->decimalValue($maxAmount),

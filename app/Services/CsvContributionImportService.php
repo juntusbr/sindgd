@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Core\Database;
 use App\Support\Cnpj;
+use App\Support\ContributionAliquot;
 use InvalidArgumentException;
 use PDO;
 
@@ -251,7 +252,9 @@ final class CsvContributionImportService
                     'version' => $version,
                     'range_start' => $rangeStart,
                     'range_end' => $rangeEnd,
-                    'aliquot' => $this->decimalOrNull($row['aliquot'] ?? '') ?? 0,
+                    'aliquot' => ContributionAliquot::percentPointsToFraction(
+                        $this->decimalOrNull($row['aliquot'] ?? '') ?? 0.0
+                    ),
                     'add_amount' => $this->decimalOrNull($row['add_amount'] ?? '') ?? 0,
                     'min_amount' => $this->decimalOrNull($row['min_amount'] ?? '') ?? 0,
                     'max_amount' => $this->decimalOrNull($row['max_amount'] ?? ''),

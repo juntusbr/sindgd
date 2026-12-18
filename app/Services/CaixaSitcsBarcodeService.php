@@ -11,7 +11,8 @@ final class CaixaSitcsBarcodeService
     /**
      * Calcula código de barras (44 dígitos) e linha digitável para guias SITCS (SIGCB Caixa).
      *
-     * Spec: ESP_COD_BARRAS_SIGCB_COBRANCA_CAIXA.pdf (Anexos I-VI).
+     * Spec: SIGCB — ESP_COD_BARRAS_SIGCB_COBRANCA_CAIXA.pdf (repo) e layout GRCSU Caixa
+     * (docs/docCAIXA_webservice/layout-grcsu.pdf; espelho público layout-grcsu.pdf).
      *
      * @return array{codigo_barras: string, linha_digitavel: string}
      */
@@ -56,6 +57,99 @@ final class CaixaSitcsBarcodeService
         return [
             'codigo_barras'   => $barcode,
             'linha_digitavel' => $this->linhaDigitavel($barcode),
+        ];
+    }
+
+    /**
+     * Busca nosso números de homologação cujo DV geral do código de barras (posição 5) cobre 1–9 (SIGCB).
+     *
+     * @return array{
+     *     samples: list<array{dv_geral: string, nosso_numero: string, codigo_barras: string, linha_digitavel: string}>,
+     *     scanned: int,
+     *     start_nosso_numero: string
+     * }
+     */
+    public function findHomologationSamplesForDvGerais(
+        string $agreementCode,
+        string $dueDate,
+        float $amount,
+        string $startNossoNumero = '1',
+        int $maxScan = 500000,
+    ): array {
+        $agreementCode = preg_replace('/\D/', '', $agreementCode) ?? '';
+        if (strlen($agreementCode) !== 7 || $dueDate === '' || $amount <= 0.0 || $maxScan < 1) {
+            throw new \InvalidArgumentException('Convênio, vencimento e valor são obrigatórios para montar amostras de homologação.');
+        }
+
+        $startDigits = preg_replace('/\D/', '', $startNossoNumero) ?? '';
+        if ($startDigits === '') {
+            $startDigits = '1';
+        }
+        if (strlen($startDigits) > 15) {
+            throw new \InvalidArgumentException('Nosso número inicial deve ter até 15 dígitos.');
+        }
+
+        $startInt = (int) $startDigits;
+        /** @var array<string, array{dv_geral: string, nosso_numero: string, codigo_barras: string, linha_digitavel: string}> $byDv */
+        $byDv = [];
+        $scanned = 0;
+
+        for ($offset = 0; $offset < $maxScan && count($byDv) < 9; $offset++) {
+            $candidateInt = $startInt + $offset;
+            if ($candidateInt > 999999999999999) {
+                break;
+            }
+            $scanned++;
+            $candidate = (string) $candidateInt;
+            $identifier15 = str_pad($candidate, 15, '0', STR_PAD_LEFT);
+            $calculated = $this->calculate($agreementCode, $identifier15, $dueDate, $amount);
+            if ($calculated['codigo_barras'] === '') {
+                continue;
+            }
+            $dv = $calculated['codigo_barras'][4];
+            if ($dv === '0' || isset($byDv[$dv])) {
+                continue;
+            }
+            $display = ltrim($identifier15, '0');
+            if ($display === '') {
+                $display = '0';
+            }
+            $byDv[$dv] = [
+                'dv_geral' => $dv,
+                'nosso_numero' => $display,
+                'codigo_barras' => $calculated['codigo_barras'],
+                'linha_digitavel' => $calculated['linha_digitavel'],
+            ];
+        }
+
+        if (count($byDv) < 9) {
+            throw new \RuntimeException(
+                'Não foi possível encontrar amostras para todos os DV gerais (1–9) após '
+                . number_format($scanned, 0, '', '.')
+                . ' tentativas a partir do nosso número '
+                . ltrim($startDigits, '0')
+                . '. Tente outro ponto de partida.'
+            );
+        }
+
+        $samples = [];
+        for ($d = 1; $d <= 9; $d++) {
+            $key = (string) $d;
+            if (!isset($byDv[$key])) {
+                throw new \RuntimeException('Falha ao montar kit de homologação (DV ' . $key . ' ausente).');
+            }
+            $samples[] = $byDv[$key];
+        }
+
+        $startDisplay = ltrim(str_pad($startDigits, 15, '0', STR_PAD_LEFT), '0');
+        if ($startDisplay === '') {
+            $startDisplay = '0';
+        }
+
+        return [
+            'samples' => $samples,
+            'scanned' => $scanned,
+            'start_nosso_numero' => $startDisplay,
         ];
     }
 

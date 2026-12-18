@@ -5,16 +5,25 @@ declare(strict_types=1);
 namespace App\Repositories;
 
 use App\Core\Database;
+use App\Services\CaixaSitcsBarcodeService;
 use PDO;
 
 final class BoletoListRepository
 {
+    private const SIGCB_DV_SCAN_LIMIT = 5000;
+
     /**
-     * @param array{status:string, overdue?:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, city_id:int, billing_batch_id:int, created_date:string, bank_febraban?:string, include_caixa?:bool} $filters
-     * @return array{rows: array<int, array<string, mixed>>, pagination: array{page:int, per_page:int, total:int, total_pages:int}}
+     * @param array{status:string, overdue?:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, city_id:int, billing_batch_id:int, created_date:string, bank_febraban?:string, include_caixa?:bool, barcode_dv_geral?:string} $filters
+     * @return array{rows: array<int, array<string, mixed>>, pagination: array{page:int, per_page:int, total:int, total_pages:int}, meta?: array<string, mixed>}
      */
     public function paginatedList(int $tenantId, array $filters, int $page, int $perPage): array
     {
+        $filters = $this->normalizeListFilters($filters);
+        $dvFilter = (string) ($filters['barcode_dv_geral'] ?? '');
+        if (preg_match('/^[0-9]$/', $dvFilter) === 1) {
+            return $this->paginatedListBySigcbDvGeral($tenantId, $filters, $page, $perPage, $dvFilter);
+        }
+
         $offset = ($page - 1) * $perPage;
         [$fromSql, $params] = $this->listBaseSql($tenantId, $filters);
 
@@ -85,6 +94,10 @@ final class BoletoListRepository
                     bank_branches.code AS branch_code,
                     banks.code_febraban AS bank_code_febraban,
                     banks.name AS bank_name,
+                    CASE
+                        WHEN LENGTH(TRIM(boletos.codigo_barras)) >= 5 THEN SUBSTRING(boletos.codigo_barras, 5, 1)
+                        ELSE NULL
+                    END AS sigcb_dv_geral,
                     (SELECT rf.batch_number
                        FROM cnab_remittance_items ri
                       INNER JOIN cnab_remittance_files rf
@@ -215,7 +228,186 @@ final class BoletoListRepository
             $params['created_date'] = $filters['created_date'];
         }
 
+        $dvFilter = (string) ($filters['barcode_dv_geral'] ?? '');
+        if ($dvFilter === 'none') {
+            $fromSql .= ' AND (
+                boletos.codigo_barras IS NULL
+                OR TRIM(boletos.codigo_barras) = ""
+                OR LENGTH(TRIM(boletos.codigo_barras)) < 5
+            )';
+        }
+
         return [$fromSql, $params];
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{rows: array<int, array<string, mixed>>, pagination: array{page:int, per_page:int, total:int, total_pages:int}, meta: array<string, mixed>}
+     */
+    private function paginatedListBySigcbDvGeral(int $tenantId, array $filters, int $page, int $perPage, string $dvFilter): array
+    {
+        $filtersForSql = $filters;
+        $filtersForSql['barcode_dv_geral'] = '';
+        [$fromSql, $params] = $this->listBaseSql($tenantId, $filtersForSql);
+
+        $pdo = Database::getInstance()->getConnection();
+        $sql = 'SELECT boletos.id, boletos.protocol, boletos.nosso_numero,
+                    boletos.codigo_barras,
+                    boletos.contribution_type_id, boletos.exercise_year,
+                    boletos.due_date, boletos.installment_number, boletos.installment_count,
+                    boletos.amount_original, boletos.amount_paid,
+                    boletos.sitcs_net_credit_amount, boletos.sitcs_distribution_amount,
+                    boletos.bank_fee, boletos.bank_fee_breakdown,
+                    boletos.fine_amount, boletos.interest_amount, boletos.total_due_amount,
+                    boletos.days_late, boletos.charges_calculated_at,
+                    boletos.paid_at, boletos.payment_source, boletos.payment_notes,
+                    boletos.voided_at, boletos.voided_by, boletos.void_reason,
+                    boletos.voided_original_status,
+                    boletos.billing_batch_id,
+                    boletos.bank_registration_method, boletos.bank_account_id,
+                    CASE
+                        WHEN boletos.bank_registration_method = "api" THEN 1
+                        WHEN COALESCE(boletos.bank_registration_method, "") = ""
+                         AND COALESCE(boletos.nosso_numero, "") <> ""
+                         AND EXISTS (
+                             SELECT 1
+                               FROM bank_api_credentials bac
+                              WHERE bac.bank_account_id = boletos.bank_account_id
+                                AND bac.provider IN ("sicoob_api", "bb_api", "caixa_sigcb")
+                                AND bac.status IN ("configured", "testing", "active", "error")
+                              LIMIT 1
+                         ) THEN 1
+                        ELSE 0
+                    END AS is_api_registered,
+                    boletos.pix_txid, boletos.pix_qr_code, boletos.pix_copy_paste,
+                    boletos.pix_location_id, boletos.pix_status, boletos.pix_paid_at,
+                    boletos.pix_end_to_end_id,
+                    boletos.status, boletos.created_at,
+                    companies.razao_social, companies.cnpj, companies.capital_social,
+                    companies.email_1, companies.email_2, companies.email_3,
+                    COALESCE(
+                        (SELECT ac.email FROM accountant_contacts ac
+                         WHERE ac.accountant_id = companies.id_contador
+                           AND ac.tenant_id = companies.tenant_id
+                           AND ac.status = 1
+                         ORDER BY ac.is_primary DESC, ac.id ASC LIMIT 1),
+                        accountants.email
+                    ) AS accountant_email,
+                    accountants.name AS accountant_name,
+                    accountants.email AS accountant_general_email,
+                    (SELECT GROUP_CONCAT(ac.email ORDER BY ac.is_primary DESC, ac.id ASC SEPARATOR ",")
+                     FROM accountant_contacts ac
+                     WHERE ac.accountant_id = companies.id_contador
+                       AND ac.tenant_id = companies.tenant_id
+                       AND ac.status = 1
+                       AND ac.email IS NOT NULL
+                       AND ac.email <> "") AS accountant_contact_emails,
+                    contribution_types.description AS contribution_type_description,
+                    contribution_types.is_required_for_certificate,
+                    contribution_rates.version AS rate_version,
+                    contribution_rates.range_start AS rate_range_start,
+                    contribution_rates.range_end AS rate_range_end,
+                    contribution_rates.aliquot AS rate_aliquot,
+                    bank_accounts.number AS bank_account_number,
+                    bank_accounts.digit AS bank_account_digit,
+                    bank_accounts.agreement_code AS bank_agreement_code,
+                    bank_accounts.purpose AS bank_account_purpose,
+                    bank_branches.code AS branch_code,
+                    banks.code_febraban AS bank_code_febraban,
+                    banks.name AS bank_name,
+                    (SELECT rf.batch_number
+                       FROM cnab_remittance_items ri
+                      INNER JOIN cnab_remittance_files rf
+                              ON rf.id = ri.remittance_file_id
+                             AND rf.tenant_id = ri.tenant_id
+                      WHERE ri.boleto_id = boletos.id
+                        AND ri.tenant_id = boletos.tenant_id
+                        AND boletos.bank_registration_method = "caixa_sitcs"
+                        AND (boletos.nosso_numero IS NULL OR boletos.nosso_numero = "")
+                      ORDER BY rf.id DESC
+                      LIMIT 1) AS sitcs_pending_remittance_batch,
+                    (SELECT rf.created_at
+                       FROM cnab_remittance_items ri
+                      INNER JOIN cnab_remittance_files rf
+                              ON rf.id = ri.remittance_file_id
+                             AND rf.tenant_id = ri.tenant_id
+                      WHERE ri.boleto_id = boletos.id
+                        AND ri.tenant_id = boletos.tenant_id
+                        AND boletos.bank_registration_method = "caixa_sitcs"
+                        AND (boletos.nosso_numero IS NULL OR boletos.nosso_numero = "")
+                      ORDER BY rf.id DESC
+                      LIMIT 1) AS sitcs_pending_remittance_at
+                ' . $fromSql . '
+                ORDER BY boletos.id DESC
+                LIMIT ' . self::SIGCB_DV_SCAN_LIMIT;
+
+        $statement = $pdo->prepare($sql);
+        $statement->execute($params);
+        $scanned = $statement->fetchAll(PDO::FETCH_ASSOC);
+
+        $matched = [];
+        foreach ($scanned as $row) {
+            $dv = $this->sigcbDvGeralForRow($row);
+            if ($dv !== $dvFilter) {
+                continue;
+            }
+            unset($row['bank_agreement_code'], $row['codigo_barras']);
+            $row['sigcb_dv_geral'] = $dv;
+            $breakdown = json_decode((string) ($row['bank_fee_breakdown'] ?? ''), true);
+            $row['bank_fee_breakdown'] = is_array($breakdown) ? $breakdown : null;
+            $matched[] = $row;
+        }
+
+        $total = count($matched);
+        $offset = ($page - 1) * $perPage;
+        $rows = array_slice($matched, $offset, $perPage);
+
+        return [
+            'rows' => $rows,
+            'pagination' => [
+                'page' => $page,
+                'per_page' => $perPage,
+                'total' => $total,
+                'total_pages' => max(1, (int) ceil($total / $perPage)),
+            ],
+            'meta' => [
+                'sigcb_dv_scan_capped' => count($scanned) >= self::SIGCB_DV_SCAN_LIMIT,
+                'sigcb_dv_scanned' => count($scanned),
+            ],
+        ];
+    }
+
+    /**
+     * 4º campo da linha digitável SIGCB (DV geral do código de barras, posição 5).
+     *
+     * @param array<string, mixed> $row
+     */
+    private function sigcbDvGeralForRow(array $row): ?string
+    {
+        $barcode = preg_replace('/\D/', '', trim((string) ($row['codigo_barras'] ?? ''))) ?? '';
+        if (strlen($barcode) >= 5) {
+            return $barcode[4];
+        }
+
+        $nossoNumero = trim((string) ($row['nosso_numero'] ?? ''));
+        if ($nossoNumero === '' || preg_match('/^0+$/', $nossoNumero) === 1) {
+            return null;
+        }
+
+        $febraban = preg_replace('/\D/', '', (string) ($row['bank_code_febraban'] ?? '')) ?? '';
+        if ($febraban !== '104') {
+            return null;
+        }
+
+        $calculated = (new CaixaSitcsBarcodeService())->calculate(
+            (string) ($row['bank_agreement_code'] ?? ''),
+            $nossoNumero,
+            (string) ($row['due_date'] ?? ''),
+            (float) ($row['amount_original'] ?? 0)
+        );
+        $barcode = $calculated['codigo_barras'] ?? '';
+
+        return strlen($barcode) >= 5 ? $barcode[4] : null;
     }
 
     /**
@@ -462,10 +654,18 @@ final class BoletoListRepository
 
     /**
      * @param array<string, mixed> $filters
-     * @return array{status:string, overdue:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, city_id:int, billing_batch_id:int, created_date:string, bank_febraban:string, include_caixa:bool}
+     * @return array{status:string, overdue:bool, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, city_id:int, billing_batch_id:int, created_date:string, bank_febraban:string, include_caixa:bool, barcode_dv_geral:string}
      */
     private function normalizeListFilters(array $filters): array
     {
+        $dvRaw = (string) ($filters['barcode_dv_geral'] ?? '');
+        $barcodeDvGeral = '';
+        if ($dvRaw === 'none') {
+            $barcodeDvGeral = 'none';
+        } elseif (preg_match('/^[0-9]$/', $dvRaw) === 1) {
+            $barcodeDvGeral = $dvRaw;
+        }
+
         return [
             'status' => (string) ($filters['status'] ?? ''),
             'overdue' => ($filters['overdue'] ?? false) === true,
@@ -478,6 +678,7 @@ final class BoletoListRepository
             'created_date' => (string) ($filters['created_date'] ?? ''),
             'bank_febraban' => (string) ($filters['bank_febraban'] ?? ''),
             'include_caixa' => ($filters['include_caixa'] ?? false) === true,
+            'barcode_dv_geral' => $barcodeDvGeral,
         ];
     }
 

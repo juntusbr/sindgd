@@ -65,6 +65,62 @@ function assertTrue(bool $condition, string $message): void
 }
 
 try {
+    $service = new BoletoEmailSendService();
+    $settings = [
+        'default_subject' => 'Padrão {vencimento}',
+        'intro_text' => 'Intro padrão {contribuinte}',
+        'button_label' => 'Botão padrão',
+        'signature_text' => 'Assinatura padrão',
+        'type_templates' => [
+            10 => [
+                'default_subject' => 'Patronal A {tipo_contribuicao}',
+                'intro_text' => 'Intro A',
+                'button_label' => 'Botão A',
+                'signature_text' => 'Assinatura A',
+            ],
+            20 => [
+                'default_subject' => 'Patronal B {tipo_contribuicao}',
+                'intro_text' => 'Intro B',
+                'button_label' => 'Botão B',
+                'signature_text' => 'Assinatura B',
+            ],
+        ],
+    ];
+    $boletoA = ['id' => 1, 'contribution_type_id' => 10];
+    $boletoB = ['id' => 2, 'contribution_type_id' => 20];
+    $boletoSemTipo = ['id' => 3, 'contribution_type_id' => 99];
+
+    $fallback = $service->resolveOutgoingCopy($settings, [$boletoSemTipo], '', '');
+    assertTrue($fallback['subject'] === 'Padrão {vencimento}', 'Tipo sem texto próprio usa o assunto padrão');
+    assertTrue($fallback['intro_text'] === 'Intro padrão {contribuinte}', 'Tipo sem texto próprio usa o intro padrão');
+    assertTrue($fallback['button_label'] === 'Botão padrão', 'Tipo sem texto próprio usa o botão padrão');
+    assertTrue($fallback['signature_text'] === 'Assinatura padrão', 'Tipo sem texto próprio usa a assinatura padrão');
+
+    $tipoA = $service->resolveOutgoingCopy($settings, [$boletoA], '', '');
+    assertTrue($tipoA['subject'] === 'Patronal A {tipo_contribuicao}', 'Boleto do tipo 10 usa o assunto daquele tipo');
+    $tipoB = $service->resolveOutgoingCopy($settings, [$boletoB], '', '');
+    assertTrue($tipoB['subject'] === 'Patronal B {tipo_contribuicao}' && $tipoB['button_label'] === 'Botão B', 'Outro tipo usa o próprio texto, não o do tipo vizinho');
+    assertTrue($tipoA['intro_text'] === 'Intro A', 'Boleto do tipo 10 usa o intro daquele tipo');
+    assertTrue($tipoA['button_label'] === 'Botão A', 'Boleto do tipo 10 usa o botão daquele tipo');
+    assertTrue($tipoA['signature_text'] === 'Assinatura A', 'Boleto do tipo 10 usa a assinatura daquele tipo');
+
+    $override = $service->resolveOutgoingCopy($settings, [$boletoA], 'Assunto do operador', 'Mensagem do operador');
+    assertTrue($override['subject'] === 'Assunto do operador', 'Assunto informado substitui o template do tipo');
+    assertTrue($override['intro_text'] === 'Mensagem do operador', 'Mensagem informada substitui o intro do tipo');
+    assertTrue($override['button_label'] === 'Botão A', 'Override de assunto/mensagem não troca o botão do tipo');
+
+    $blankIntro = $service->resolveOutgoingCopy($settings, [$boletoA], '', '', true);
+    assertTrue($blankIntro['intro_text'] === '', 'Override explícito de mensagem vazia zera o intro');
+    assertTrue($blankIntro['subject'] === 'Patronal A {tipo_contribuicao}', 'Mensagem vazia forçada não troca o assunto do tipo');
+
+    $pacoteHomogeneo = $service->resolveOutgoingCopy($settings, [$boletoA, ['id' => 4, 'contribution_type_id' => 10]], '', '', false, true);
+    assertTrue($pacoteHomogeneo['subject'] === 'Patronal A {tipo_contribuicao}', 'Pacote do mesmo tipo usa o template desse tipo');
+
+    $pacoteMisto = $service->resolveOutgoingCopy($settings, [$boletoA, $boletoB], 'Assunto único', '', false, true);
+    assertTrue($pacoteMisto['subject'] === 'Assunto único', 'Override de assunto vale para o pacote misto');
+    assertTrue($pacoteMisto['button_label'] === 'Botão padrão', 'Pacote com tipos diferentes usa botão do padrão');
+    assertTrue($pacoteMisto['intro_text'] === 'Intro padrão {contribuinte}', 'Pacote misto sem override de mensagem usa o intro padrão');
+
     $pdo = Database::getInstance()->getConnection();
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 

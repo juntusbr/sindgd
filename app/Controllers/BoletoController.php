@@ -111,13 +111,20 @@ final class BoletoController extends Controller
         $perPage = max(25, min(200, (int) ($_GET['per_page'] ?? 50)));
         $result = (new BoletoListRepository())->paginatedList($tenantId, $filters, $page, $perPage);
 
+        $message = 'Boletos carregados.';
+        if (!empty($result['meta']['sigcb_dv_scan_capped'])) {
+            $scanned = (int) ($result['meta']['sigcb_dv_scanned'] ?? 0);
+            $message .= ' Filtro por DV geral limitado às ' . $scanned . ' guias mais recentes do recorte; refine exercício/tipo/contribuinte se faltar resultado.';
+        }
+
         \App\Core\Router::json([
             'success' => true,
             'data' => $result['rows'],
-            'meta' => [
-                'pagination' => $result['pagination'],
-            ],
-            'message' => 'Boletos carregados.',
+            'meta' => array_merge(
+                ['pagination' => $result['pagination']],
+                $result['meta'] ?? []
+            ),
+            'message' => $message,
         ]);
     }
 
@@ -4112,7 +4119,7 @@ final class BoletoController extends Controller
             $boleto,
             array_map(static fn (array $r): string => (string) $r['email'], $recipients),
             (string) ($candidate['razao_social'] ?? ''),
-            (string) ($emailSettings['default_subject'] ?? 'Boleto de Contribuição — Vcto {vencimento}'),
+            '',
             '',
             $smtp,
             $emailSettings,
@@ -4143,10 +4150,12 @@ final class BoletoController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['subject'],
                 properties: [
                     new OA\Property(property: 'subject',                    type: 'string'),
                     new OA\Property(property: 'message',                    type: 'string', nullable: true),
+                    new OA\Property(property: 'use_type_templates',         type: 'integer', enum: [0, 1], description: '1 = sem override, cada boleto usa o template do próprio tipo'),
+                    new OA\Property(property: 'override_subject',           type: 'integer', enum: [0, 1]),
+                    new OA\Property(property: 'override_message',           type: 'integer', enum: [0, 1]),
                     new OA\Property(property: 'consolidate_by_accountant',  type: 'integer', enum: [0, 1]),
                     new OA\Property(property: 'status',                     type: 'string'),
                     new OA\Property(property: 'exercise_year',              type: 'integer'),
@@ -4180,10 +4189,32 @@ final class BoletoController extends Controller
         $subject = trim((string) ($payload['subject'] ?? ''));
         $message = trim((string) ($payload['message'] ?? ''));
         $consolidateByAccountantRequested = !empty($payload['consolidate_by_accountant']);
+        $useTypeTemplates = !array_key_exists('use_type_templates', $payload) || !empty($payload['use_type_templates']);
+        $overrideSubject = array_key_exists('override_subject', $payload)
+            ? !empty($payload['override_subject'])
+            : $subject !== '';
+        $overrideMessage = array_key_exists('override_message', $payload)
+            ? !empty($payload['override_message'])
+            : $message !== '';
 
-        if ($subject === '') {
+        if ($overrideSubject && $subject === '') {
+            $this->respond(false, [], 'Informe o assunto para substituir o template em todo o lote.', 422);
+            return;
+        }
+
+        if (!$useTypeTemplates && !$overrideSubject) {
             $this->respond(false, [], 'Assunto é obrigatório.', 422);
             return;
+        }
+
+        if (!$overrideSubject) {
+            $subject = '';
+        }
+
+        $forceMessage = $overrideMessage;
+        if (!$overrideMessage) {
+            $message = '';
+            $forceMessage = false;
         }
 
         $smtp = $this->smtpSettings($tenantId);
@@ -4221,7 +4252,8 @@ final class BoletoController extends Controller
                 $message,
                 rtrim((string) (getenv('APP_BASE_URL') ?: ''), '/'),
                 $consolidateByAccountant,
-                $sendGroupedPdf
+                $sendGroupedPdf,
+                $forceMessage
             );
         } catch (Throwable $exception) {
             Logger::write('Falha no envio em lote de boletos por e-mail', 'ERROR', [
@@ -4324,6 +4356,286 @@ final class BoletoController extends Controller
         $this->renderSecondCopyHtml($data, $user);
     }
 
+    /**
+     * Impressão de amostra GRCSU com nosso número e código de barras informados pelo operador,
+     * sem gravar registro na Caixa (homologação presencial / validação de layout).
+     */
+    public function sitcsHomologationPrint(): void
+    {
+        $user = $this->requireManage(false);
+
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $id = $this->resolveId([]);
+        $referenceDate = $this->referenceDate();
+
+        if ($id === 0 || $referenceDate === null) {
+            $this->printSecondCopyError('ID e data de referência válidos são obrigatórios.', 422);
+
+            return;
+        }
+
+        $nossoDigits = preg_replace('/\D/', '', trim((string) ($_GET['nosso_numero'] ?? ''))) ?? '';
+        if ($nossoDigits === '' || strlen($nossoDigits) > 15) {
+            $this->printSecondCopyError('Informe um nosso número de homologação com até 15 dígitos (ex.: 0 a 9 para amostras).', 422);
+
+            return;
+        }
+
+        $identifier15 = str_pad($nossoDigits, 15, '0', STR_PAD_LEFT);
+        $displayNossoNumero = ltrim($identifier15, '0');
+        if ($displayNossoNumero === '') {
+            $displayNossoNumero = '0';
+        }
+
+        $data = $this->secondCopyData($id, $tenantId, $referenceDate, false);
+
+        if ($data === null) {
+            return;
+        }
+
+        $pdo = Database::getInstance()->getConnection();
+        if (!$this->isCaixaSitcsGuia($data['boleto'], $pdo, $tenantId)) {
+            $this->printSecondCopyError('Homologação SITCS disponível apenas para guias da conta Caixa SITCS.', 422);
+
+            return;
+        }
+
+        $barcode = $this->sitcsBarcodeForBoleto($data['boleto'], $identifier15, $tenantId, $pdo);
+        if ($barcode['codigo_barras'] === '' || $barcode['linha_digitavel'] === '') {
+            $this->printSecondCopyError(
+                'Não foi possível calcular o código de barras. Verifique convênio SITCS (7 dígitos), vencimento e valor da guia.',
+                422
+            );
+
+            return;
+        }
+
+        $data['boleto']['nosso_numero'] = $displayNossoNumero;
+        $data['boleto']['codigo_barras'] = $barcode['codigo_barras'];
+        $data['boleto']['linha_digitavel'] = $barcode['linha_digitavel'];
+        $data['homologation_sample'] = true;
+
+        $this->auditLog('SITCS_HOMOLOGATION_PRINT', 'boletos', $id, [], [
+            'nosso_numero' => $displayNossoNumero,
+            'reference_date' => $referenceDate,
+        ], $tenantId);
+        Logger::write('Amostra GRCSU homologação impressa', 'INFO', [
+            'id' => $id,
+            'tenant_id' => $tenantId,
+            'nosso_numero' => $displayNossoNumero,
+        ]);
+
+        $this->renderSecondCopyHtml($data, $user);
+    }
+
+    /**
+     * Kit de homologação: 9 amostras GRCSU (DV geral 1–9) na mesma guia base, sem gravar na Caixa.
+     */
+    public function sitcsHomologationDvSuitePrint(): void
+    {
+        $user = $this->requireManage(false);
+
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $id = $this->resolveId([]);
+        $referenceDate = $this->referenceDate();
+
+        if ($id === 0 || $referenceDate === null) {
+            $this->printSecondCopyError('ID e data de referência válidos são obrigatórios.', 422);
+
+            return;
+        }
+
+        $data = $this->secondCopyData($id, $tenantId, $referenceDate, false);
+
+        if ($data === null) {
+            return;
+        }
+
+        $pdo = Database::getInstance()->getConnection();
+        if (!$this->isCaixaSitcsGuia($data['boleto'], $pdo, $tenantId)) {
+            $this->printSecondCopyError('Homologação SITCS disponível apenas para guias da conta Caixa SITCS.', 422);
+
+            return;
+        }
+
+        $statement = $pdo->prepare(
+            'SELECT agreement_code
+             FROM bank_accounts
+             WHERE id = :id AND tenant_id = :tenant_id
+             LIMIT 1'
+        );
+        $statement->execute([
+            'id' => (int) ($data['boleto']['bank_account_id'] ?? 0),
+            'tenant_id' => $tenantId,
+        ]);
+        $account = $statement->fetch(PDO::FETCH_ASSOC);
+        $agreementCode = (string) ($account['agreement_code'] ?? '');
+        $dueDate = (string) ($data['boleto']['due_date'] ?? '');
+        $amount = (float) ($data['boleto']['amount_original'] ?? $data['boleto']['total_due_amount'] ?? 0);
+
+        $startRaw = preg_replace('/\D/', '', trim((string) ($_GET['start_nosso_numero'] ?? ''))) ?? '';
+        if ($startRaw !== '' && strlen($startRaw) > 15) {
+            $this->printSecondCopyError('Nosso número inicial deve ter até 15 dígitos.', 422);
+
+            return;
+        }
+        if ($startRaw === '') {
+            $bankAccountId = (int) ($data['boleto']['bank_account_id'] ?? 0);
+            $last = $this->maxSitcsNossoNumeroForAccount($tenantId, $bankAccountId, $pdo);
+            $startRaw = preg_replace('/\D/', '', $this->incrementSitcsNossoNumeroString($last)) ?? '1';
+        }
+
+        try {
+            $suite = (new CaixaSitcsBarcodeService())->findHomologationSamplesForDvGerais(
+                $agreementCode,
+                $dueDate,
+                $amount,
+                $startRaw
+            );
+        } catch (\InvalidArgumentException $exception) {
+            $this->printSecondCopyError($exception->getMessage(), 422);
+
+            return;
+        } catch (\RuntimeException $exception) {
+            $this->printSecondCopyError($exception->getMessage(), 422);
+
+            return;
+        }
+
+        $style = '';
+        $sheets = [];
+
+        $boletoBase = $data['boleto'];
+        foreach ($suite['samples'] as $sample) {
+            $copy = $data;
+            $copy['boleto'] = array_merge($boletoBase, [
+                'nosso_numero' => $sample['nosso_numero'],
+                'codigo_barras' => $sample['codigo_barras'],
+                'linha_digitavel' => $sample['linha_digitavel'],
+            ]);
+            $copy['homologation_sample'] = true;
+            $copy['homologation_dv_geral'] = $sample['dv_geral'];
+
+            $html = $this->renderSecondCopyTemplate($copy, $user);
+            if ($style === '') {
+                $style = $this->extractSecondCopyStyle($html);
+            }
+            $sheet = $this->extractSecondCopySheet($html);
+            if ($sheet !== '') {
+                $sheets[] = $sheet;
+            }
+        }
+
+        if ($sheets === []) {
+            $this->printSecondCopyError('Não foi possível montar as páginas de homologação.', 500);
+
+            return;
+        }
+
+        $this->auditLog('SITCS_HOMOLOGATION_DV_SUITE_PRINT', 'boletos', $id, [], [
+            'reference_date' => $referenceDate,
+            'start_nosso_numero' => $suite['start_nosso_numero'],
+            'scanned' => $suite['scanned'],
+            'samples' => array_map(
+                static fn (array $row): array => [
+                    'dv_geral' => $row['dv_geral'],
+                    'nosso_numero' => $row['nosso_numero'],
+                ],
+                $suite['samples']
+            ),
+        ], $tenantId);
+        Logger::write('Kit homologação GRCSU (DV 1-9) impresso', 'INFO', [
+            'id' => $id,
+            'tenant_id' => $tenantId,
+            'scanned' => $suite['scanned'],
+        ]);
+
+        $summary = 'Kit homologação Caixa — <strong>9</strong> amostras com DV geral de <strong>1</strong> a <strong>9</strong> '
+            . '(SIGCB não produz DV geral 0). Busca a partir do NN <strong>' . $this->e($suite['start_nosso_numero']) . '</strong>, '
+            . number_format($suite['scanned'], 0, '', '.') . ' tentativas. Nada é gravado nem registrado na Caixa.';
+
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            . '<title>Homologação Caixa — DV 1 a 9</title>'
+            . '<style>' . $style . "\n"
+            . '.batch-summary{background:#fff;border-bottom:1px solid #d1d5db;color:#111827;font:13px Arial,sans-serif;padding:8px 16px}.batch-summary strong{font-weight:800}'
+            . '.sheet{break-after:page;page-break-after:always}.sheet:last-of-type{break-after:auto;page-break-after:auto}'
+            . '@media print{.batch-summary{display:none}.sheet{margin:0;break-after:page;page-break-after:always}.sheet:last-of-type{break-after:auto;page-break-after:auto}}'
+            . '</style></head><body>'
+            . '<div class="toolbar"><button class="btn" type="button" onclick="history.back()">Voltar</button>'
+            . '<button class="btn btn-primary" type="button" onclick="window.print()">Imprimir kit</button></div>'
+            . '<div class="batch-summary">' . $summary . '</div>'
+            . implode('', $sheets)
+            . '</body></html>';
+    }
+
+    public function sitcsHomologationSuggestedNossoNumero(): void
+    {
+        $user = $this->requireManage(true);
+
+        if ($user === null) {
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $boletoId = $this->resolveId([]);
+        $bankAccountId = (int) ($_GET['bank_account_id'] ?? 0);
+
+        $pdo = Database::getInstance()->getConnection();
+
+        if ($boletoId > 0) {
+            $statement = $pdo->prepare(
+                'SELECT bank_account_id FROM boletos
+                 WHERE id = :id AND tenant_id = :tenant_id AND deleted_at IS NULL
+                 LIMIT 1'
+            );
+            $statement->execute(['id' => $boletoId, 'tenant_id' => $tenantId]);
+            $row = $statement->fetch(PDO::FETCH_ASSOC);
+            if ($row === false) {
+                $this->respond(false, [], 'Guia não encontrada.', 404);
+
+                return;
+            }
+            $bankAccountId = (int) ($row['bank_account_id'] ?? 0);
+        }
+
+        if ($bankAccountId <= 0) {
+            $this->respond(false, [], 'Informe a guia ou a conta SITCS.', 422);
+
+            return;
+        }
+
+        $accountCheck = $pdo->prepare(
+            'SELECT caixa_sitcs_enabled FROM bank_accounts
+             WHERE id = :id AND tenant_id = :tenant_id LIMIT 1'
+        );
+        $accountCheck->execute(['id' => $bankAccountId, 'tenant_id' => $tenantId]);
+        $accountRow = $accountCheck->fetch(PDO::FETCH_ASSOC);
+        if ($accountRow === false || (int) ($accountRow['caixa_sitcs_enabled'] ?? 0) !== 1) {
+            $this->respond(false, [], 'Conta bancária não é Caixa SITCS.', 422);
+
+            return;
+        }
+
+        $last = $this->maxSitcsNossoNumeroForAccount($tenantId, $bankAccountId, $pdo);
+        $suggested = $this->incrementSitcsNossoNumeroString($last);
+
+        $this->respond(true, [
+            'last_nosso_numero' => $last,
+            'suggested_nosso_numero' => $suggested,
+            'bank_account_id' => $bankAccountId,
+        ], 'Sugestão calculada a partir dos nosso números já gravados no SindG para esta conta SITCS.');
+    }
+
     public function toolsBatchPrint(): void
     {
         $user = $this->requireView(false);
@@ -4341,6 +4653,7 @@ final class BoletoController extends Controller
 
             if ($items === []) {
                 $this->printBatchError($this->toolPrintEmptyMessage($filters), 200);
+
                 return;
             }
 
@@ -4813,6 +5126,7 @@ final class BoletoController extends Controller
         $status = (string) ($_GET['status'] ?? '');
         $createdDate = (string) ($_GET['created_date'] ?? '');
         $bankFebraban = (string) ($_GET['bank_febraban'] ?? '');
+        $barcodeDvGeral = (string) ($_GET['barcode_dv_geral'] ?? ($_GET['sigcb_dv_geral'] ?? ''));
         return [
             'status' => in_array($status, self::STATUSES, true) ? $status : '',
             'overdue' => (int) ($_GET['overdue'] ?? 0) === 1,
@@ -4825,6 +5139,7 @@ final class BoletoController extends Controller
             'created_date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $createdDate) ? $createdDate : '',
             'bank_febraban' => preg_match('/^\d{1,10}$/', $bankFebraban) ? $bankFebraban : '',
             'include_caixa' => (int) ($_GET['include_caixa'] ?? 0) === 1,
+            'barcode_dv_geral' => $barcodeDvGeral,
         ];
     }
 
@@ -6517,6 +6832,103 @@ final class BoletoController extends Controller
         ]);
     }
 
+    private function maxSitcsNossoNumeroForAccount(int $tenantId, int $bankAccountId, PDO $pdo): ?string
+    {
+        $max = -1;
+        $maxLabel = null;
+
+        $consume = static function (?string $raw) use (&$max, &$maxLabel): void {
+            $digits = preg_replace('/\D/', '', trim((string) $raw)) ?? '';
+            if ($digits === '' || preg_match('/^0+$/', $digits) === 1 || strlen($digits) > 15) {
+                return;
+            }
+            $value = (int) $digits;
+            if ($value > $max) {
+                $max = $value;
+                $maxLabel = ltrim($digits, '0');
+                if ($maxLabel === '') {
+                    $maxLabel = '0';
+                }
+            }
+        };
+
+        $statement = $pdo->prepare(
+            'SELECT nosso_numero FROM boletos
+             WHERE tenant_id = :tenant_id AND bank_account_id = :bank_account_id
+               AND deleted_at IS NULL
+               AND nosso_numero IS NOT NULL AND TRIM(nosso_numero) <> ""'
+        );
+        $statement->execute(['tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId]);
+        while ($row = $statement->fetch(PDO::FETCH_ASSOC)) {
+            $consume((string) ($row['nosso_numero'] ?? ''));
+        }
+
+        $statement = $pdo->prepare(
+            'SELECT ri.nosso_numero
+             FROM cnab_remittance_items ri
+             INNER JOIN cnab_remittance_files rf
+                     ON rf.id = ri.remittance_file_id AND rf.tenant_id = ri.tenant_id
+             WHERE ri.tenant_id = :tenant_id
+               AND rf.bank_account_id = :bank_account_id
+               AND ri.nosso_numero IS NOT NULL AND TRIM(ri.nosso_numero) <> ""'
+        );
+        $statement->execute(['tenant_id' => $tenantId, 'bank_account_id' => $bankAccountId]);
+        while ($row = $statement->fetch(PDO::FETCH_ASSOC)) {
+            $consume((string) ($row['nosso_numero'] ?? ''));
+        }
+
+        return $maxLabel;
+    }
+
+    private function incrementSitcsNossoNumeroString(?string $last): string
+    {
+        if ($last === null) {
+            return '1';
+        }
+
+        $digits = preg_replace('/\D/', '', $last) ?? '';
+        if ($digits === '') {
+            return '1';
+        }
+
+        $next = (int) $digits + 1;
+        if ($next > 999999999999999) {
+            return '1';
+        }
+
+        return (string) $next;
+    }
+
+    /**
+     * @param array<string, mixed> $boleto
+     */
+    private function isCaixaSitcsGuia(array $boleto, PDO $pdo, int $tenantId): bool
+    {
+        $method = (string) ($boleto['bank_registration_method'] ?? '');
+        if ($method === 'api') {
+            return false;
+        }
+        if ($method === 'caixa_sitcs') {
+            return true;
+        }
+
+        $bankAccountId = (int) ($boleto['bank_account_id'] ?? 0);
+        if ($bankAccountId <= 0) {
+            return false;
+        }
+
+        $statement = $pdo->prepare(
+            'SELECT caixa_sitcs_enabled
+             FROM bank_accounts
+             WHERE id = :id AND tenant_id = :tenant_id
+             LIMIT 1'
+        );
+        $statement->execute(['id' => $bankAccountId, 'tenant_id' => $tenantId]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+
+        return $row !== false && (int) ($row['caixa_sitcs_enabled'] ?? 0) === 1;
+    }
+
     /**
      * @param array<string, mixed> $boleto
      * @return array{codigo_barras:string, linha_digitavel:string}
@@ -8014,7 +8426,11 @@ final class BoletoController extends Controller
 
     private function boletoEmailSettings(int $tenantId): array
     {
-        return (new BoletoEmailRepository())->settings($tenantId);
+        $repository = new BoletoEmailRepository();
+        $settings = $repository->settings($tenantId);
+        $settings['type_templates'] = $repository->typeTemplatesById($tenantId);
+
+        return $settings;
     }
 
     #[OA\Get(

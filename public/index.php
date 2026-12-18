@@ -591,6 +591,10 @@ $router->post('/api/boletos/email/history/retry', [$boletoController, 'retryEmai
 $router->post('/api/boletos/email/history/retry-all', [$boletoController, 'retryEmailHistoryAll']);
 $router->get('/api/boletos/form-data', [$boletoController, 'formData']);
 $router->get('/app/boletos/segunda-via', [$boletoController, 'secondCopyPrint']);
+$router->get('/app/boletos/homologacao-sitcs', [$boletoController, 'sitcsHomologationPrint']);
+$router->get('/app/boletos/homologacao-sitcs-dv-suite', [$boletoController, 'sitcsHomologationDvSuitePrint']);
+$router->get('/app/boletos/homologacao-sitcs-dv-suite/', [$boletoController, 'sitcsHomologationDvSuitePrint']);
+$router->get('/api/boletos/sitcs-homologation-suggested-nosso-numero', [$boletoController, 'sitcsHomologationSuggestedNossoNumero']);
 $router->get('/boleto', [$boletoController, 'publicSecondCopy']);
 $router->get('/boleto/pacote', [$boletoController, 'publicBundleSecondCopy']);
 $router->get('/boleto/pacote/', [$boletoController, 'publicBundleSecondCopy']);

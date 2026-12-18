@@ -887,19 +887,34 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                         <h3 class="card-title">Template de E-mail de Boleto</h3>
                                         <div class="card-options">
                                             <?php if ($canManageProfile): ?>
+                                            <button class="btn btn-outline-secondary btn-sm d-none" id="resetBoletoEmailTypeTemplateBtn" type="button">Usar padrão</button>
                                             <button class="btn btn-primary btn-sm" id="saveBoletoEmailSettingsBtn" type="button">Salvar template</button>
                                             <?php endif; ?>
                                             <button class="btn btn-sm institutional-section-toggle" type="button" data-sindg-section-toggle aria-expanded="false">Expandir</button>
                                         </div>
                                     </div>
                                     <div class="card-body d-none">
-                                        <p class="text-muted small mb-3">Personalize o e-mail enviado com cada boleto. Variáveis disponíveis: <span id="boletoEmailVarsList"></span></p>
+                                        <p class="text-muted small mb-3">Personalize o e-mail enviado com cada boleto. O padrão cobre qualquer tipo sem texto próprio. Variáveis disponíveis: <span id="boletoEmailVarsList"></span></p>
                                         <div id="boletoEmailSettingsAlert" class="alert d-none mb-3" role="alert"></div>
                                         <div class="row g-3">
+                                            <div class="col-12">
+                                                <label class="form-label" for="be_template_scope">Texto do e-mail</label>
+                                                <select class="form-select" id="be_template_scope">
+                                                    <option value="0">Padrão (todos os tipos)</option>
+                                                </select>
+                                                <div class="form-hint">Cada tipo de contribuição pode ter assunto, texto, botão e assinatura próprios. Tipos sem texto continuam neste padrão. Destinatário e agrupamento não mudam por tipo.</div>
+                                                <div class="d-flex flex-wrap gap-1 mt-2" id="be_type_template_badges"></div>
+                                            </div>
+                                            <div class="col-12 d-none" id="be_type_scope_hint">
+                                                <div class="alert alert-info mb-0">Destinatário, políticas de e-mail, cópia ao contribuinte e agrupamento valem para todos os tipos. Eles são editados em “Padrão (todos os tipos)”.</div>
+                                            </div>
+                                            <div class="col-12 d-none" id="be_type_inherit_hint">
+                                                <div class="alert alert-light border mb-0" id="be_type_inherit_hint_text">Este tipo ainda usa o texto padrão. Salvar grava um texto só para ele.</div>
+                                            </div>
                                             <div class="col-md-8">
-                                                <label class="form-label" for="be_default_subject">Assunto padrão</label>
+                                                <label class="form-label" for="be_default_subject" id="be_subject_label">Assunto padrão</label>
                                                 <input class="form-control" id="be_default_subject" maxlength="255" placeholder="Boleto de Contribuição — Vcto {vencimento}">
-                                                <div class="form-hint">Pré-preenchido no modal de envio individual; substituído por boleto no lote.</div>
+                                                <div class="form-hint" id="be_subject_hint">Pré-preenchido no envio individual. No lote, cada boleto usa o próprio tipo, salvo se o operador escrever outro assunto.</div>
                                             </div>
                                             <div class="col-md-4">
                                                 <label class="form-label" for="be_button_label">Label do botão</label>
@@ -908,13 +923,13 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                             <div class="col-12">
                                                 <label class="form-label" for="be_intro_text">Texto introdutório</label>
                                                 <textarea class="form-control" id="be_intro_text" rows="3" placeholder="Ex.: Prezados {contribuinte}, segue seu boleto para pagamento."></textarea>
-                                                <div class="form-hint">Exibido após a saudação, antes dos dados do boleto. Substituível por mensagem personalizada no envio individual.</div>
+                                                <div class="form-hint">Exibido após a saudação, antes dos dados do boleto. No envio individual, uma mensagem digitada substitui só aquele disparo.</div>
                                             </div>
                                             <div class="col-12">
                                                 <label class="form-label" for="be_signature_text">Assinatura</label>
                                                 <textarea class="form-control" id="be_signature_text" rows="2" placeholder="Ex.: Atenciosamente, {sindicato}."></textarea>
                                             </div>
-                                            <div class="col-12">
+                                            <div class="col-12 be-global-field">
                                                 <label class="form-label" for="be_email_recipient">Destinatário dos boletos por e-mail</label>
                                                 <select class="form-select" id="be_email_recipient">
                                                     <option value="company">E-mail do contribuinte</option>
@@ -922,7 +937,7 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                                 </select>
                                                 <div class="form-hint">Define qual endereço recebe boletos individuais e em lote. Quando "escritório" e o escritório não tem e-mail, usa o e-mail do contribuinte.</div>
                                             </div>
-                                            <div class="col-md-4">
+                                            <div class="col-md-4 be-global-field">
                                                 <label class="form-label" for="be_company_email_policy">E-mails do contribuinte</label>
                                                 <select class="form-select" id="be_company_email_policy">
                                                     <option value="email_1">Apenas e-mail 1</option>
@@ -932,7 +947,7 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                                 </select>
                                                 <div class="form-hint">Usa os 3 campos do cadastro do contribuinte.</div>
                                             </div>
-                                            <div class="col-md-4">
+                                            <div class="col-md-4 be-global-field">
                                                 <label class="form-label" for="be_accountant_email_policy">Contatos do escritório</label>
                                                 <select class="form-select" id="be_accountant_email_policy">
                                                     <option value="primary">Contato principal</option>
@@ -941,13 +956,13 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                                 </select>
                                                 <div class="form-hint">Usa o contato principal, o campo geral do cadastro ou todos os contatos válidos do escritório.</div>
                                             </div>
-                                            <div class="col-md-4 d-flex align-items-end">
+                                            <div class="col-md-4 d-flex align-items-end be-global-field">
                                                 <label class="form-check mb-2">
                                                     <input class="form-check-input" id="be_include_company_copy" type="checkbox">
                                                     <span class="form-check-label">Copiar contribuinte quando enviar ao escritório</span>
                                                 </label>
                                             </div>
-                                            <div class="col-12">
+                                            <div class="col-12 be-global-field">
                                                 <label class="form-check">
                                                     <input class="form-check-input" id="be_send_grouped_pdf" type="checkbox">
                                                     <span class="form-check-label">Agrupar boletos ao escritório</span>
@@ -1772,16 +1787,98 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                 });
         }
 
+        const boletoEmailState = {settings: {}, typeTemplates: []};
+
+        function boletoEmailCategoryLabel(category) {
+            if (category === 'sindical') return 'Sindical';
+            if (category === 'patronal') return 'Patronal';
+            if (category === 'outro') return 'Outro';
+            return '';
+        }
+
+        function selectedBoletoEmailTypeId() {
+            return Number(document.getElementById('be_template_scope')?.value || 0);
+        }
+
+        function boletoEmailTypeById(typeId) {
+            return boletoEmailState.typeTemplates.find((item) => Number(item.contribution_type_id) === Number(typeId)) || null;
+        }
+
+        function renderBoletoEmailScope() {
+            const select = document.getElementById('be_template_scope');
+            if (!select) return;
+            const current = select.value || '0';
+            const options = ['<option value="0">Padrão (todos os tipos)</option>'];
+            boletoEmailState.typeTemplates.forEach((item) => {
+                const category = boletoEmailCategoryLabel(item.category);
+                const marks = [];
+                if (category) marks.push(category);
+                if (Number(item.has_template) === 1) marks.push('texto próprio');
+                if (Number(item.status) !== 1) marks.push('inativo');
+                const suffix = marks.length ? ` — ${marks.join(' · ')}` : '';
+                options.push(`<option value="${Number(item.contribution_type_id)}">${escapeHtml(item.description || 'Tipo')}${escapeHtml(suffix)}</option>`);
+            });
+            select.innerHTML = options.join('');
+            const stillThere = Array.from(select.options).some((option) => option.value === current);
+            select.value = stillThere ? current : '0';
+
+            const badges = document.getElementById('be_type_template_badges');
+            if (badges) {
+                const own = boletoEmailState.typeTemplates.filter((item) => Number(item.has_template) === 1);
+                badges.innerHTML = own.length
+                    ? own.map((item) => `<span class="badge bg-blue-lt text-blue">${escapeHtml(item.description || 'Tipo')}</span>`).join('')
+                    : '<span class="text-muted small">Nenhum tipo com texto próprio. Todos usam o padrão.</span>';
+            }
+        }
+
+        function fillBoletoEmailFields() {
+            const typeId = selectedBoletoEmailTypeId();
+            const settings = boletoEmailState.settings || {};
+            const type = typeId > 0 ? boletoEmailTypeById(typeId) : null;
+            const own = type && Number(type.has_template) === 1;
+            const source = own ? type : settings;
+            fill('be_default_subject', source.default_subject || '');
+            fill('be_intro_text', source.intro_text || '');
+            fill('be_button_label', source.button_label || '');
+            fill('be_signature_text', source.signature_text || '');
+
+            const subjectLabel = document.getElementById('be_subject_label');
+            if (subjectLabel) subjectLabel.textContent = typeId > 0 ? 'Assunto deste tipo' : 'Assunto padrão';
+            const subjectHint = document.getElementById('be_subject_hint');
+            if (subjectHint) {
+                subjectHint.textContent = typeId > 0
+                    ? 'Usado nos boletos deste tipo. Variáveis como {vencimento} continuam iguais às do padrão.'
+                    : 'Vale para tipos sem texto próprio. No lote, cada boleto usa o próprio tipo, salvo se o operador escrever outro assunto.';
+            }
+
+            document.querySelectorAll('.be-global-field').forEach((field) => {
+                field.classList.toggle('d-none', typeId > 0);
+            });
+            document.getElementById('be_type_scope_hint')?.classList.toggle('d-none', typeId <= 0);
+            const inherit = document.getElementById('be_type_inherit_hint');
+            const inheritText = document.getElementById('be_type_inherit_hint_text');
+            if (inherit) inherit.classList.toggle('d-none', typeId <= 0 || own);
+            if (inheritText && type && !own) {
+                inheritText.textContent = `${type.description || 'Este tipo'} ainda usa o texto padrão. Os campos mostram esse texto para você editar. Salvar grava um texto só deste tipo.`;
+            }
+            const resetBtn = document.getElementById('resetBoletoEmailTypeTemplateBtn');
+            if (resetBtn) resetBtn.classList.toggle('d-none', !own);
+            const saveBtn = document.getElementById('saveBoletoEmailSettingsBtn');
+            if (saveBtn && saveBtn.textContent !== 'Salvando…') {
+                saveBtn.textContent = typeId > 0 ? 'Salvar texto deste tipo' : 'Salvar template';
+            }
+        }
+
         function loadBoletoEmailSettings() {
+            const scope = document.getElementById('be_template_scope');
+            const keep = scope?.value || '0';
             fetch('/api/settings/boleto-email/')
                 .then((r) => r.json())
                 .then((payload) => {
                     if (!payload.success) { return; }
-                    const s = payload.data?.settings || {};
-                    fill('be_default_subject', s.default_subject || '');
-                    fill('be_intro_text', s.intro_text || '');
-                    fill('be_button_label', s.button_label || '');
-                    fill('be_signature_text', s.signature_text || '');
+                    boletoEmailState.settings = payload.data?.settings || {};
+                    boletoEmailState.typeTemplates = Array.isArray(payload.data?.type_templates) ? payload.data.type_templates : [];
+                    const s = boletoEmailState.settings;
                     const sel = document.getElementById('be_email_recipient');
                     if (sel) sel.value = s.email_recipient || 'company';
                     const companyPolicy = document.getElementById('be_company_email_policy');
@@ -1794,8 +1891,12 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                     if (groupedPdf) groupedPdf.checked = Number(s.send_grouped_pdf || 0) === 1;
                     const varsList = document.getElementById('boletoEmailVarsList');
                     if (varsList && payload.data?.variables) {
-                        varsList.textContent = 'Variáveis: ' + payload.data.variables.join('  ');
+                        varsList.textContent = payload.data.variables.join('  ');
                     }
+                    renderBoletoEmailScope();
+                    if (scope) scope.value = keep;
+                    if (scope && scope.value !== keep) scope.value = '0';
+                    fillBoletoEmailFields();
                 })
                 .catch(() => {});
         }
@@ -1803,23 +1904,30 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         function saveBoletoEmailSettings() {
             const btn = document.getElementById('saveBoletoEmailSettingsBtn');
             const alert = document.getElementById('boletoEmailSettingsAlert');
+            const typeId = selectedBoletoEmailTypeId();
             if (btn) { btn.disabled = true; btn.textContent = 'Salvando…'; }
             if (alert) { alert.classList.add('d-none'); }
+
+            const body = {
+                default_subject: val('be_default_subject'),
+                intro_text: val('be_intro_text'),
+                button_label: val('be_button_label'),
+                signature_text: val('be_signature_text'),
+            };
+            if (typeId > 0) {
+                body.contribution_type_id = typeId;
+            } else {
+                body.email_recipient = document.getElementById('be_email_recipient')?.value || 'company';
+                body.company_email_policy = document.getElementById('be_company_email_policy')?.value || 'email_1';
+                body.accountant_email_policy = document.getElementById('be_accountant_email_policy')?.value || 'primary';
+                body.include_company_copy = document.getElementById('be_include_company_copy')?.checked ? 1 : 0;
+                body.send_grouped_pdf = document.getElementById('be_send_grouped_pdf')?.checked ? 1 : 0;
+            }
 
             fetch('/api/settings/boleto-email/', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    default_subject: val('be_default_subject'),
-                    intro_text: val('be_intro_text'),
-                    button_label: val('be_button_label'),
-                    signature_text: val('be_signature_text'),
-                    email_recipient: document.getElementById('be_email_recipient')?.value || 'company',
-                    company_email_policy: document.getElementById('be_company_email_policy')?.value || 'email_1',
-                    accountant_email_policy: document.getElementById('be_accountant_email_policy')?.value || 'primary',
-                    include_company_copy: document.getElementById('be_include_company_copy')?.checked ? 1 : 0,
-                    send_grouped_pdf: document.getElementById('be_send_grouped_pdf')?.checked ? 1 : 0,
-                }),
+                body: JSON.stringify(body),
             })
                 .then((r) => r.json())
                 .then((payload) => {
@@ -1834,7 +1942,40 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                     showSettingsToast('Falha na comunicação com o servidor.', alert, 'danger');
                 })
                 .finally(() => {
-                    if (btn) { btn.disabled = false; btn.textContent = 'Salvar template'; }
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.textContent = typeId > 0 ? 'Salvar texto deste tipo' : 'Salvar template';
+                    }
+                });
+        }
+
+        function resetBoletoEmailTypeTemplate() {
+            const typeId = selectedBoletoEmailTypeId();
+            const type = boletoEmailTypeById(typeId);
+            if (typeId <= 0 || !type || Number(type.has_template) !== 1) return;
+            const alert = document.getElementById('boletoEmailSettingsAlert');
+            const btn = document.getElementById('resetBoletoEmailTypeTemplateBtn');
+            if (btn) btn.disabled = true;
+            fetch('/api/settings/boleto-email/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    contribution_type_id: typeId,
+                    delete_template: 1,
+                }),
+            })
+                .then((r) => r.json())
+                .then((payload) => {
+                    showSettingsToast(
+                        payload.message || (payload.success ? 'Tipo voltou ao padrão.' : 'Erro ao remover.'),
+                        alert,
+                        payload.success ? 'success' : 'danger'
+                    );
+                    if (payload.success) loadBoletoEmailSettings();
+                })
+                .catch(() => showSettingsToast('Falha na comunicação com o servidor.', alert, 'danger'))
+                .finally(() => {
+                    if (btn) btn.disabled = false;
                 });
         }
 
@@ -1993,6 +2134,8 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         document.querySelectorAll('.js-save-smtp').forEach((btn) => btn.addEventListener('click', saveSmtpSettings));
         document.getElementById('testSmtpSettingsBtn')?.addEventListener('click', testSmtpSettings);
         document.getElementById('saveBoletoEmailSettingsBtn')?.addEventListener('click', saveBoletoEmailSettings);
+        document.getElementById('resetBoletoEmailTypeTemplateBtn')?.addEventListener('click', resetBoletoEmailTypeTemplate);
+        document.getElementById('be_template_scope')?.addEventListener('change', fillBoletoEmailFields);
         document.getElementById('saveMailingSettingsBtn')?.addEventListener('click', saveMailingSettings);
         document.getElementById('copyTenantPublicPortalLinkButton')?.addEventListener('click', () => {
             const url = document.getElementById('copyTenantPublicPortalLinkButton')?.dataset.portalUrl || '';

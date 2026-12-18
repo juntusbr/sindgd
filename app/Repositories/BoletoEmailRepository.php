@@ -115,6 +115,135 @@ final class BoletoEmailRepository
     }
 
     /**
+     * Textos próprios por tipo. A chave é contribution_type_id.
+     * Tipos sem linha não entram: o envio cai no template padrão.
+     *
+     * @return array<int, array{default_subject:string, intro_text:?string, button_label:string, signature_text:?string}>
+     */
+    public function typeTemplatesById(int $tenantId): array
+    {
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT contribution_type_id, default_subject, intro_text, button_label, signature_text
+             FROM tenant_boleto_email_type_templates
+             WHERE tenant_id = :tenant_id'
+        );
+        $statement->execute(['tenant_id' => $tenantId]);
+        $map = [];
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $map[(int) $row['contribution_type_id']] = [
+                'default_subject' => (string) $row['default_subject'],
+                'intro_text' => $row['intro_text'] !== null ? (string) $row['intro_text'] : null,
+                'button_label' => (string) $row['button_label'],
+                'signature_text' => $row['signature_text'] !== null ? (string) $row['signature_text'] : null,
+            ];
+        }
+
+        return $map;
+    }
+
+    /**
+     * Tipos ativos e, se já houver texto próprio, tipos inativos ainda referenciados.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function typeTemplateCatalog(int $tenantId): array
+    {
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT contribution_types.id AS contribution_type_id,
+                    contribution_types.description,
+                    contribution_types.category,
+                    contribution_types.status,
+                    templates.default_subject,
+                    templates.intro_text,
+                    templates.button_label,
+                    templates.signature_text
+             FROM contribution_types
+             LEFT JOIN tenant_boleto_email_type_templates templates
+                ON templates.tenant_id = contribution_types.tenant_id
+               AND templates.contribution_type_id = contribution_types.id
+             WHERE contribution_types.tenant_id = :tenant_id
+               AND (contribution_types.status = 1 OR templates.contribution_type_id IS NOT NULL)
+             ORDER BY contribution_types.status DESC, contribution_types.description ASC, contribution_types.id ASC'
+        );
+        $statement->execute(['tenant_id' => $tenantId]);
+        $rows = [];
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $hasTemplate = $row['default_subject'] !== null && trim((string) $row['default_subject']) !== '';
+            $rows[] = [
+                'contribution_type_id' => (int) $row['contribution_type_id'],
+                'description' => (string) $row['description'],
+                'category' => $row['category'] !== null ? (string) $row['category'] : null,
+                'status' => (int) $row['status'],
+                'has_template' => $hasTemplate ? 1 : 0,
+                'default_subject' => $hasTemplate ? (string) $row['default_subject'] : null,
+                'intro_text' => $hasTemplate && $row['intro_text'] !== null ? (string) $row['intro_text'] : null,
+                'button_label' => $hasTemplate ? (string) $row['button_label'] : null,
+                'signature_text' => $hasTemplate && $row['signature_text'] !== null ? (string) $row['signature_text'] : null,
+            ];
+        }
+
+        return $rows;
+    }
+
+    public function tenantOwnsContributionType(int $tenantId, int $contributionTypeId): bool
+    {
+        if ($contributionTypeId <= 0) {
+            return false;
+        }
+
+        $statement = Database::getInstance()->getConnection()->prepare(
+            'SELECT 1
+             FROM contribution_types
+             WHERE id = :id AND tenant_id = :tenant_id
+             LIMIT 1'
+        );
+        $statement->execute([
+            'id' => $contributionTypeId,
+            'tenant_id' => $tenantId,
+        ]);
+
+        return $statement->fetchColumn() !== false;
+    }
+
+    /**
+     * @param array{default_subject:string, intro_text:?string, button_label:string, signature_text:?string, updated_by:int} $values
+     */
+    public function saveTypeTemplate(int $tenantId, int $contributionTypeId, array $values): void
+    {
+        Database::getInstance()->getConnection()->prepare(
+            'INSERT INTO tenant_boleto_email_type_templates
+                (tenant_id, contribution_type_id, default_subject, intro_text, button_label, signature_text, updated_by)
+             VALUES
+                (:tenant_id, :contribution_type_id, :default_subject, :intro_text, :button_label, :signature_text, :updated_by)
+             ON DUPLICATE KEY UPDATE
+                default_subject = VALUES(default_subject),
+                intro_text = VALUES(intro_text),
+                button_label = VALUES(button_label),
+                signature_text = VALUES(signature_text),
+                updated_by = VALUES(updated_by)'
+        )->execute([
+            'tenant_id' => $tenantId,
+            'contribution_type_id' => $contributionTypeId,
+            'default_subject' => $values['default_subject'],
+            'intro_text' => $values['intro_text'],
+            'button_label' => $values['button_label'],
+            'signature_text' => $values['signature_text'],
+            'updated_by' => $values['updated_by'],
+        ]);
+    }
+
+    public function deleteTypeTemplate(int $tenantId, int $contributionTypeId): void
+    {
+        Database::getInstance()->getConnection()->prepare(
+            'DELETE FROM tenant_boleto_email_type_templates
+             WHERE tenant_id = :tenant_id AND contribution_type_id = :contribution_type_id'
+        )->execute([
+            'tenant_id' => $tenantId,
+            'contribution_type_id' => $contributionTypeId,
+        ]);
+    }
+
+    /**
      * @param array{status:string, exercise_year:int, contribution_type_id:int, company_id:int, accountant_id:int, city_id?:int} $filters
      * @return array<int, array<string, mixed>>
      */

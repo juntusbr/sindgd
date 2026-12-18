@@ -14,6 +14,7 @@ Esta pasta registra entregas funcionais do SindG em ordem cronologica.
 - Pendencias conhecidas e proximos passos.
 
 ## Historico
+- [2026-12-17 - Template de e-mail de boleto por tipo de contribuição](2026-12-17_template-email-boleto-por-tipo.md)
 - [2026-11-26 - Impressão em lote: somente sem e-mail elegível](2026-11-26_impressao-lote-sem-email.md)
 - [2026-10-27 - Prospecção RF: conferência com a Receita e busca de empresas](2026-10-27_prospeccao-rf.md)
 - [2026-08-03 - Hardening de Segurança: correções da auditoria completa](2026-08-03_hardening-seguranca-auditoria.md)

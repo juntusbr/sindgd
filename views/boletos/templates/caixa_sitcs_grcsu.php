@@ -5,6 +5,8 @@
  */
 $boleto = $data['boleto'];
 $charges = $data['charges'];
+$homologationSample = !empty($data['homologation_sample']);
+$homologationDvGeral = trim((string) ($data['homologation_dv_geral'] ?? ''));
 $tenantName = (string) ($boleto['tenant_name'] ?? $user['tenant_name'] ?? 'Sindicato');
 $tenantDocument = (string) ($boleto['tenant_document'] ?? '');
 $tenantAddress = trim((string) ($boleto['tenant_address'] ?? ''));
@@ -206,6 +208,17 @@ $formatZip = static function (string $value): string {
         .barcode-bar.w { border-left: 2px solid #000; }
         .barcode-space.n { width: 1px; }
         .barcode-space.w { width: 2px; }
+        .homologation-banner {
+            background: #fef3c7;
+            border: 2px solid #d97706;
+            color: #92400e;
+            font-size: 11px;
+            font-weight: 700;
+            line-height: 1.35;
+            margin-bottom: 10px;
+            padding: 8px 10px;
+            text-align: center;
+        }
         @page { size: A4; margin: 0; }
         @media print {
             body { background: #fff; }
@@ -222,6 +235,13 @@ $formatZip = static function (string $value): string {
     </div>
 
     <main class="sheet">
+        <?php if ($homologationSample): ?>
+        <div class="homologation-banner">
+            AMOSTRA DE HOMOLOGAÇÃO — guia não registrada na Caixa. O código de barras é calculado localmente (SIGCB) só para validação de layout;
+            leitura ou pagamento não confirma título no banco.<?php if ($homologationDvGeral !== ''): ?>
+            <br>DV geral (4º campo da linha digitável): <strong><?= $this->e($homologationDvGeral) ?></strong><?php endif; ?>
+        </div>
+        <?php endif; ?>
         <div class="grcsu">
             <section class="via">
                 <div class="via-label">1ª Via - Contribuinte</div>

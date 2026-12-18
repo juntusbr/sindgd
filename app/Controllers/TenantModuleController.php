@@ -488,13 +488,16 @@ final class TenantModuleController extends Controller
         }
 
         $tenantId = $this->tenantId($user);
+        $boletoEmailRepository = new BoletoEmailRepository();
+        $boletoEmailDefaults = $boletoEmailRepository->settings($tenantId);
+        $boletoEmailDefaults['type_templates'] = $boletoEmailRepository->typeTemplatesById($tenantId);
 
         $this->render('pages/boletos.php', [
             'title'               => 'Guias e Boletos',
             'user'                => $user,
             'panel'               => 'tenant',
             'theme'               => 'light',
-            'boletoEmailDefaults' => (new BoletoEmailRepository())->settings($tenantId),
+            'boletoEmailDefaults' => $boletoEmailDefaults,
             'shiftDueDateToBusinessDay' => (new CalendarService())->shiftsDueDateToBusinessDay($tenantId),
         ]);
     }
@@ -1546,9 +1549,11 @@ final class TenantModuleController extends Controller
         }
 
         $repository = new BoletoEmailRepository();
+        $tenantId = $this->tenantId($user);
         $this->respond(true, [
-            'settings' => $repository->settings($this->tenantId($user)),
+            'settings' => $repository->settings($tenantId),
             'variables' => $repository->variables(),
+            'type_templates' => $repository->typeTemplateCatalog($tenantId),
         ], '');
     }
 
@@ -1583,6 +1588,22 @@ final class TenantModuleController extends Controller
 
         $payload  = json_decode(file_get_contents('php://input') ?: '{}', true) ?: [];
         $tenantId = $this->tenantId($user);
+        $repository = new BoletoEmailRepository();
+        $contributionTypeId = (int) ($payload['contribution_type_id'] ?? 0);
+
+        if (!empty($payload['delete_template'])) {
+            if ($contributionTypeId <= 0 || !$repository->tenantOwnsContributionType($tenantId, $contributionTypeId)) {
+                $this->respond(false, [], 'Tipo de contribuição não encontrado.', 422);
+                return;
+            }
+
+            $repository->deleteTypeTemplate($tenantId, $contributionTypeId);
+            $this->auditLog('DELETE', 'tenant_boleto_email_type_templates', $contributionTypeId, [], [
+                'contribution_type_id' => $contributionTypeId,
+            ], $tenantId);
+            $this->respond(true, [], 'Este tipo voltou a usar o template padrão.');
+            return;
+        }
 
         $defaultSubject  = $this->limitedPlainText($payload['default_subject'] ?? 'Boleto de Contribuição — Vcto {vencimento}', 255);
         $introText       = $this->limitedText($payload['intro_text'] ?? '', 4000);
@@ -1601,7 +1622,7 @@ final class TenantModuleController extends Controller
         $sendGroupedPdf = !empty($payload['send_grouped_pdf']) ? 1 : 0;
 
         if ($defaultSubject === null || trim($defaultSubject) === '') {
-            $this->respond(false, [], 'Assunto padrão é obrigatório.', 422);
+            $this->respond(false, [], $contributionTypeId > 0 ? 'Assunto deste tipo é obrigatório.' : 'Assunto padrão é obrigatório.', 422);
             return;
         }
 
@@ -1610,7 +1631,29 @@ final class TenantModuleController extends Controller
             return;
         }
 
-        (new BoletoEmailRepository())->saveSettings($tenantId, [
+        if ($contributionTypeId > 0) {
+            if (!$repository->tenantOwnsContributionType($tenantId, $contributionTypeId)) {
+                $this->respond(false, [], 'Tipo de contribuição não encontrado.', 422);
+                return;
+            }
+
+            $repository->saveTypeTemplate($tenantId, $contributionTypeId, [
+                'default_subject' => trim($defaultSubject),
+                'intro_text' => $introText !== '' ? $introText : null,
+                'button_label' => trim($buttonLabel),
+                'signature_text' => $signatureText !== '' ? $signatureText : null,
+                'updated_by' => (int) ($user['id'] ?? 0),
+            ]);
+            $this->auditLog('UPDATE', 'tenant_boleto_email_type_templates', $contributionTypeId, [], [
+                'contribution_type_id' => $contributionTypeId,
+                'default_subject' => trim($defaultSubject),
+                'button_label' => trim($buttonLabel),
+            ], $tenantId);
+            $this->respond(true, [], 'Texto deste tipo de contribuição salvo com sucesso.');
+            return;
+        }
+
+        $repository->saveSettings($tenantId, [
             'default_subject' => trim($defaultSubject),
             'intro_text'      => $introText !== '' ? $introText : null,
             'button_label'    => trim($buttonLabel),

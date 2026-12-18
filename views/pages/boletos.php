@@ -243,7 +243,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                         <span id="advancedFiltersBadge" class="badge bg-blue-lt ms-1 d-none">ativo</span>
                     </button>
                     <div class="collapse" id="boletosAdvancedFilters">
-                        <div class="sindg-filter-grid mt-2" style="max-width: 480px">
+                        <div class="sindg-filter-grid mt-2">
                             <div>
                                 <label class="form-label" for="filterBatch">Lote</label>
                                 <select class="form-select" id="filterBatch"></select>
@@ -251,6 +251,16 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                             <div>
                                 <label class="form-label" for="filterCreatedDate">Dia gerado</label>
                                 <input class="form-control" id="filterCreatedDate" type="date">
+                            </div>
+                            <div>
+                                <label class="form-label" for="filterPatronalSigcbDv" title="4º campo da linha digitável (DV geral do código de barras FEBRABAN)">DV geral</label>
+                                <select class="form-select" id="filterPatronalSigcbDv">
+                                    <option value="">Todos</option>
+                                    <option value="none">Sem código de barras</option>
+                                    <?php for ($dv = 0; $dv <= 9; $dv++): ?>
+                                    <option value="<?= $dv ?>"><?= $dv ?></option>
+                                    <?php endfor; ?>
+                                </select>
                             </div>
                         </div>
                     </div>
@@ -352,6 +362,12 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     <select class="form-select" id="sitcsAccount"></select>
                 </div>
                 <div class="ms-auto btn-list" id="cnabToolbar">
+                    <?php if ($canManage): ?>
+                    <button class="btn btn-outline-warning" type="button" id="sitcsHomologationHelpButton"
+                            data-sindg-tooltip
+                            title="Gere amostra GRCSU com nosso n&uacute;mero e c&oacute;digo de barras locais (sem registro na Caixa) para homologa&ccedil;&atilde;o presencial."
+                            aria-label="Homologação Caixa SITCS">Homologação Caixa</button>
+                    <?php endif; ?>
                     <?php if ($canRemittance): ?>
                     <button class="btn" type="button" data-bs-toggle="modal" data-bs-target="#lotesModal"
                             data-sindg-tooltip
@@ -411,6 +427,16 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                         <div>
                             <label class="form-label" for="filterGuiasCompany">Contribuinte</label>
                             <select class="form-select" id="filterGuiasCompany"></select>
+                        </div>
+                        <div>
+                            <label class="form-label" for="filterGuiasSigcbDv" title="4º campo da linha digitável SIGCB (dígito verificador geral do código de barras)">DV geral</label>
+                            <select class="form-select" id="filterGuiasSigcbDv">
+                                <option value="">Todos</option>
+                                <option value="none">Sem código de barras</option>
+                                <?php for ($dv = 0; $dv <= 9; $dv++): ?>
+                                <option value="<?= $dv ?>"><?= $dv ?></option>
+                                <?php endfor; ?>
+                            </select>
                         </div>
                         <div class="btn-list">
                             <button class="btn" type="button" id="applyGuiasFiltersButton">Filtrar</button>
@@ -473,6 +499,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                             <th class="d-none-until-800">Tipo</th>
                             <th class="d-none-until-900">Exerc&iacute;cio</th>
                             <th>Nosso N&uacute;mero</th>
+                            <th class="d-none-until-1000" title="DV geral do código de barras (4º campo da linha digitável)">DV</th>
                             <th>Vencimento</th>
                             <th class="d-none-until-1100">Capital social</th>
                             <th>Valor</th>
@@ -1179,6 +1206,50 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     </div>
 </div>
 
+<?php if ($canManage && $hasCnab): ?>
+<div class="modal modal-blur fade" id="sitcsHomologationModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <form class="modal-content" id="sitcsHomologationForm">
+            <div class="modal-header">
+                <h5 class="modal-title">Homologação Caixa (amostra GRCSU)</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="sitcs_homologation_boleto_id">
+                <div class="alert alert-warning py-2 mb-3">
+                    Gera impressão com <strong>nosso número</strong> e <strong>código de barras SIGCB</strong> que você informar.
+                    Nada é gravado no banco nem na guia — título <strong>não fica registrado</strong> na Caixa (amostra para levar na agência).
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="sitcs_homologation_company">Contribuinte</label>
+                    <div class="form-control-plaintext fw-semibold" id="sitcs_homologation_company">—</div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="sitcs_homologation_nosso_numero">Nosso número (homologação)</label>
+                    <input class="form-control" id="sitcs_homologation_nosso_numero" type="text" inputmode="numeric" maxlength="15"
+                           placeholder="Ex.: sequencial de teste" required>
+                    <div class="form-hint" id="sitcs_homologation_nosso_hint">
+                        Número sequencial de teste (máx. 15 dígitos). O 4º campo da linha digitável (DV geral) depende do cálculo SIGCB — não coincide com o dígito do nosso número.
+                        Para levar na agência um jogo com cada DV geral possível (<strong>1 a 9</strong> no SIGCB), use <strong>Kit DV 1–9</strong> (9 guias).
+                        <span class="d-none" id="sitcs_homologation_nosso_hint_last"></span>
+                    </div>
+                </div>
+                <div class="mb-0">
+                    <label class="form-label" for="sitcs_homologation_reference_date">Data de referência (encargos)</label>
+                    <input class="form-control" id="sitcs_homologation_reference_date" type="date" required>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn" data-bs-dismiss="modal">Fechar</button>
+                <button type="button" class="btn btn-outline-warning" id="sitcs_homologation_dv_suite_btn"
+                        title="Gera 9 páginas: uma amostra para cada DV geral (1–9) do código de barras SIGCB">Kit DV 1–9 (9 guias)</button>
+                <button type="submit" class="btn btn-orange">Abrir amostra para impressão</button>
+            </div>
+        </form>
+    </div>
+</div>
+<?php endif; ?>
+
 <?php if ($canRemittance): ?>
 <div class="modal modal-blur fade" id="remittanceConfirmModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable" role="document">
@@ -1357,13 +1428,14 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     </div>
                 </div>
                 <div class="row g-3">
+                    <div class="col-12" id="emailBatchTemplateHint"></div>
                     <div class="col-12">
-                        <label class="form-label" for="emailBatch_subject">Assunto <span class="text-danger">*</span></label>
-                        <input type="text" class="form-control" id="emailBatch_subject" required>
+                        <label class="form-label" for="emailBatch_subject" id="emailBatchSubjectLabel">Assunto</label>
+                        <input type="text" class="form-control" id="emailBatch_subject">
                     </div>
                     <div class="col-12">
-                        <label class="form-label" for="emailBatch_message">Mensagem adicional</label>
-                        <textarea class="form-control" id="emailBatch_message" rows="3" placeholder="Texto opcional que aparecerá no corpo de cada e-mail antes das informações do boleto."></textarea>
+                        <label class="form-label" for="emailBatch_message">Mensagem</label>
+                        <textarea class="form-control" id="emailBatch_message" rows="3" placeholder="Opcional. Preencha só se quiser a mesma mensagem em todo o lote."></textarea>
                     </div>
                 </div>
             </div>
@@ -1495,6 +1567,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                         <input type="text" class="form-control" id="emailBoleto_to_name">
                     </div>
                     <div class="col-12">
+                        <div class="alert alert-light border mb-0 d-none" id="emailBoletoTemplateHint"></div>
+                    </div>
+                    <div class="col-12">
                         <label class="form-label" for="emailBoleto_subject">Assunto <span class="text-danger">*</span></label>
                         <input type="text" class="form-control" id="emailBoleto_subject" required>
                     </div>
@@ -1567,6 +1642,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     let restoreVoidedModal = null;
     let statusModal = null;
     let secondCopyModal = null;
+    let sitcsHomologationModal = null;
     let reconcileModal = null;
     let editDueDateModal = null;
     let cancelBatchModal = null;
@@ -2286,6 +2362,8 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (loteId) params.set('billing_batch_id', loteId);
         if (accountantId) params.set('accountant_id', accountantId);
         if (companyId) params.set('company_id', companyId);
+        const sigcbDv = document.getElementById('filterGuiasSigcbDv')?.value;
+        if (sigcbDv) params.set('barcode_dv_geral', sigcbDv);
         return params.toString();
     }
 
@@ -2358,12 +2436,15 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     function loadGuias(page = guiasPagination.page || 1) {
         const body = document.getElementById('guiasTableBody');
         if (!body) return Promise.resolve();
-        body.innerHTML = '<tr><td colspan="10" class="text-muted">Carregando guias...</td></tr>';
+        body.innerHTML = '<tr><td colspan="11" class="text-muted">Carregando guias...</td></tr>';
         const query = filterGuiasQuery(page);
         return fetch(`/api/boletos/?${query}`)
             .then((r) => r.json())
             .then((payload) => {
                 if (!payload.success) { showToast(payload.message); return; }
+                if (payload.meta?.sigcb_dv_scan_capped && payload.message) {
+                    showToast(payload.message);
+                }
                 guias = payload.data;
                 guiasPagination = payload.meta?.pagination || {
                     page: Number(page || 1),
@@ -2381,7 +2462,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (!body) return;
         const trashIcon = '<svg xmlns="http://www.w3.org/2000/svg" class="icon icon-sm" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></svg>';
         if (guias.length === 0) {
-            body.innerHTML = '<tr><td colspan="10" class="text-muted">Nenhuma guia encontrada.</td></tr>';
+            body.innerHTML = '<tr><td colspan="11" class="text-muted">Nenhuma guia encontrada.</td></tr>';
             renderGuiasPagination();
             return;
         }
@@ -2399,6 +2480,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     <span class="text-muted">${escapeHtml(item.nosso_numero || '—')}</span>
                     ${sitcsPendingRemittanceHintHtml(item)}
                 </td>
+                <td class="d-none-until-1000 text-center" title="DV geral (linha digitável)">${item.sigcb_dv_geral != null && item.sigcb_dv_geral !== '' ? escapeHtml(String(item.sigcb_dv_geral)) : '—'}</td>
                 <td>${dateLabel(item.due_date)}</td>
                 <td class="d-none-until-1100">${item.capital_social === null || item.capital_social === undefined || item.capital_social === '' ? '—' : money(item.capital_social)}</td>
                 <td>${money(totalDue)}</td>
@@ -2408,6 +2490,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                     <div class="sindg-actions">
                         ${window.SindGAction ? window.SindGAction.button('details', item.id, 'i', 'Detalhes', 'btn-outline-secondary') : `<button class="btn btn-sm btn-icon sindg-action-btn btn-outline-secondary" type="button" data-action="details" data-id="${item.id}" title="Detalhes">i</button>`}
                         ${canSecondCopyBoletos && ['open', 'partial'].includes(item.status) ? (window.SindGAction ? window.SindGAction.button('second-copy', item.id, '🖨', 'Imprimir ou baixar guia', 'btn-outline-secondary') : `<button class="btn btn-sm btn-icon sindg-action-btn btn-outline-secondary" type="button" data-action="second-copy" data-id="${item.id}" title="Imprimir ou baixar guia">🖨</button>`) : ''}
+                        ${canManageBoletos && ['open', 'partial'].includes(item.status) ? (window.SindGAction ? window.SindGAction.button('homologation-sitcs', item.id, 'H', 'Amostra homologação Caixa (barras local)', 'btn-outline-warning') : `<button class="btn btn-sm btn-icon sindg-action-btn btn-outline-warning" type="button" data-action="homologation-sitcs" data-id="${item.id}" title="Amostra homologação Caixa (barras local)">H</button>`) : ''}
                         ${canEmailBoletos && ['open', 'partial'].includes(item.status) ? (window.SindGAction ? window.SindGAction.button('email-boleto', item.id, '&#9993;', 'Enviar por e-mail', 'btn-outline-secondary') : `<button class="btn btn-sm btn-icon sindg-action-btn btn-outline-secondary" type="button" data-action="email-boleto" data-id="${item.id}" title="Enviar por e-mail">&#9993;</button>`) : ''}
                         ${canPaymentBoletos && !['paid', 'cancelled', 'voided'].includes(item.status) ? (window.SindGAction ? window.SindGAction.button('payment', item.id, '$', 'Baixa manual', 'btn-outline-teal', `data-amount="${totalDue}"`) : `<button class="btn btn-sm btn-icon sindg-action-btn btn-outline-teal" type="button" data-action="payment" data-id="${item.id}" data-amount="${totalDue}" title="Baixa manual">$</button>`) : ''}
                         ${canVoidManualPayment(item) ? (window.SindGAction ? window.SindGAction.button('void-payment', item.id, '!', 'Desconsiderar baixa manual', 'btn-outline-danger') : `<button class="btn btn-sm btn-icon sindg-action-btn btn-outline-danger" type="button" data-action="void-payment" data-id="${item.id}" title="Desconsiderar baixa manual">!</button>`) : ''}
@@ -3025,7 +3108,8 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     function syncAdvancedFiltersBadge() {
         const batchVal = document.getElementById('filterBatch')?.value || '';
         const dateVal  = document.getElementById('filterCreatedDate')?.value || '';
-        const hasActive = batchVal !== '' || dateVal !== '';
+        const sigcbDvVal = document.getElementById('filterPatronalSigcbDv')?.value || '';
+        const hasActive = batchVal !== '' || dateVal !== '' || sigcbDvVal !== '';
         const badge = document.getElementById('advancedFiltersBadge');
         if (badge) badge.classList.toggle('d-none', !hasActive);
         if (hasActive) {
@@ -3062,6 +3146,8 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (cityId) params.set('city_id', cityId);
         if (batchId) params.set('billing_batch_id', batchId);
         if (createdDate) params.set('created_date', createdDate);
+        const sigcbDv = document.getElementById('filterPatronalSigcbDv')?.value;
+        if (sigcbDv) params.set('barcode_dv_geral', sigcbDv);
 
         return params.toString();
     }
@@ -3094,6 +3180,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 if (!payload.success) {
                     showToast(payload.message);
                     return;
+                }
+                if (payload.meta?.sigcb_dv_scan_capped && payload.message) {
+                    showToast(payload.message);
                 }
 
                 boletos = payload.data;
@@ -5206,6 +5295,43 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             .catch(() => showToast('Não foi possível calcular a segunda via.'));
     }
 
+    function openSitcsHomologationModal(item) {
+        if (!canManageBoletos || !['open', 'partial'].includes(item.status)) {
+            showToast('Homologação disponível apenas para guias em aberto ou parciais.');
+            return;
+        }
+        document.getElementById('sitcsHomologationForm')?.reset();
+        document.getElementById('sitcs_homologation_boleto_id').value = item.id;
+        document.getElementById('sitcs_homologation_company').textContent = item.razao_social || 'Contribuinte';
+        const nnInput = document.getElementById('sitcs_homologation_nosso_numero');
+        const lastHint = document.getElementById('sitcs_homologation_nosso_hint_last');
+        if (nnInput) nnInput.value = '';
+        if (lastHint) {
+            lastHint.textContent = '';
+            lastHint.classList.add('d-none');
+        }
+        document.getElementById('sitcs_homologation_reference_date').value = new Date().toISOString().slice(0, 10);
+        sitcsHomologationModal?.show();
+        fetch(`/api/boletos/sitcs-homologation-suggested-nosso-numero/?id=${encodeURIComponent(item.id)}`)
+            .then((response) => response.json())
+            .then((payload) => {
+                if (!payload.success || !nnInput) return;
+                const suggested = String(payload.data?.suggested_nosso_numero ?? '');
+                if (suggested !== '') {
+                    nnInput.value = suggested;
+                }
+                const last = payload.data?.last_nosso_numero;
+                if (lastHint && last != null && String(last) !== '') {
+                    lastHint.textContent = ` Último no SindG nesta conta: ${last} → sugerido ${suggested}.`;
+                    lastHint.classList.remove('d-none');
+                } else if (lastHint) {
+                    lastHint.textContent = ' Nenhum nosso número gravado ainda nesta conta — sugerido começar em 1.';
+                    lastHint.classList.remove('d-none');
+                }
+            })
+            .catch(() => {});
+    }
+
     function openSecondCopyModal(item) {
         document.getElementById('secondCopyForm').reset();
         document.getElementById('second_copy_boleto_id').value = item.id;
@@ -5215,36 +5341,64 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         loadSecondCopyPreview();
     }
 
-    function boletoEmailBatchSampleItem(previewRow = {}) {
+    function emailTemplateForType(typeId) {
+        const map = boletoEmailDefaults.type_templates || {};
+        const own = map[String(typeId)] || map[Number(typeId)] || null;
+        if (own && String(own.default_subject || '').trim() !== '') {
+            return {
+                default_subject: own.default_subject || '',
+                intro_text: own.intro_text || '',
+                source: 'type',
+            };
+        }
+
         return {
-            razao_social: previewRow.contribuinte || '',
-            accountant_name: previewRow.accountant_name || '',
-            cnpj: previewRow.cnpj || '',
-            protocol: previewRow.protocol || '',
-            due_date: previewRow.due_date || '',
-            amount_original: previewRow.amount_original,
-            exercise_year: previewRow.exercise_year || '',
-            contribution_type_description: previewRow.contribution_type_description || '',
+            default_subject: boletoEmailDefaults.default_subject || 'Boleto de Contribuição — Vcto {vencimento}',
+            intro_text: boletoEmailDefaults.intro_text || '',
+            source: 'default',
         };
     }
 
-    function boletoEmailBatchToName(item) {
-        if ((boletoEmailDefaults.email_recipient || 'company') === 'accountant') {
-            return item.accountant_name || item.razao_social || '';
-        }
-        return item.razao_social || '';
-    }
-
-    function fillEmailBatchTemplateFields(previewRow = {}) {
-        const item = boletoEmailBatchSampleItem(previewRow);
-        const toName = boletoEmailBatchToName(item);
+    function applyEmailBatchTemplateFields(queryString) {
+        const params = new URLSearchParams(queryString || '');
+        const typeId = Number(params.get('contribution_type_id') || 0);
         const subjectEl = document.getElementById('emailBatch_subject');
         const messageEl = document.getElementById('emailBatch_message');
+        const hint = document.getElementById('emailBatchTemplateHint');
+        const subjectLabel = document.getElementById('emailBatchSubjectLabel');
+        const mixed = typeId <= 0;
+        let subject = '';
+        let message = '';
+        if (!mixed) {
+            const template = emailTemplateForType(typeId);
+            subject = template.default_subject || '';
+            message = template.intro_text || '';
+            if (hint) {
+                hint.className = 'alert alert-light border mb-0';
+                hint.textContent = template.source === 'type'
+                    ? 'O filtro é um único tipo, com texto próprio. Os campos mostram esse texto, ainda com variáveis ({vencimento}, {contribuinte} e as demais). Sem alteração, cada boleto recebe o template do próprio tipo. Altere assunto ou mensagem somente para substituir em todo o lote.'
+                    : 'O filtro é um único tipo, sem texto próprio. Os campos mostram o template padrão. Sem alteração, o lote usa o padrão. Altere assunto ou mensagem somente para substituir em todo o lote.';
+            }
+        } else if (hint) {
+            hint.className = 'alert alert-info mb-0';
+            hint.textContent = 'Os filtros misturam tipos de contribuição. Cada boleto usa o assunto, o texto, o botão e a assinatura do próprio tipo — ou o padrão, se o tipo não tiver texto. Não há um assunto único. Preencha assunto ou mensagem apenas se quiser substituir isso em todo o lote.';
+        }
+        if (subjectLabel) {
+            subjectLabel.textContent = mixed ? 'Assunto (opcional)' : 'Assunto';
+        }
         if (subjectEl) {
-            subjectEl.value = renderBoletoEmailTemplate(boletoEmailDefaults.default_subject || '', item, toName);
+            subjectEl.value = subject;
+            subjectEl.dataset.templateBaseline = subject;
+            subjectEl.placeholder = mixed
+                ? 'Vazio: cada boleto usa o assunto do próprio tipo.'
+                : 'Variáveis como {vencimento} são trocadas em cada boleto.';
         }
         if (messageEl) {
-            messageEl.value = renderBoletoEmailTemplate(boletoEmailDefaults.intro_text || '', item, toName);
+            messageEl.value = message;
+            messageEl.dataset.templateBaseline = message;
+            messageEl.placeholder = mixed
+                ? 'Vazio: cada boleto usa o texto do próprio tipo.'
+                : 'Variáveis são trocadas em cada boleto. Limpe e envie só se quiser mensagem em branco em todo o lote.';
         }
     }
 
@@ -5253,10 +5407,20 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         document.getElementById('emailBoletoForm').reset();
         document.getElementById('emailBoleto_id').value = item.id;
         const emails = resolveItemEmails(item);
+        const template = emailTemplateForType(item.contribution_type_id);
+        const toName = item.razao_social || '';
         document.getElementById('emailBoleto_to_email').value = emails.join(', ');
-        document.getElementById('emailBoleto_to_name').value = item.razao_social || '';
-        document.getElementById('emailBoleto_subject').value = renderBoletoEmailTemplate(boletoEmailDefaults.default_subject || '', item, item.razao_social || '');
-        document.getElementById('emailBoleto_message').value = renderBoletoEmailTemplate(boletoEmailDefaults.intro_text || '', item, item.razao_social || '');
+        document.getElementById('emailBoleto_to_name').value = toName;
+        document.getElementById('emailBoleto_subject').value = renderBoletoEmailTemplate(template.default_subject || '', item, toName);
+        document.getElementById('emailBoleto_message').value = renderBoletoEmailTemplate(template.intro_text || '', item, toName);
+        const hint = document.getElementById('emailBoletoTemplateHint');
+        if (hint) {
+            const typeName = item.contribution_type_description || 'deste boleto';
+            hint.classList.remove('d-none');
+            hint.textContent = template.source === 'type'
+                ? `Pré-preenchido com o texto de ${typeName}. O que você editar vale só para este envio. Botão e assinatura seguem o template desse tipo.`
+                : `O tipo ${typeName} usa o template padrão. O que você editar no assunto ou na mensagem vale só para este envio.`;
+        }
         emailBoletoModal.show();
     }
 
@@ -5337,7 +5501,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (resetForm) {
             document.getElementById('emailBatchForm').reset();
             document.getElementById('emailBatchConsolidateWrap')?.classList.add('d-none');
-            fillEmailBatchTemplateFields({});
+            applyEmailBatchTemplateFields(queryFn());
         }
         const info = document.getElementById('emailBatchInfo');
         info.className = 'alert alert-info';
@@ -5378,12 +5542,6 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                 const toSend = Number(data.will_send || 0);
                 const recipientCount = Number(data.recipient_count || 0);
                 setEmailBatchSummary(data, data.sendable_preview || [], data.ignored_preview || []);
-                if (resetForm) {
-                    const sample = (data.sendable_preview || [])[0];
-                    if (sample) {
-                        fillEmailBatchTemplateFields(sample);
-                    }
-                }
                 if (toSend === 0) {
                     info.className = 'alert alert-warning';
                     info.textContent = 'Nenhum boleto em aberto/parcial com e-mail cadastrado nos filtros atuais.';
@@ -5854,13 +6012,32 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         const params = new URLSearchParams(activeQueryFn());
 
         const groupedPdfActive = document.getElementById('emailBatchGroupedPdfWrap') && !document.getElementById('emailBatchGroupedPdfWrap').classList.contains('d-none');
+        const subjectEl = document.getElementById('emailBatch_subject');
+        const messageEl = document.getElementById('emailBatch_message');
+        const subject = subjectEl?.value.trim() || '';
+        const message = messageEl?.value.trim() || '';
+        const subjectBaseline = (subjectEl?.dataset.templateBaseline || '').trim();
+        const messageBaseline = (messageEl?.dataset.templateBaseline || '').trim();
+        const overrideSubject = subject !== subjectBaseline;
+        const overrideMessage = message !== messageBaseline;
+        if (overrideSubject && subject === '') {
+            const info = document.getElementById('emailBatchInfo');
+            if (info) {
+                info.className = 'alert alert-warning';
+                info.textContent = 'Informe o assunto para substituir o template em todo o lote, ou restaure o texto sugerido.';
+            }
+            return Promise.resolve();
+        }
         const sendLabel = 'Enviando lote por e-mail...';
         return runButtonLoading(btn, () => fetch(`/api/boletos/email/batch/?${params.toString()}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                subject: document.getElementById('emailBatch_subject').value.trim(),
-                message: document.getElementById('emailBatch_message').value.trim(),
+                use_type_templates: 1,
+                override_subject: overrideSubject ? 1 : 0,
+                override_message: overrideMessage ? 1 : 0,
+                subject: overrideSubject ? subject : '',
+                message: overrideMessage ? message : '',
                 consolidate_by_accountant: document.getElementById('emailBatch_consolidate_by_accountant')?.checked ? 1 : 0,
             }),
         })
@@ -5996,6 +6173,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
     });
     document.getElementById('filterBatch')?.addEventListener('change', syncAdvancedFiltersBadge);
     document.getElementById('filterCreatedDate')?.addEventListener('change', syncAdvancedFiltersBadge);
+    document.getElementById('filterPatronalSigcbDv')?.addEventListener('change', syncAdvancedFiltersBadge);
     document.getElementById('applyGuiasFiltersButton')?.addEventListener('click', (event) => {
         runButtonLoading(event.currentTarget, () => loadGuias(1), 'Carregando guias...');
     });
@@ -6227,6 +6405,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (!item) { showToast('Guia nao encontrada na lista.'); return; }
         if (button.dataset.action === 'details') { openBoletoDetails(item); return; }
         if (button.dataset.action === 'second-copy') { openSecondCopyModal(item); return; }
+        if (button.dataset.action === 'homologation-sitcs') { openSitcsHomologationModal(item); return; }
         if (button.dataset.action === 'payment') { openPaymentModal(item); return; }
         if (button.dataset.action === 'void-payment') { openVoidPaymentModal(item); return; }
         if (button.dataset.action === 'restore-voided') { openRestoreVoidedModal(item); return; }
@@ -6454,6 +6633,9 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         restoreVoidedModal = canVoidPaymentBoletos ? new bootstrap.Modal(document.getElementById('restoreVoidedModal')) : null;
         statusModal = canManageBoletos ? new bootstrap.Modal(document.getElementById('statusModal')) : null;
         secondCopyModal = new bootstrap.Modal(document.getElementById('secondCopyModal'));
+        sitcsHomologationModal = canManageBoletos && document.getElementById('sitcsHomologationModal')
+            ? new bootstrap.Modal(document.getElementById('sitcsHomologationModal'))
+            : null;
         reconcileModal = canReconcileBoletos ? new bootstrap.Modal(document.getElementById('reconcileModal')) : null;
         editDueDateModal = canManageBoletos ? new bootstrap.Modal(document.getElementById('editDueDateModal')) : null;
         cancelBatchModal = canManageBoletos ? new bootstrap.Modal(document.getElementById('cancelBatchModal')) : null;
@@ -6565,6 +6747,38 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
             const id = document.getElementById('second_copy_boleto_id').value;
             const referenceDate = document.getElementById('second_copy_reference_date').value;
             window.open(`/app/boletos/segunda-via/?id=${encodeURIComponent(id)}&reference_date=${encodeURIComponent(referenceDate)}`, '_blank', 'noopener');
+        });
+        document.getElementById('sitcsHomologationForm')?.addEventListener('submit', (event) => {
+            event.preventDefault();
+            const id = document.getElementById('sitcs_homologation_boleto_id').value;
+            const nossoNumero = String(document.getElementById('sitcs_homologation_nosso_numero').value || '').replace(/\D/g, '');
+            const referenceDate = document.getElementById('sitcs_homologation_reference_date').value;
+            if (!nossoNumero || nossoNumero.length > 15) {
+                showToast('Informe um nosso número de homologação com até 15 dígitos.');
+                return;
+            }
+            const url = `/app/boletos/homologacao-sitcs/?id=${encodeURIComponent(id)}&reference_date=${encodeURIComponent(referenceDate)}&nosso_numero=${encodeURIComponent(nossoNumero)}`;
+            window.open(url, '_blank', 'noopener');
+        });
+        document.getElementById('sitcs_homologation_dv_suite_btn')?.addEventListener('click', () => {
+            const id = document.getElementById('sitcs_homologation_boleto_id').value;
+            const referenceDate = document.getElementById('sitcs_homologation_reference_date').value;
+            if (!referenceDate) {
+                showToast('Informe a data de referência.');
+                return;
+            }
+            const params = new URLSearchParams({
+                id: String(id),
+                reference_date: referenceDate,
+            });
+            const startNn = String(document.getElementById('sitcs_homologation_nosso_numero').value || '').replace(/\D/g, '');
+            if (startNn && startNn.length <= 15) {
+                params.set('start_nosso_numero', startNn);
+            }
+            window.open(`/app/boletos/homologacao-sitcs-dv-suite/?${params.toString()}`, '_blank', 'noopener');
+        });
+        document.getElementById('sitcsHomologationHelpButton')?.addEventListener('click', () => {
+            showToast('Botão H: amostra avulsa. Kit DV 1–9 no modal gera 9 guias (DV geral 1 a 9) para homologação na agência.');
         });
         if (canRemittanceBoletos || canReturnBoletos) {
             document.getElementById('sitcsAccount')?.addEventListener('change', () => {

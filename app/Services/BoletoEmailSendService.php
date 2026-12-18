@@ -15,6 +15,123 @@ final class BoletoEmailSendService
 {
     private const TENANT_AUDIT_BCC_EMAIL = 'ellen@shz.com.br';
 
+    private const DEFAULT_SUBJECT = 'Boleto de Contribuição — Vcto {vencimento}';
+
+    private const DEFAULT_BUTTON_LABEL = 'Visualizar / Imprimir Boleto';
+
+    /**
+     * Escolhe assunto, intro, botão e assinatura.
+     * Um boleto usa o texto do próprio contribution_type_id.
+     * Um pacote (vários boletos no mesmo e-mail) usa o texto do tipo só quando todos compartilham o mesmo tipo; senão, o padrão.
+     *
+     * @param array<string, mixed> $emailSettings
+     * @param array<int, array<string, mixed>> $boletos
+     * @return array{default_subject:string, intro_text:string, button_label:string, signature_text:string}
+     */
+    public function resolveEmailTemplate(array $emailSettings, array $boletos, bool $package = false): array
+    {
+        $fallback = $this->defaultEmailTemplate($emailSettings);
+        if ($boletos === []) {
+            return $fallback;
+        }
+
+        if ($package) {
+            $typeIds = [];
+            foreach ($boletos as $boleto) {
+                $typeIds[(int) ($boleto['contribution_type_id'] ?? 0)] = true;
+            }
+            if (count($typeIds) !== 1) {
+                return $fallback;
+            }
+
+            return $this->typeEmailTemplate($emailSettings, (int) array_key_first($typeIds)) ?? $fallback;
+        }
+
+        $typeId = (int) ($boletos[0]['contribution_type_id'] ?? 0);
+
+        return $this->typeEmailTemplate($emailSettings, $typeId) ?? $fallback;
+    }
+
+    /**
+     * Assunto e mensagem não vazios substituem o template.
+     * forceMessage aplica a mensagem mesmo vazia (override explícito para intro em branco).
+     *
+     * @param array<string, mixed> $emailSettings
+     * @param array<int, array<string, mixed>> $boletos
+     * @return array{subject:string, intro_text:string, button_label:string, signature_text:string}
+     */
+    public function resolveOutgoingCopy(
+        array $emailSettings,
+        array $boletos,
+        string $subject,
+        string $message,
+        bool $forceMessage = false,
+        bool $package = false
+    ): array {
+        $template = $this->resolveEmailTemplate($emailSettings, $boletos, $package);
+        $subject = trim($subject);
+        $message = trim($message);
+
+        return [
+            'subject' => $subject !== '' ? $subject : $template['default_subject'],
+            'intro_text' => ($forceMessage || $message !== '') ? $message : $template['intro_text'],
+            'button_label' => $template['button_label'],
+            'signature_text' => $template['signature_text'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $emailSettings
+     * @return array{default_subject:string, intro_text:string, button_label:string, signature_text:string}
+     */
+    private function defaultEmailTemplate(array $emailSettings): array
+    {
+        $subject = trim((string) ($emailSettings['default_subject'] ?? ''));
+        $button = trim((string) ($emailSettings['button_label'] ?? ''));
+
+        return [
+            'default_subject' => $subject !== '' ? $subject : self::DEFAULT_SUBJECT,
+            'intro_text' => (string) ($emailSettings['intro_text'] ?? ''),
+            'button_label' => $button !== '' ? $button : self::DEFAULT_BUTTON_LABEL,
+            'signature_text' => (string) ($emailSettings['signature_text'] ?? ''),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $emailSettings
+     * @return array{default_subject:string, intro_text:string, button_label:string, signature_text:string}|null
+     */
+    private function typeEmailTemplate(array $emailSettings, int $contributionTypeId): ?array
+    {
+        if ($contributionTypeId <= 0) {
+            return null;
+        }
+
+        $map = $emailSettings['type_templates'] ?? null;
+        if (!is_array($map)) {
+            return null;
+        }
+
+        $row = $map[$contributionTypeId] ?? $map[(string) $contributionTypeId] ?? null;
+        if (!is_array($row)) {
+            return null;
+        }
+
+        $subject = trim((string) ($row['default_subject'] ?? ''));
+        if ($subject === '') {
+            return null;
+        }
+
+        $button = trim((string) ($row['button_label'] ?? ''));
+
+        return [
+            'default_subject' => $subject,
+            'intro_text' => (string) ($row['intro_text'] ?? ''),
+            'button_label' => $button !== '' ? $button : self::DEFAULT_BUTTON_LABEL,
+            'signature_text' => (string) ($row['signature_text'] ?? ''),
+        ];
+    }
+
     /**
      * @param array<string, mixed> $boleto
      * @param array<int, string> $toEmails
@@ -44,10 +161,11 @@ final class BoletoEmailSendService
         $secondCopyUrl = $this->secondCopyUrl($baseUrl, $publicToken);
         $sindicato = trim((string) ($smtp['from_name'] ?? ''));
         $vars = $this->buildEmailVars($boleto, $toName, $secondCopyUrl, $sindicato);
-        $subjectRendered = $this->renderEmailVars($subject, $vars);
-        $introText = $this->renderEmailVars($message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? ''), $vars);
-        $buttonLabel = $this->renderEmailVars((string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'), $vars);
-        $signatureText = $this->renderEmailVars((string) ($emailSettings['signature_text'] ?? ''), $vars);
+        $copy = $this->resolveOutgoingCopy($emailSettings, [$boleto], $subject, $message);
+        $subjectRendered = $this->renderEmailVars($copy['subject'], $vars);
+        $introText = $this->renderEmailVars($copy['intro_text'], $vars);
+        $buttonLabel = $this->renderEmailVars($copy['button_label'], $vars);
+        $signatureText = $this->renderEmailVars($copy['signature_text'], $vars);
         $html = $this->buildEmailHtml($vars, $introText, $buttonLabel, $signatureText);
         $insert = $this->prepareLogInsert();
         $sent = 0;
@@ -100,7 +218,8 @@ final class BoletoEmailSendService
         string $message,
         string $baseUrl,
         bool $consolidateByAccountant,
-        bool $sendGroupedPdf = false
+        bool $sendGroupedPdf = false,
+        bool $forceMessage = false
     ): array {
         $sendGroupedPdfActive = $sendGroupedPdf
             && ($emailSettings['email_recipient'] ?? 'company') === 'accountant';
@@ -114,7 +233,8 @@ final class BoletoEmailSendService
                 $smtp,
                 $subject,
                 $message,
-                $baseUrl
+                $baseUrl,
+                $forceMessage
             );
         }
 
@@ -127,7 +247,8 @@ final class BoletoEmailSendService
                 $smtp,
                 $subject,
                 $message,
-                $baseUrl
+                $baseUrl,
+                $forceMessage
             );
         }
 
@@ -152,10 +273,11 @@ final class BoletoEmailSendService
             $token = (new BoletoPublicTokenService())->getOrCreate($tenantId, $boletoId);
             $secondCopyUrl = $this->secondCopyUrl($baseUrl, $token);
             $vars = $this->buildEmailVars($boleto, $toName, $secondCopyUrl, $sindicato);
-            $introText = $this->renderEmailVars($message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? ''), $vars);
-            $buttonLabel = $this->renderEmailVars((string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'), $vars);
-            $signatureText = $this->renderEmailVars((string) ($emailSettings['signature_text'] ?? ''), $vars);
-            $subjectRendered = $this->renderEmailVars($subject, $vars);
+            $copy = $this->resolveOutgoingCopy($emailSettings, [$boleto], $subject, $message, $forceMessage);
+            $introText = $this->renderEmailVars($copy['intro_text'], $vars);
+            $buttonLabel = $this->renderEmailVars($copy['button_label'], $vars);
+            $signatureText = $this->renderEmailVars($copy['signature_text'], $vars);
+            $subjectRendered = $this->renderEmailVars($copy['subject'], $vars);
             $html = $this->buildEmailHtml($vars, $introText, $buttonLabel, $signatureText);
 
             foreach ($recipients as $recipient) {
@@ -207,7 +329,8 @@ final class BoletoEmailSendService
         array $smtp,
         string $subject,
         string $message,
-        string $baseUrl
+        string $baseUrl,
+        bool $forceMessage = false
     ): array {
         $recipientService = new BoletoEmailRecipientService();
         $groups = [];
@@ -266,10 +389,15 @@ final class BoletoEmailSendService
             $toName = (string) $group['name'];
             $subjectVars = $first['vars'];
             $subjectVars['contribuinte'] = $toName;
-            $subjectRendered = $this->renderEmailVars($subject, $subjectVars);
-            $introText = $this->renderEmailVars($message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? ''), $subjectVars);
-            $buttonLabel = $this->renderEmailVars((string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'), $subjectVars);
-            $signatureText = $this->renderEmailVars((string) ($emailSettings['signature_text'] ?? ''), $subjectVars);
+            $packageBoletos = array_map(
+                static fn (array $item): array => $item['boleto'],
+                $items
+            );
+            $copy = $this->resolveOutgoingCopy($emailSettings, $packageBoletos, $subject, $message, $forceMessage, true);
+            $subjectRendered = $this->renderEmailVars($copy['subject'], $subjectVars);
+            $introText = $this->renderEmailVars($copy['intro_text'], $subjectVars);
+            $buttonLabel = $this->renderEmailVars($copy['button_label'], $subjectVars);
+            $signatureText = $this->renderEmailVars($copy['signature_text'], $subjectVars);
 
             $html = $group['source_group'] === 'accountant'
                 ? $this->buildConsolidatedBoletoEmailHtml($toName, $introText, $buttonLabel, $signatureText, $items)
@@ -335,7 +463,8 @@ final class BoletoEmailSendService
         array $smtp,
         string $subject,
         string $message,
-        string $baseUrl
+        string $baseUrl,
+        bool $forceMessage = false
     ): array {
         $recipientService = new BoletoEmailRecipientService();
         $planner = new BoletoEmailBundleShipmentPlanner();
@@ -392,7 +521,8 @@ final class BoletoEmailSendService
                     $baseUrl,
                     $insert,
                     $sindicato,
-                    (string) $group['name']
+                    (string) $group['name'],
+                    $forceMessage
                 );
                 $sent += $result['sent'];
                 $failed += $result['failed'];
@@ -421,23 +551,11 @@ final class BoletoEmailSendService
             }
 
             $toName = (string) $group['name'];
-            $buttonLabel = $this->renderEmailVars(
-                (string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'),
-                ['contribuinte' => $toName, 'sindicato' => $sindicato]
-            );
 
             foreach ($shipments as $shipment) {
                 $partSuffix = $shipment['total_parts'] > 1
                     ? sprintf(' — %d/%d', $shipment['part'], $shipment['total_parts'])
                     : '';
-                $introText = $this->renderEmailVars(
-                    $message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? ''),
-                    ['contribuinte' => $toName, 'sindicato' => $sindicato]
-                );
-                $subjectRendered = $this->renderEmailVars($subject, [
-                    'contribuinte' => $toName,
-                    'sindicato' => $sindicato,
-                ]) . $partSuffix;
 
                 $status = 'sent';
                 $errorMessage = null;
@@ -467,8 +585,16 @@ final class BoletoEmailSendService
                     $items[] = $boletoRow;
                 }
 
+                $sample = $items[0] ?? ['razao_social' => $toName];
+                $vars = $this->buildEmailVars($sample, $toName, $bundleUrl, $sindicato);
+                $copy = $this->resolveOutgoingCopy($emailSettings, $items, $subject, $message, $forceMessage, true);
+                $introText = $this->renderEmailVars($copy['intro_text'], $vars);
+                $buttonLabel = $this->renderEmailVars($copy['button_label'], $vars);
+                $signatureText = $this->renderEmailVars($copy['signature_text'], $vars);
+                $subjectRendered = $this->renderEmailVars($copy['subject'], $vars) . $partSuffix;
+
                 $html = $status === 'sent'
-                    ? $this->buildGroupedBundleEmailHtml($toName, $introText, $buttonLabel, $bundleUrl, $items, $partSuffix)
+                    ? $this->buildGroupedBundleEmailHtml($toName, $introText, $buttonLabel, $bundleUrl, $items, $partSuffix, $signatureText)
                     : '<p>Não foi possível gerar o link dos boletos.</p>';
 
                 if ($status === 'sent') {
@@ -542,7 +668,8 @@ final class BoletoEmailSendService
         string $baseUrl,
         PDOStatement $insert,
         string $sindicato,
-        string $defaultName
+        string $defaultName,
+        bool $forceMessage = false
     ): array {
         $sent = 0;
         $failed = 0;
@@ -555,10 +682,11 @@ final class BoletoEmailSendService
             $token = (new BoletoPublicTokenService())->getOrCreate($tenantId, $boletoId);
             $secondCopyUrl = $this->secondCopyUrl($baseUrl, $token);
             $vars = $this->buildEmailVars($boleto, $toName, $secondCopyUrl, $sindicato);
-            $introText = $this->renderEmailVars($message !== '' ? $message : (string) ($emailSettings['intro_text'] ?? ''), $vars);
-            $buttonLabel = $this->renderEmailVars((string) ($emailSettings['button_label'] ?? 'Visualizar / Imprimir Boleto'), $vars);
-            $signatureText = $this->renderEmailVars((string) ($emailSettings['signature_text'] ?? ''), $vars);
-            $subjectRendered = $this->renderEmailVars($subject, $vars);
+            $copy = $this->resolveOutgoingCopy($emailSettings, [$boleto], $subject, $message, $forceMessage);
+            $introText = $this->renderEmailVars($copy['intro_text'], $vars);
+            $buttonLabel = $this->renderEmailVars($copy['button_label'], $vars);
+            $signatureText = $this->renderEmailVars($copy['signature_text'], $vars);
+            $subjectRendered = $this->renderEmailVars($copy['subject'], $vars);
             $html = $this->buildEmailHtml($vars, $introText, $buttonLabel, $signatureText);
 
             foreach ($emails as $email) {
@@ -602,10 +730,12 @@ final class BoletoEmailSendService
         string $buttonLabel,
         string $bundleUrl,
         array $boletos,
-        string $partSuffix
+        string $partSuffix,
+        string $signatureText = ''
     ): string {
         $e = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $introHtml = $introText !== '' ? '<p>' . nl2br($e($introText)) . '</p>' : '';
+        $signatureHtml = $signatureText !== '' ? '<p>' . nl2br($e($signatureText)) . '</p>' : '';
         $rows = '';
 
         foreach ($boletos as $boleto) {
@@ -642,6 +772,7 @@ final class BoletoEmailSendService
             . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Vencimento</th>'
             . '<th style="padding:6px 8px;border:1px solid #ddd;text-align:right">Valor</th>'
             . '</tr></thead><tbody>' . $rows . '</tbody></table>'
+            . $signatureHtml
             . '<p style="color:#888;font-size:12px">O link é válido por 60 dias. As segundas vias são geradas com encargos atualizados na data de acesso.</p>'
             . '</body></html>';
     }

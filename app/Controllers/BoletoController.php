@@ -7794,18 +7794,7 @@ final class BoletoController extends Controller
 
     private function formatUnionCode(string $value): string
     {
-        $value = trim($value);
-        $digits = preg_replace('/\D+/', '', $value) ?? '';
-
-        if (strlen($digits) >= 12) {
-            return substr($digits, 0, 3) . '.' . substr($digits, 3, 3) . '.' . substr($digits, 6, 5) . '-' . substr($digits, 11, 1);
-        }
-
-        if (preg_match('/^\d{6}\.\d{5}-\d$/', $value) === 1) {
-            return substr($value, 0, 3) . '.' . substr($value, 3);
-        }
-
-        return $value;
+        return (new BoletoSecondCopyViewRenderer())->formatUnionCode($value);
     }
 
     /**

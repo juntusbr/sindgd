@@ -249,16 +249,30 @@ final class BoletoSecondCopyViewRenderer
     public function formatUnionCode(string $value): string
     {
         $value = trim($value);
+        if ($value === '') {
+            return '';
+        }
+
+        if (preg_match('/^\d{3}\.\d{3}\.\d{3}\.\d{5}-\d$/', $value) === 1) {
+            return $value;
+        }
+
         $digits = preg_replace('/\D+/', '', $value) ?? '';
-
-        if (strlen($digits) >= 12) {
-            return substr($digits, 0, 3) . '.' . substr($digits, 3, 3) . '.' . substr($digits, 6, 5) . '-' . substr($digits, 11, 1);
+        if ($digits === '') {
+            return $value;
         }
 
-        if (preg_match('/^\d{6}\.\d{5}-\d$/', $value) === 1) {
-            return substr($value, 0, 3) . '.' . substr($value, 3);
+        // Alinhado à máscara Institucional (XXX.YYY.ZZZ.SSSSS-S — 15 dígitos).
+        if (strlen($digits) > 15) {
+            $digits = substr($digits, -15);
+        } elseif (strlen($digits) < 15) {
+            $digits = str_pad($digits, 15, '0', STR_PAD_LEFT);
         }
 
-        return $value;
+        return substr($digits, 0, 3) . '.'
+            . substr($digits, 3, 3) . '.'
+            . substr($digits, 6, 3) . '.'
+            . substr($digits, 9, 5) . '-'
+            . substr($digits, 14, 1);
     }
 }

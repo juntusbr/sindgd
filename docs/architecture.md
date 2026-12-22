@@ -1,5 +1,7 @@
 # Arquitetura do Sistema - SindG-SHZ
 
+> **Ambiente:** `/var/www/shzdev/sindG` (sindgd.shz.com.br) é **produção**. Não executar ações destrutivas neste ambiente. Ver [Ambiente operacional](AMBIENTE-OPERACIONAL.md).
+
 ## Fluxo de Requisição
 1. Toda requisição deve chegar em `public/index.php`.
 2. O `Router` interpreta a URL amigável.

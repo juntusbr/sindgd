@@ -1,5 +1,7 @@
 # Atenção: Homologação Bancária e Produção
 
+> **Ambiente:** esta instalação (`/var/www/shzdev/sindG`, sindgd.shz.com.br) **já é produção** — dados e boletos reais. Testes bancários aqui afetam clientes; seguir as proibições em [Ambiente operacional](../AMBIENTE-OPERACIONAL.md).
+
 Este documento registra os pontos de atenção antes de ativar cobrança bancária em produção. Ele evita confundir limitações de sandbox com bug do SindG e deixa claro o que precisa ser confirmado com credenciais, convênios e certificados reais.
 
 ## Status Atual

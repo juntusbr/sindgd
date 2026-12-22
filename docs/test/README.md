@@ -1,5 +1,7 @@
 # Evidências de Teste
 
+> **Ambiente:** os testes documentados aqui são frequentemente executados no **sindGD em produção** (`/var/www/shzdev/sindG`). Não rodar roteiros destrutivos, massa de dados fake nem scripts bancários de baixa/cancelamento sem autorização. Ver [Ambiente operacional](../AMBIENTE-OPERACIONAL.md).
+
 Esta pasta registra execuções manuais ou semi-automatizadas que comprovam comportamento técnico do SindG em integrações, sandboxes e fluxos críticos.
 
 ## Roteiro Manual de Homologação
@@ -15,6 +17,7 @@ Esta pasta registra execuções manuais ou semi-automatizadas que comprovam comp
 
 ## Regras
 
+- Tratar o host de trabalho como **produção**; evitar truncate, reseed global e “reset para testar”.
 - Não registrar `APP_ENCRYPTION_KEY`, `client_secret`, tokens, certificados, senhas ou chaves reais.
 - Preferir evidências resumidas em Markdown; anexar saída bruta apenas quando ela ajudar na reprodução.
 - Separar bug de código, limitação de sandbox e regra operacional do banco.

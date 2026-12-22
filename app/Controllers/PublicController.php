@@ -167,7 +167,15 @@ final class PublicController extends Controller
         $companyResult = $this->boletoPortalRepository()->findCompanyByDocument($tenantId, $document);
         if ($companyResult['status'] !== 'found') {
             $statusCode = $companyResult['status'] === 'duplicate' ? 409 : 404;
-            $this->publicPortalResponse($statusCode, $companyResult['message'], $tenantId, $documentHash, $documentMasked, $ipHash);
+            $this->publicPortalResponse(
+                $statusCode,
+                $companyResult['message'],
+                $tenantId,
+                $documentHash,
+                $documentMasked,
+                $ipHash,
+                $statusCode === 404 ? $document : null
+            );
             return;
         }
 
@@ -330,11 +338,28 @@ final class PublicController extends Controller
         };
     }
 
-    private function publicPortalResponse(int $statusCode, string $message, int $tenantId, ?string $documentHash, ?string $documentMasked, string $ipHash): void
+    private function publicPortalResponse(
+        int $statusCode,
+        string $message,
+        int $tenantId,
+        ?string $documentHash,
+        ?string $documentMasked,
+        string $ipHash,
+        ?string $documentNormalized = null
+    ): void
     {
         if ($tenantId > 0 && $ipHash !== '') {
             try {
-                $this->boletoPortalRepository()->logAccess($tenantId, $ipHash, $documentHash, $documentMasked, $statusCode, $message);
+                $this->boletoPortalRepository()->logAccess(
+                    $tenantId,
+                    $ipHash,
+                    $documentHash,
+                    $documentMasked,
+                    $statusCode,
+                    $message,
+                    0,
+                    $documentNormalized
+                );
             } catch (\Throwable $exception) {
                 Logger::write('Falha ao registrar log do portal público de boletos', 'WARN', [
                     'tenant_id' => $tenantId,

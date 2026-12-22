@@ -903,6 +903,58 @@ final class TenantModuleController extends Controller
         $this->respond(true, $report, 'Estatísticas do portal carregadas.');
     }
 
+    /**
+     * GET /app/institucional/portal-cnpjs-nao-cadastrados-impressao
+     * Relatório imprimível de CNPJs consultados no portal sem cadastro (404).
+     */
+    public function publicPortalNotFoundPrint(): void
+    {
+        $user = $this->requireTenantPanelContext();
+
+        if ($user === null) {
+            return;
+        }
+
+        if (
+            !$this->hasPermission(Permissions::TENANT_SETTINGS_VIEW, $user)
+            && !$this->hasPermission(Permissions::TENANT_SETTINGS_MANAGE, $user)
+        ) {
+            $this->forbid(false);
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $days = (int) ($_GET['days'] ?? 30);
+        @set_time_limit(300);
+        $repository = new PublicBoletoPortalRepository();
+        $report = $repository->notFoundDocumentsForPrint($tenantId, $days);
+
+        $tenantRow = Database::getInstance()->getConnection()->prepare(
+            'SELECT name, nome_fantasia FROM tenants WHERE id = :id LIMIT 1'
+        );
+        $tenantRow->execute(['id' => $tenantId]);
+        $tenant = $tenantRow->fetch(PDO::FETCH_ASSOC) ?: [];
+
+        $this->auditLog('PRINT_PUBLIC_PORTAL_NOT_FOUND_CNPJ', 'public_boleto_portal_access_logs', null, [], [
+            'days' => $days,
+            'distinct' => $report['summary']['distinct_documents'] ?? 0,
+            'with_full_document' => $report['summary']['with_full_document'] ?? 0,
+        ], $tenantId);
+
+        $report['print_max'] = PublicBoletoPortalRepository::NOT_FOUND_PRINT_MAX_ROWS;
+
+        $data = [
+            'tenant_label' => trim((string) ($tenant['nome_fantasia'] ?? '')) !== ''
+                ? (string) $tenant['nome_fantasia']
+                : (string) ($tenant['name'] ?? 'Sindicato'),
+            'report' => $report,
+            'generated_at' => date('d/m/Y H:i'),
+        ];
+
+        header('Content-Type: text/html; charset=utf-8');
+        require dirname(__DIR__, 2) . '/views/institucional/portal_not_found_print.php';
+    }
+
     public function publicPortalSettingsSave(): void
     {
         if ($this->requireTenantPanelContext(true) === null) {

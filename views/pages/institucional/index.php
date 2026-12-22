@@ -493,6 +493,7 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                                                 <option value="30" selected>Últimos 30 dias</option>
                                                 <option value="90">Últimos 90 dias</option>
                                             </select>
+                                            <button class="btn btn-sm btn-outline-primary" type="button" id="publicPortalNotFoundPrintButton" title="Lista o CNPJ completo; na primeira vez pode levar cerca de 1 minuto enquanto recupera consultas antigas">Relatório não cadastrados</button>
                                             <button class="btn btn-sm btn-outline-primary" type="button" id="refreshPublicPortalUsageButton">Atualizar</button>
                                         </div>
                                     </div>
@@ -1385,8 +1386,11 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
                 }
             }
             if (emptyHint) {
+                const notFound = Number(summary.not_found || 0);
                 emptyHint.textContent = summary.total_searches > 0
-                    ? `Período: últimos ${days} dias. CNPJ completo não é armazenado nos logs.`
+                    ? (notFound > 0
+                        ? `Período: últimos ${days} dias. Use «Relatório não cadastrados» para o CNPJ completo (a primeira geração pode demorar um pouco).`
+                        : `Período: últimos ${days} dias.`)
                     : `Nenhuma busca no portal nos últimos ${days} dias.`;
             }
         }
@@ -2129,6 +2133,13 @@ $roleOptions[] = ['value' => 'operador_sindicato', 'label' => 'Operador Sindicat
         document.getElementById('saveBoletoTemplateBtn')?.addEventListener('click', saveBoletoTemplate);
         document.getElementById('savePublicPortalDisplaySettingsButton')?.addEventListener('click', savePublicPortalDisplaySettings);
         document.getElementById('refreshPublicPortalUsageButton')?.addEventListener('click', loadPublicPortalUsage);
+        function openPublicPortalNotFoundPrint() {
+            const days = Number(document.getElementById('publicPortalUsageDays')?.value || 30);
+            const url = `/app/institucional/portal-cnpjs-nao-cadastrados-impressao/?days=${encodeURIComponent(String(days))}`;
+            window.open(url, '_blank', 'noopener');
+        }
+
+        document.getElementById('publicPortalNotFoundPrintButton')?.addEventListener('click', openPublicPortalNotFoundPrint);
         document.getElementById('publicPortalUsageDays')?.addEventListener('change', loadPublicPortalUsage);
         document.querySelector('a[href="#tab-portal"]')?.addEventListener('shown.bs.tab', loadPublicPortalUsage);
         document.querySelectorAll('.js-save-smtp').forEach((btn) => btn.addEventListener('click', saveSmtpSettings));

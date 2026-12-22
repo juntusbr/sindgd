@@ -449,6 +449,8 @@ $router->get('/app/auditoria', [$tenantModuleController, 'audit']);
 $router->get('/app/audit/index.php', [$tenantModuleController, 'audit']);
 $router->get('/app/auditoria/index.php', [$tenantModuleController, 'audit']);
 $router->get('/app/institucional', [$tenantModuleController, 'institucional']);
+$router->get('/app/institucional/portal-cnpjs-nao-cadastrados-impressao', [$tenantModuleController, 'publicPortalNotFoundPrint']);
+$router->get('/app/institucional/portal-cnpjs-nao-cadastrados-impressao/', [$tenantModuleController, 'publicPortalNotFoundPrint']);
 
 $router->get('/api/users', [$userController, 'list']);
 $router->get('/api/users/usage', [$userController, 'usage']);

@@ -1,5 +1,7 @@
 # Schema do Banco de Dados - SindG
 
+> **Ambiente:** o banco atendido por esta instalação é de **produção** (sindGD). Migrations e DML destrutivos exigem autorização e cautela. Ver [Ambiente operacional](AMBIENTE-OPERACIONAL.md).
+
 ## Visão Geral
 O banco MySQL usa `utf8mb4` e tabelas InnoDB. Todas as operações na aplicação devem usar PDO com Prepared Statements por meio de `App\Core\Database`.
 

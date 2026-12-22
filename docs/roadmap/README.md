@@ -1,5 +1,7 @@
 # Roadmap e Dívida Técnica
 
+> **Ambiente:** o SindG em `/var/www/shzdev/sindG` (sindgd.shz.com.br) é **produção**. Itens de roadmap não autorizam ações destrutivas no ambiente vivo. Ver [Ambiente operacional](../AMBIENTE-OPERACIONAL.md).
+
 Esta pasta registra o caminho de evolução do SindG-SHZ a partir da auditoria legada em
 `docs/ref/Auditoria 0.1 sind Admin.md`, já adaptado às decisões arquiteturais do v2.0:
 

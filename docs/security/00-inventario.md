@@ -1,5 +1,7 @@
 # Inventário de superfície para auditoria AppSec
 
+> **Ambiente:** auditorias e correções são aplicadas no **sindGD (produção)**. Não usar este ambiente para pentest destrutivo ou limpeza de dados sem autorização. Ver [Ambiente operacional](../AMBIENTE-OPERACIONAL.md).
+
 - Data do levantamento: 2026-08-13
 - Fonte de verdade de rotas dinâmicas: `public/index.php`
 - Roteador: `app/Core/Router.php`

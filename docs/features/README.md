@@ -1,5 +1,7 @@
 # Features
 
+> **Ambiente:** entregas são implantadas no **sindGD (produção)**. Ao reproduzir passos de feature, não executar ações destrutivas no ambiente. Ver [Ambiente operacional](../AMBIENTE-OPERACIONAL.md).
+
 Esta pasta registra entregas funcionais do SindG em ordem cronologica.
 
 ## Padrao de nome

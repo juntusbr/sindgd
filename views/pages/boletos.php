@@ -1517,6 +1517,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
                         <button class="btn" type="button" id="emailHistoryFilterButton">Filtrar</button>
                         <button class="btn" type="button" id="emailHistoryClearButton">Limpar</button>
                         <button class="btn btn-primary d-none" type="button" id="emailHistoryRetryAllButton">Reenviar todos</button>
+                        <button class="btn btn-outline-primary" type="button" id="emailHistoryPrintButton">Imprimir relatório</button>
                     </div>
                 </div>
                 <div class="table-responsive" style="max-height: 420px;">
@@ -5721,10 +5722,8 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         window.SindGSearchableSelect?.refreshAll();
     }
 
-    function emailHistoryQuery(page) {
+    function emailHistoryFilterParams() {
         const params = new URLSearchParams();
-        params.set('page', String(Math.max(1, Number(page || 1))));
-        params.set('per_page', String(emailHistoryPagination.per_page || 50));
         const accountantId = document.getElementById('emailHistoryAccountant')?.value || '';
         const companyId = document.getElementById('emailHistoryCompany')?.value || '';
         const year = document.getElementById('emailHistoryYear')?.value || '';
@@ -5739,7 +5738,28 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         if (status) params.set('status', status);
         if (dateFrom) params.set('date_from', dateFrom);
         if (dateTo) params.set('date_to', dateTo);
+        return params;
+    }
+
+    function emailHistoryQuery(page) {
+        const params = emailHistoryFilterParams();
+        params.set('page', String(Math.max(1, Number(page || 1))));
+        params.set('per_page', String(emailHistoryPagination.per_page || 50));
         return params.toString();
+    }
+
+    function openEmailHistoryPrint() {
+        const dateFrom = document.getElementById('emailHistoryDateFrom')?.value || '';
+        const dateTo = document.getElementById('emailHistoryDateTo')?.value || '';
+        if (dateFrom && dateTo && dateFrom > dateTo) {
+            showToast('A data inicial não pode ser maior que a data final.');
+            return;
+        }
+        const url = `/app/boletos/email-historico-impressao/?${emailHistoryFilterParams().toString()}`;
+        const opened = window.open(url, '_blank', 'noopener');
+        if (!opened) {
+            showToast('Permita pop-ups para abrir o relatório imprimível.');
+        }
     }
 
     function emailHistoryDateLabel(value) {
@@ -6672,6 +6692,7 @@ $hasCnab = $canRemittance || $canReturn || $canReconcile;
         document.getElementById('emailBatchSendableDetailsBtn')?.addEventListener('click', () => openEmailBatchDetails('sendable'));
         document.getElementById('emailBatchIgnoredDetailsBtn')?.addEventListener('click', () => openEmailBatchDetails('ignored'));
         document.getElementById('emailHistoryButton')?.addEventListener('click', openEmailHistoryModal);
+        document.getElementById('emailHistoryPrintButton')?.addEventListener('click', openEmailHistoryPrint);
         document.getElementById('emailHistoryFilterButton')?.addEventListener('click', (event) => {
             runButtonLoading(event.currentTarget, () => loadEmailHistory(1), 'Carregando histórico...');
         });

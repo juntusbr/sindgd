@@ -20,6 +20,7 @@ use App\Repositories\TenantSmtpRepository;
 use App\Security\DataMasker;
 use App\Security\Permissions;
 use App\Services\BoletoDispatchBatchService;
+use App\Services\BoletoEmailHistoryReportService;
 use App\Services\BoletoEmailRecipientService;
 use App\Services\BoletoEmailSendService;
 use App\Services\BoletoPublicBundleTokenService;
@@ -3997,6 +3998,66 @@ final class BoletoController extends Controller
     }
 
     /**
+     * GET /app/boletos/email-historico-impressao
+     * Relatório imprimível do histórico (mesmos filtros do modal), com resumo por tipo de carteira.
+     */
+    public function emailHistoryPrint(): void
+    {
+        $user = $this->requireEmail(false);
+        if ($user === null) {
+            return;
+        }
+
+        $filters = $this->emailHistoryFilters(paginated: false);
+        if ($filters === null) {
+            $this->printEmailHistoryError('Filtros do histórico de e-mails inválidos.', 422);
+
+            return;
+        }
+
+        $tenantId = $this->tenantId($user);
+        $repository = new BoletoEmailRepository();
+        $export = $repository->historyForPrint($tenantId, $filters);
+        $report = (new BoletoEmailHistoryReportService())->build($export['rows']);
+
+        $tenantRow = Database::getInstance()->getConnection()->prepare(
+            'SELECT name, nome_fantasia FROM tenants WHERE id = :id LIMIT 1'
+        );
+        $tenantRow->execute(['id' => $tenantId]);
+        $tenant = $tenantRow->fetch(\PDO::FETCH_ASSOC) ?: [];
+
+        $this->auditLog('BOLETO_EMAIL_HISTORY_PRINT', 'boleto_email_logs', null, [], [
+            'filters' => $filters,
+            'total_logs' => (int) $export['total'],
+            'printed_logs' => count($export['rows']),
+            'truncated' => (bool) $export['truncated'],
+            'summary' => $report['summary'],
+        ], $tenantId);
+        Logger::write('Relatório imprimível do histórico de e-mails de boletos', 'INFO', [
+            'tenant_id' => $tenantId,
+            'filters' => $filters,
+            'total_logs' => (int) $export['total'],
+        ]);
+
+        $data = [
+            'tenant_label' => trim((string) ($tenant['nome_fantasia'] ?? '')) !== ''
+                ? (string) $tenant['nome_fantasia']
+                : (string) ($tenant['name'] ?? 'Sindicato'),
+            'filters' => $this->emailHistoryFilterLabels($tenantId, $filters),
+            'groups' => $report['groups'],
+            'summary' => $report['summary'],
+            'log_line_count' => $report['log_line_count'],
+            'total_matching' => (int) $export['total'],
+            'truncated' => (bool) $export['truncated'],
+            'print_max' => BoletoEmailRepository::HISTORY_PRINT_MAX_ROWS,
+            'generated_at' => date('d/m/Y H:i'),
+        ];
+
+        header('Content-Type: text/html; charset=utf-8');
+        require dirname(__DIR__, 2) . '/views/boletos/email_history_print.php';
+    }
+
+    /**
      * POST /api/boletos/email/history/retry  {log_id}
      * Reenvia (envio individual) um e-mail de boleto que falhou por erro SMTP temporário, após 1h.
      * O destinatário é resolvido pelas configurações e cadastros atuais.
@@ -5020,7 +5081,7 @@ final class BoletoController extends Controller
     /**
      * @return array<string, int|string>|null
      */
-    private function emailHistoryFilters(): ?array
+    private function emailHistoryFilters(bool $paginated = true): ?array
     {
         $filters = [];
 
@@ -5067,28 +5128,115 @@ final class BoletoController extends Controller
             $filters['status'] = $status;
         }
 
-        $page = 1;
-        if ($this->queryParamPresent('page')) {
-            $parsed = $this->optionalPositiveQueryInt('page');
-            if ($parsed === null || $parsed < 1) {
-                return null;
+        if ($paginated) {
+            $page = 1;
+            if ($this->queryParamPresent('page')) {
+                $parsed = $this->optionalPositiveQueryInt('page');
+                if ($parsed === null || $parsed < 1) {
+                    return null;
+                }
+                $page = $parsed;
             }
-            $page = $parsed;
-        }
 
-        $perPage = 50;
-        if ($this->queryParamPresent('per_page')) {
-            $parsed = $this->optionalPositiveQueryInt('per_page');
-            if ($parsed === null || $parsed < 1 || $parsed > 100) {
-                return null;
+            $perPage = 50;
+            if ($this->queryParamPresent('per_page')) {
+                $parsed = $this->optionalPositiveQueryInt('per_page');
+                if ($parsed === null || $parsed < 1 || $parsed > 100) {
+                    return null;
+                }
+                $perPage = $parsed;
             }
-            $perPage = $parsed;
-        }
 
-        $filters['page'] = $page;
-        $filters['per_page'] = $perPage;
+            $filters['page'] = $page;
+            $filters['per_page'] = $perPage;
+        }
 
         return $filters;
+    }
+
+    /**
+     * @param array<string, int|string> $filters
+     * @return array<int, string>
+     */
+    private function emailHistoryFilterLabels(int $tenantId, array $filters): array
+    {
+        $labels = [];
+        $pdo = Database::getInstance()->getConnection();
+
+        if (isset($filters['date_from'], $filters['date_to'])) {
+            $labels[] = 'Período: ' . $this->formatBrDate((string) $filters['date_from'])
+                . ' a ' . $this->formatBrDate((string) $filters['date_to']);
+        } elseif (isset($filters['date_from'])) {
+            $labels[] = 'A partir de: ' . $this->formatBrDate((string) $filters['date_from']);
+        } elseif (isset($filters['date_to'])) {
+            $labels[] = 'Até: ' . $this->formatBrDate((string) $filters['date_to']);
+        }
+
+        if (isset($filters['exercise_year'])) {
+            $labels[] = 'Exercício: ' . (string) $filters['exercise_year'];
+        }
+
+        if (isset($filters['status'])) {
+            $labels[] = 'Status: ' . ((string) $filters['status'] === 'sent' ? 'Enviado' : 'Falhou');
+        }
+
+        if (isset($filters['accountant_id'])) {
+            $labels[] = 'Escritório: ' . $this->lookupLabel(
+                $pdo,
+                'SELECT name FROM accountants WHERE id = :id AND tenant_id = :tenant_id LIMIT 1',
+                (int) $filters['accountant_id'],
+                $tenantId
+            );
+        }
+
+        if (isset($filters['company_id'])) {
+            $labels[] = 'Contribuinte: ' . $this->lookupLabel(
+                $pdo,
+                'SELECT razao_social FROM companies WHERE id = :id AND tenant_id = :tenant_id LIMIT 1',
+                (int) $filters['company_id'],
+                $tenantId
+            );
+        }
+
+        if (isset($filters['contribution_type_id'])) {
+            $labels[] = 'Tipo: ' . $this->lookupLabel(
+                $pdo,
+                'SELECT description FROM contribution_types WHERE id = :id AND tenant_id = :tenant_id LIMIT 1',
+                (int) $filters['contribution_type_id'],
+                $tenantId
+            );
+        }
+
+        if ($labels === []) {
+            $labels[] = 'Todos os registros (sem filtro adicional)';
+        }
+
+        return $labels;
+    }
+
+    private function formatBrDate(string $iso): string
+    {
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $iso);
+
+        return $parsed instanceof DateTimeImmutable ? $parsed->format('d/m/Y') : $iso;
+    }
+
+    private function lookupLabel(\PDO $pdo, string $sql, int $id, int $tenantId): string
+    {
+        $statement = $pdo->prepare($sql);
+        $statement->execute(['id' => $id, 'tenant_id' => $tenantId]);
+        $value = $statement->fetchColumn();
+
+        return $value !== false && (string) $value !== '' ? (string) $value : '#' . $id;
+    }
+
+    private function printEmailHistoryError(string $message, int $status): void
+    {
+        http_response_code($status);
+        header('Content-Type: text/html; charset=utf-8');
+        $safe = htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        echo '<!doctype html><meta charset="utf-8"><title>Erro</title><body style="font-family:Arial,sans-serif;padding:24px">'
+            . '<h1>Não foi possível gerar o relatório</h1><p>' . $safe . '</p></body>';
     }
 
     private function queryParamPresent(string $key): bool

@@ -437,6 +437,58 @@ final class BoletoEmailRepository
         ];
     }
 
+    public const HISTORY_PRINT_MAX_ROWS = 5000;
+
+    /**
+     * Todas as linhas do histórico para impressão (sem paginação), com teto de segurança.
+     *
+     * @param array<string, mixed> $filters
+     * @return array{rows: array<int, array<string, mixed>>, total: int, truncated: bool}
+     */
+    public function historyForPrint(int $tenantId, array $filters = []): array
+    {
+        [$where, $params] = $this->historyConditions($tenantId, $filters);
+        $from = "FROM boleto_email_logs bel
+             INNER JOIN boletos ON boletos.id = bel.boleto_id
+                AND boletos.tenant_id = bel.tenant_id
+             INNER JOIN companies ON companies.id = boletos.company_id
+                AND companies.tenant_id = boletos.tenant_id
+             LEFT JOIN accountants ON accountants.id = companies.id_contador
+                AND accountants.tenant_id = companies.tenant_id
+                AND accountants.deleted_at IS NULL
+             WHERE {$where}";
+
+        $connection = Database::getInstance()->getConnection();
+        $count = $connection->prepare("SELECT COUNT(*) {$from}");
+        foreach ($params as $key => $value) {
+            $count->bindValue(':' . $key, $value);
+        }
+        $count->execute();
+        $total = (int) $count->fetchColumn();
+        $limit = self::HISTORY_PRINT_MAX_ROWS;
+
+        $statement = $connection->prepare(
+            "SELECT bel.id, bel.boleto_id, bel.recipient_email_masked, bel.recipient_name,
+                    bel.subject, bel.status, bel.error_message, bel.message_id, bel.created_at,
+                    boletos.protocol, companies.razao_social,
+                    accountants.name AS accountant_name
+             {$from}
+             ORDER BY bel.created_at DESC, bel.id DESC
+             LIMIT :limit"
+        );
+        foreach ($params as $key => $value) {
+            $statement->bindValue(':' . $key, $value);
+        }
+        $statement->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $statement->execute();
+
+        return [
+            'rows' => $statement->fetchAll(PDO::FETCH_ASSOC),
+            'total' => $total,
+            'truncated' => $total > $limit,
+        ];
+    }
+
     /**
      * @param array<string, mixed> $filters
      * @return array{0: string, 1: array<string, int|string>}

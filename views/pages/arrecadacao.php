@@ -455,12 +455,11 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
     const canBankStatement = <?= json_encode($canBankStatement) ?>;
     const canReconcile = <?= json_encode($canReconcile) ?>;
     const moneyFormatter = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
-    const currentCalendarYear = String(new Date().getFullYear());
     let statementAccounts = [];
     let activeStatementQueryId = null;
     let activeReconciliationRunId = null;
     let reconciliationModal = null;
-    let defaultExerciseYear = currentCalendarYear;
+    let defaultExerciseYear = '';
     let useDefaultExerciseYear = true;
     let sindgCertificatesActive = false;
 
@@ -658,9 +657,8 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
     function fillFilterOptions(data) {
         const yearSelect = document.getElementById('filterYear');
         const years = data.years || [new Date().getFullYear()];
-        const preferredYear = years.map(String).includes(currentCalendarYear)
-            ? currentCalendarYear
-            : String(years[0] || currentCalendarYear);
+        // Exercício mais recente com boleto no tenant (years vem DESC da API).
+        const preferredYear = String(years[0] || new Date().getFullYear());
         defaultExerciseYear = preferredYear;
         const selectedYear = yearSelect.value || (useDefaultExerciseYear ? preferredYear : '');
         yearSelect.innerHTML = '<option value="">Todos</option>' + years.map((year) => {

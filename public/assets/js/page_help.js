@@ -450,7 +450,7 @@
                         ['Leitura', 'A tela é principalmente consultiva. Geração, baixa manual, cancelamento e CNAB continuam em Boletos.'],
                         ['Cálculos', 'Cancelados ficam fora de previsto, recebido e vencido. Em aberto e vencido usam o saldo entre total devido e valor pago.'],
                         ['KPIs', 'Os cards principais mostram os indicadores mais usados no dia a dia. Indicadores complementares ficam recolhidos para consulta, como abertos/parciais, cancelados, contribuintes inadimplentes e taxa de recebimento.'],
-                        ['Filtros', 'Use exercício, tipo, status, escritório, contribuinte, cidade/base, vencimento e pagamento para investigar carteiras, inadimplência, recebimentos e desempenho por contribuição.'],
+                        ['Filtros', 'Use exercício, tipo, status, escritório, contribuinte, cidade/base, vencimento e pagamento para investigar carteiras, inadimplência, recebimentos e desempenho por contribuição. Ao abrir a tela, o exercício padrão é o ano mais recente que já tem boleto; escolha Todos para ver todos os exercícios.'],
                         ['Ações com filtros', 'Filtrar, imprimir e exportar ficam junto dos filtros porque usam exatamente o recorte selecionado. A impressão do painel inclui KPIs, por tipo, por escritório, por cidade/base, inadimplência (amostra), pagamentos e lotes recentes. Extrato bancário e conciliação possuem filtros próprios em suas abas.'],
                     ],
                 },

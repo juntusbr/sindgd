@@ -215,34 +215,8 @@ final class ArrecadacaoController extends Controller
 
         try {
             $tenantId = $this->tenantId($user);
-            [$where, $params] = $this->whereClause($tenantId, $this->filters());
-            $statement = Database::getInstance()->getConnection()->prepare(
-                "SELECT
-                    COALESCE(accountants.name, 'Sem escritório') AS label,
-                    COUNT(DISTINCT companies.id) AS contribuintes,
-                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
-                    SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
-                    SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
-                    COUNT(DISTINCT CASE WHEN boletos.status IN ('paid', 'partial') AND COALESCE(boletos.amount_paid, 0) > 0 THEN boletos.company_id END) AS contribuintes_pagantes,
-                    COUNT(DISTINCT CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN boletos.company_id END) AS contribuintes_inadimplentes,
-                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
-                    SUM(CASE WHEN boletos.status IN ('paid', 'partial') THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END) AS valor_recebido,
-                    SUM(CASE WHEN boletos.status IN ('open', 'partial') THEN GREATEST(boletos.amount_original - COALESCE(boletos.amount_paid, 0), 0) ELSE 0 END) AS valor_em_aberto
-                 FROM boletos
-                 INNER JOIN contribution_types ON contribution_types.id = boletos.contribution_type_id
-                    AND contribution_types.tenant_id = boletos.tenant_id
-                 INNER JOIN companies ON companies.id = boletos.company_id
-                    AND companies.tenant_id = boletos.tenant_id
-                 LEFT JOIN accountants ON accountants.id = companies.id_contador
-                    AND accountants.tenant_id = companies.tenant_id
-                    AND accountants.deleted_at IS NULL
-                 {$where}
-                 GROUP BY accountants.id, accountants.name
-                 ORDER BY valor_em_aberto DESC, label ASC"
-            );
-            $statement->execute($params);
 
-            $this->respond(true, array_map([$this, 'numericRow'], $statement->fetchAll(PDO::FETCH_ASSOC)), 'Arrecadação por escritório carregada.');
+            $this->respond(true, $this->byAccountantRows($tenantId, $this->filters()), 'Arrecadação por escritório carregada.');
         } catch (Throwable $exception) {
             $this->logError('Erro ao carregar arrecadação por escritório', $exception);
             $this->respond(false, [], 'Não foi possível carregar a arrecadação por escritório.', 500);
@@ -286,34 +260,8 @@ final class ArrecadacaoController extends Controller
 
         try {
             $tenantId = $this->tenantId($user);
-            [$where, $params] = $this->whereClause($tenantId, $this->filters());
-            $statement = Database::getInstance()->getConnection()->prepare(
-                "SELECT
-                    COALESCE(cities.name, CONCAT('Cidade #', companies.city_id), 'Sem cidade') AS label,
-                    COALESCE(cities.uf, '') AS uf,
-                    COUNT(DISTINCT companies.id) AS contribuintes,
-                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
-                    SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
-                    SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
-                    COUNT(DISTINCT CASE WHEN boletos.status IN ('paid', 'partial') AND COALESCE(boletos.amount_paid, 0) > 0 THEN boletos.company_id END) AS contribuintes_pagantes,
-                    COUNT(DISTINCT CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN boletos.company_id END) AS contribuintes_inadimplentes,
-                    SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
-                    SUM(CASE WHEN boletos.status IN ('paid', 'partial') THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END) AS valor_recebido,
-                    SUM(CASE WHEN boletos.status IN ('open', 'partial') THEN GREATEST(boletos.amount_original - COALESCE(boletos.amount_paid, 0), 0) ELSE 0 END) AS valor_em_aberto
-                 FROM boletos
-                 INNER JOIN contribution_types ON contribution_types.id = boletos.contribution_type_id
-                    AND contribution_types.tenant_id = boletos.tenant_id
-                 INNER JOIN companies ON companies.id = boletos.company_id
-                    AND companies.tenant_id = boletos.tenant_id
-                 LEFT JOIN cities ON cities.id = companies.city_id
-                    AND cities.tenant_id = companies.tenant_id
-                 {$where}
-                 GROUP BY cities.id, cities.name, cities.uf, companies.city_id
-                 ORDER BY valor_em_aberto DESC, label ASC"
-            );
-            $statement->execute($params);
 
-            $this->respond(true, array_map([$this, 'numericRow'], $statement->fetchAll(PDO::FETCH_ASSOC)), 'Arrecadação por cidade carregada.');
+            $this->respond(true, $this->byCityRows($tenantId, $this->filters()), 'Arrecadação por cidade carregada.');
         } catch (Throwable $exception) {
             $this->logError('Erro ao carregar arrecadação por cidade', $exception);
             $this->respond(false, [], 'Não foi possível carregar a arrecadação por cidade.', 500);
@@ -676,21 +624,50 @@ final class ArrecadacaoController extends Controller
         try {
             $tenantId = $this->tenantId($user);
             $filters = $this->filters();
+            $section = $this->printSection();
             $data = [
-                'title' => 'Painel Operacional de Arrecadação',
+                'section' => $section,
+                'title' => $this->printSectionTitle($section),
                 'tenant' => $this->tenantPrintProfile($tenantId, $user),
                 'filters' => $this->printFilterSummary($tenantId, $filters),
                 'cards' => $this->statsCardsData($tenantId, $filters),
-                'by_type' => $this->byTypeRows($tenantId, $filters),
-                'overdue' => $this->overdueRows($tenantId, $filters),
-                'batches' => $this->batchRows($tenantId, $filters),
-                'payments' => $this->paymentRows($tenantId, $filters),
+                'by_type' => [],
+                'by_accountant' => [],
+                'by_city' => [],
+                'overdue' => [],
+                'batches' => [],
+                'payments' => [],
                 'generated_at' => date('d/m/Y H:i'),
             ];
+
+            if ($section === 'full' || $section === 'tipo') {
+                $data['by_type'] = $this->byTypeRows($tenantId, $filters);
+            }
+
+            if ($section === 'full' || $section === 'escritorio') {
+                $data['by_accountant'] = $this->byAccountantRows($tenantId, $filters);
+            }
+
+            if ($section === 'full' || $section === 'cidade') {
+                $data['by_city'] = $this->byCityRows($tenantId, $filters);
+            }
+
+            if ($section === 'full' || $section === 'inadimplencia') {
+                $data['overdue'] = $this->overdueRows($tenantId, $filters);
+            }
+
+            if ($section === 'full' || $section === 'lotes') {
+                $data['batches'] = $this->batchRows($tenantId, $filters);
+            }
+
+            if ($section === 'full' || $section === 'pagamentos') {
+                $data['payments'] = $this->paymentRows($tenantId, $filters);
+            }
 
             Logger::write('Painel de arrecadação imprimível aberto', 'INFO', [
                 'tenant_id' => $tenantId,
                 'filters' => $filters,
+                'section' => $section,
             ]);
 
             $this->renderPrintHtml($data);
@@ -1929,6 +1906,7 @@ final class ArrecadacaoController extends Controller
                 SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
                 SUM(CASE WHEN boletos.status = 'partial' THEN 1 ELSE 0 END) AS boletos_parciais,
                 SUM(CASE WHEN boletos.status = 'open' THEN 1 ELSE 0 END) AS boletos_abertos,
+                SUM(CASE WHEN boletos.status = 'cancelled' THEN 1 ELSE 0 END) AS boletos_cancelados,
                 SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
                 COUNT(DISTINCT CASE WHEN boletos.status IN ('paid', 'partial') AND COALESCE(boletos.amount_paid, 0) > 0 THEN boletos.company_id END) AS contribuintes_pagantes,
                 COUNT(DISTINCT CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN boletos.company_id END) AS contribuintes_inadimplentes,
@@ -1975,6 +1953,70 @@ final class ArrecadacaoController extends Controller
              {$where}
              GROUP BY contribution_types.id, contribution_types.description
              ORDER BY contribution_types.description ASC"
+        );
+        $statement->execute($params);
+
+        return array_map([$this, 'numericRow'], $statement->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    private function byAccountantRows(int $tenantId, array $filters): array
+    {
+        [$where, $params] = $this->whereClause($tenantId, $filters);
+        $statement = Database::getInstance()->getConnection()->prepare(
+            "SELECT
+                COALESCE(accountants.name, 'Sem escritório') AS label,
+                COUNT(DISTINCT companies.id) AS contribuintes,
+                SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
+                SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
+                SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
+                COUNT(DISTINCT CASE WHEN boletos.status IN ('paid', 'partial') AND COALESCE(boletos.amount_paid, 0) > 0 THEN boletos.company_id END) AS contribuintes_pagantes,
+                COUNT(DISTINCT CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN boletos.company_id END) AS contribuintes_inadimplentes,
+                SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
+                SUM(CASE WHEN boletos.status IN ('paid', 'partial') THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END) AS valor_recebido,
+                SUM(CASE WHEN boletos.status IN ('open', 'partial') THEN GREATEST(boletos.amount_original - COALESCE(boletos.amount_paid, 0), 0) ELSE 0 END) AS valor_em_aberto
+             FROM boletos
+             INNER JOIN contribution_types ON contribution_types.id = boletos.contribution_type_id
+                AND contribution_types.tenant_id = boletos.tenant_id
+             INNER JOIN companies ON companies.id = boletos.company_id
+                AND companies.tenant_id = boletos.tenant_id
+             LEFT JOIN accountants ON accountants.id = companies.id_contador
+                AND accountants.tenant_id = companies.tenant_id
+                AND accountants.deleted_at IS NULL
+             {$where}
+             GROUP BY accountants.id, accountants.name
+             ORDER BY valor_em_aberto DESC, label ASC"
+        );
+        $statement->execute($params);
+
+        return array_map([$this, 'numericRow'], $statement->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    private function byCityRows(int $tenantId, array $filters): array
+    {
+        [$where, $params] = $this->whereClause($tenantId, $filters);
+        $statement = Database::getInstance()->getConnection()->prepare(
+            "SELECT
+                COALESCE(cities.name, CONCAT('Cidade #', companies.city_id), 'Sem cidade') AS label,
+                COALESCE(cities.uf, '') AS uf,
+                COUNT(DISTINCT companies.id) AS contribuintes,
+                SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN 1 ELSE 0 END) AS boletos_emitidos,
+                SUM(CASE WHEN boletos.status = 'paid' THEN 1 ELSE 0 END) AS boletos_pagos,
+                SUM(CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN 1 ELSE 0 END) AS boletos_vencidos,
+                COUNT(DISTINCT CASE WHEN boletos.status IN ('paid', 'partial') AND COALESCE(boletos.amount_paid, 0) > 0 THEN boletos.company_id END) AS contribuintes_pagantes,
+                COUNT(DISTINCT CASE WHEN boletos.status IN ('open', 'partial') AND boletos.due_date < CURDATE() THEN boletos.company_id END) AS contribuintes_inadimplentes,
+                SUM(CASE WHEN boletos.status NOT IN ('cancelled', 'voided') THEN boletos.amount_original ELSE 0 END) AS valor_previsto,
+                SUM(CASE WHEN boletos.status IN ('paid', 'partial') THEN COALESCE(boletos.amount_paid, 0) ELSE 0 END) AS valor_recebido,
+                SUM(CASE WHEN boletos.status IN ('open', 'partial') THEN GREATEST(boletos.amount_original - COALESCE(boletos.amount_paid, 0), 0) ELSE 0 END) AS valor_em_aberto
+             FROM boletos
+             INNER JOIN contribution_types ON contribution_types.id = boletos.contribution_type_id
+                AND contribution_types.tenant_id = boletos.tenant_id
+             INNER JOIN companies ON companies.id = boletos.company_id
+                AND companies.tenant_id = boletos.tenant_id
+             LEFT JOIN cities ON cities.id = companies.city_id
+                AND cities.tenant_id = companies.tenant_id
+             {$where}
+             GROUP BY cities.id, cities.name, cities.uf, companies.city_id
+             ORDER BY valor_em_aberto DESC, label ASC"
         );
         $statement->execute($params);
 
@@ -2161,6 +2203,27 @@ final class ArrecadacaoController extends Controller
         $statement->execute(['id' => $id, 'tenant_id' => $tenantId]);
 
         return (string) ($statement->fetchColumn() ?: $id);
+    }
+
+    private function printSection(): string
+    {
+        $section = strtolower(trim((string) ($_GET['section'] ?? 'full')));
+        $allowed = ['full', 'tipo', 'escritorio', 'cidade', 'inadimplencia', 'lotes', 'pagamentos'];
+
+        return in_array($section, $allowed, true) ? $section : 'full';
+    }
+
+    private function printSectionTitle(string $section): string
+    {
+        return match ($section) {
+            'tipo' => 'Arrecadação por Tipo de Contribuição',
+            'escritorio' => 'Arrecadação por Escritório',
+            'cidade' => 'Arrecadação por Cidade/Base',
+            'inadimplencia' => 'Inadimplência — Arrecadação',
+            'lotes' => 'Lotes de Arrecadação',
+            'pagamentos' => 'Contribuições Pagas',
+            default => 'Painel Operacional de Arrecadação',
+        };
     }
 
     private function renderPrintHtml(array $data): void

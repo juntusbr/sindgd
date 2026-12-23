@@ -451,14 +451,15 @@
                         ['Cálculos', 'Cancelados ficam fora de previsto, recebido e vencido. Em aberto e vencido usam o saldo entre total devido e valor pago.'],
                         ['KPIs', 'Os cards principais mostram os indicadores mais usados no dia a dia. Indicadores complementares ficam recolhidos para consulta, como abertos/parciais, cancelados, contribuintes inadimplentes e taxa de recebimento.'],
                         ['Filtros', 'Use exercício, tipo, status, escritório, contribuinte, cidade/base, vencimento e pagamento para investigar carteiras, inadimplência, recebimentos e desempenho por contribuição.'],
-                        ['Ações com filtros', 'Filtrar, imprimir e exportar ficam junto dos filtros porque usam exatamente o recorte selecionado. Extrato bancário e conciliação possuem filtros próprios em suas abas.'],
+                        ['Ações com filtros', 'Filtrar, imprimir e exportar ficam junto dos filtros porque usam exatamente o recorte selecionado. A impressão do painel inclui KPIs, por tipo, por escritório, por cidade/base, inadimplência (amostra), pagamentos e lotes recentes. Extrato bancário e conciliação possuem filtros próprios em suas abas.'],
                     ],
                 },
                 {
                     label: 'Abas',
                     sections: [
                         ['Por Tipo', 'Resume emitidos, pagos, vencidos, previsto, recebido e em aberto por tipo de contribuição.'],
-                        ['Por Escritório', 'Mostra a carteira financeira por escritório, útil quando o sindicato opera boletos, cobranças e comunicação por contador responsável.'],
+                        ['Por Escritório', 'Mostra a carteira financeira por escritório, útil quando o sindicato opera boletos, cobranças e comunicação por contador responsável. Use Imprimir esta aba para gerar a lista completa na folha (sem paginação da tela).'],
+                        ['Imprimir esta aba', 'Botão ao lado das abas: imprime só a visualização ativa (por tipo, escritório, cidade, inadimplência, lotes ou pagamentos), respeitando os filtros do painel. Balanço usa impressão própria; extrato e conciliação não possuem impressão por aba.'],
                         ['Por Cidade/Base', 'Mostra a arrecadação por cidade/base territorial para leitura de cobertura e inadimplência regional.'],
                         ['Inadimplência', 'Lista contribuintes com saldo vencido, vencimento mais antigo e valor em aberto.'],
                         ['Lotes', 'Mostra lotes gerados em Boletos, com tipo, exercício, vencimento, status, quantidade e total. Os filtros por escritório, contribuinte, cidade, status e pagamento limitam os lotes que possuem boletos correspondentes.'],

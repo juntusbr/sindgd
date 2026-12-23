@@ -6,9 +6,21 @@ $tenant = $data['tenant'] ?? [];
 $cards = $data['cards'] ?? [];
 $filters = $data['filters'] ?? [];
 $byType = $data['by_type'] ?? [];
+$byAccountant = $data['by_accountant'] ?? [];
+$byCity = $data['by_city'] ?? [];
 $overdue = $data['overdue'] ?? [];
 $batches = $data['batches'] ?? [];
 $payments = $data['payments'] ?? [];
+$section = (string) ($data['section'] ?? 'full');
+$showFull = $section === 'full';
+$showComplementary = $showFull;
+$showTipo = $showFull || $section === 'tipo';
+$showEscritorio = $showFull || $section === 'escritorio';
+$showCidade = $showFull || $section === 'cidade';
+$showInadimplencia = $showFull || $section === 'inadimplencia';
+$showPagamentos = $showFull || $section === 'pagamentos';
+$showLotes = $showFull || $section === 'lotes';
+$pairInadimplenciaPagamentos = $showFull;
 ?>
 <!doctype html>
 <html lang="pt-BR">
@@ -33,6 +45,9 @@ $payments = $data['payments'] ?? [];
         .filters { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 10px; }
         .chip { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 999px; color: #9a3412; font-size: 10px; padding: 4px 8px; }
         .cards { display: grid; gap: 6px; grid-template-columns: repeat(8, minmax(0, 1fr)); margin: 8px 0 10px; }
+        .cards-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        .table-dense { font-size: 7.4px; }
+        .table-dense th { font-size: 7.2px; }
         .card { border: 1px solid #d1d5db; padding: 6px; }
         .card-label { color: #4b5563; font-size: 8.5px; text-transform: uppercase; }
         .card-value { color: #F97316; font-size: 12px; font-weight: 800; margin-top: 2px; }
@@ -92,14 +107,25 @@ $payments = $data['payments'] ?? [];
         <section class="cards">
             <div class="card"><div class="card-label">Emitidos</div><div class="card-value"><?= (int) ($cards['boletos_emitidos'] ?? 0) ?></div></div>
             <div class="card"><div class="card-label">Pagos</div><div class="card-value"><?= (int) ($cards['boletos_pagos'] ?? 0) ?></div></div>
-            <div class="card"><div class="card-label">Abertos</div><div class="card-value"><?= (int) ($cards['boletos_abertos'] ?? 0) ?></div></div>
-            <div class="card"><div class="card-label">Parciais</div><div class="card-value"><?= (int) ($cards['boletos_parciais'] ?? 0) ?></div></div>
+            <div class="card"><div class="card-label">Contrib. pagantes</div><div class="card-value"><?= (int) ($cards['contribuintes_pagantes'] ?? 0) ?></div></div>
             <div class="card"><div class="card-label">Vencidos</div><div class="card-value"><?= (int) ($cards['boletos_vencidos'] ?? 0) ?></div></div>
             <div class="card"><div class="card-label">Previsto</div><div class="card-value"><?= $this->printMoney($cards['valor_previsto'] ?? 0) ?></div></div>
             <div class="card"><div class="card-label">Recebido</div><div class="card-value"><?= $this->printMoney($cards['valor_recebido'] ?? 0) ?></div></div>
+            <div class="card"><div class="card-label">Em aberto</div><div class="card-value"><?= $this->printMoney($cards['valor_em_aberto'] ?? 0) ?></div></div>
             <div class="card"><div class="card-label">Inadimplência</div><div class="card-value"><?= number_format((float) ($cards['taxa_inadimplencia'] ?? 0), 2, ',', '.') ?>%</div></div>
         </section>
 
+        <?php if ($showComplementary): ?>
+        <h2>Indicadores complementares</h2>
+        <section class="cards cards-4">
+            <div class="card"><div class="card-label">Abertos / Parciais</div><div class="card-value"><?= (int) ($cards['boletos_abertos'] ?? 0) ?> / <?= (int) ($cards['boletos_parciais'] ?? 0) ?></div></div>
+            <div class="card"><div class="card-label">Contrib. inadimplentes</div><div class="card-value"><?= (int) ($cards['contribuintes_inadimplentes'] ?? 0) ?></div></div>
+            <div class="card"><div class="card-label">Cancelados</div><div class="card-value"><?= (int) ($cards['boletos_cancelados'] ?? 0) ?></div></div>
+            <div class="card"><div class="card-label">Taxa de recebimento</div><div class="card-value"><?= number_format((float) ($cards['taxa_recebimento'] ?? 0), 2, ',', '.') ?>%</div></div>
+        </section>
+        <?php endif; ?>
+
+        <?php if ($showTipo): ?>
         <h2>Por tipo de contribuição</h2>
         <?php if (empty($byType)): ?>
             <div class="empty">Nenhum registro por tipo para os filtros aplicados.</div>
@@ -121,8 +147,72 @@ $payments = $data['payments'] ?? [];
                 </tbody>
             </table>
         <?php endif; ?>
+        <?php endif; ?>
 
-        <div class="grid-2">
+        <?php if ($showEscritorio): ?>
+        <h2>Por escritório</h2>
+        <?php if (empty($byAccountant)): ?>
+            <div class="empty">Nenhuma arrecadação por escritório para os filtros aplicados.</div>
+        <?php else: ?>
+            <table class="table-dense">
+                <thead><tr><th>Escritório</th><th>Contrib.</th><th>Pagantes</th><th>Inadimpl.</th><th>Emitidos</th><th>Pagos</th><th>Vencidos</th><th>Previsto</th><th>Recebido</th><th>Em aberto</th></tr></thead>
+                <tbody>
+                    <?php foreach ($byAccountant as $row): ?>
+                        <tr>
+                            <td><?= $this->e((string) ($row['label'] ?? '-')) ?></td>
+                            <td class="num"><?= (int) ($row['contribuintes'] ?? 0) ?></td>
+                            <td class="num"><?= (int) ($row['contribuintes_pagantes'] ?? 0) ?></td>
+                            <td class="num"><?= (int) ($row['contribuintes_inadimplentes'] ?? 0) ?></td>
+                            <td class="num"><?= (int) ($row['boletos_emitidos'] ?? 0) ?></td>
+                            <td class="num"><?= (int) ($row['boletos_pagos'] ?? 0) ?></td>
+                            <td class="num"><?= (int) ($row['boletos_vencidos'] ?? 0) ?></td>
+                            <td class="num"><?= $this->printMoney($row['valor_previsto'] ?? 0) ?></td>
+                            <td class="num"><?= $this->printMoney($row['valor_recebido'] ?? 0) ?></td>
+                            <td class="num"><?= $this->printMoney($row['valor_em_aberto'] ?? 0) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        <?php endif; ?>
+        <?php endif; ?>
+
+        <?php if ($showCidade): ?>
+        <h2>Por cidade/base</h2>
+        <?php if (empty($byCity)): ?>
+            <div class="empty">Nenhuma arrecadação por cidade/base para os filtros aplicados.</div>
+        <?php else: ?>
+            <table class="table-dense">
+                <thead><tr><th>Cidade/Base</th><th>Contrib.</th><th>Pagantes</th><th>Inadimpl.</th><th>Emitidos</th><th>Pagos</th><th>Vencidos</th><th>Previsto</th><th>Recebido</th><th>Em aberto</th></tr></thead>
+                <tbody>
+                    <?php foreach ($byCity as $row): ?>
+                        <?php
+                        $cityLabel = (string) ($row['label'] ?? '-');
+                        $uf = (string) ($row['uf'] ?? '');
+                        if ($uf !== '') {
+                            $cityLabel .= '/' . $uf;
+                        }
+                        ?>
+                        <tr>
+                            <td><?= $this->e($cityLabel) ?></td>
+                            <td class="num"><?= (int) ($row['contribuintes'] ?? 0) ?></td>
+                            <td class="num"><?= (int) ($row['contribuintes_pagantes'] ?? 0) ?></td>
+                            <td class="num"><?= (int) ($row['contribuintes_inadimplentes'] ?? 0) ?></td>
+                            <td class="num"><?= (int) ($row['boletos_emitidos'] ?? 0) ?></td>
+                            <td class="num"><?= (int) ($row['boletos_pagos'] ?? 0) ?></td>
+                            <td class="num"><?= (int) ($row['boletos_vencidos'] ?? 0) ?></td>
+                            <td class="num"><?= $this->printMoney($row['valor_previsto'] ?? 0) ?></td>
+                            <td class="num"><?= $this->printMoney($row['valor_recebido'] ?? 0) ?></td>
+                            <td class="num"><?= $this->printMoney($row['valor_em_aberto'] ?? 0) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        <?php endif; ?>
+        <?php endif; ?>
+
+        <?php if ($showInadimplencia || $showPagamentos): ?>
+        <div class="<?= $pairInadimplenciaPagamentos ? 'grid-2' : '' ?>">
+            <?php if ($showInadimplencia): ?>
             <section>
                 <h2>Inadimplência</h2>
                 <?php if (empty($overdue)): ?>
@@ -143,8 +233,10 @@ $payments = $data['payments'] ?? [];
                     </table>
                 <?php endif; ?>
             </section>
+            <?php endif; ?>
+            <?php if ($showPagamentos): ?>
             <section>
-                <h2>Pagamentos recentes</h2>
+                <h2><?= $showFull ? 'Pagamentos recentes' : 'Contribuições pagas' ?></h2>
                 <?php if (empty($payments)): ?>
                     <div class="empty">Nenhum pagamento encontrado.</div>
                 <?php else: ?>
@@ -163,8 +255,11 @@ $payments = $data['payments'] ?? [];
                     </table>
                 <?php endif; ?>
             </section>
+            <?php endif; ?>
         </div>
+        <?php endif; ?>
 
+        <?php if ($showLotes): ?>
         <h2>Lotes recentes</h2>
         <?php if (empty($batches)): ?>
             <div class="empty">Nenhum lote encontrado.</div>
@@ -185,6 +280,7 @@ $payments = $data['payments'] ?? [];
                     <?php endforeach; ?>
                 </tbody>
             </table>
+        <?php endif; ?>
         <?php endif; ?>
 
         <footer class="footer">

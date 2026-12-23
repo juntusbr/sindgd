@@ -31,6 +31,20 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
         padding-top: 1rem;
     }
 
+    .arrecadacao-tabs-header {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        justify-content: space-between;
+        width: 100%;
+    }
+
+    .arrecadacao-tabs-header .card-header-tabs {
+        flex: 1 1 auto;
+        margin-bottom: 0;
+    }
+
 </style>
 
 <div class="page-header d-print-none">
@@ -175,7 +189,8 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
 
         <div class="card">
             <div class="card-header">
-                <ul class="nav nav-tabs card-header-tabs" data-bs-toggle="tabs">
+                <div class="arrecadacao-tabs-header">
+                <ul class="nav nav-tabs card-header-tabs" id="arrecadacaoTabs" data-bs-toggle="tabs">
                     <li class="nav-item"><a href="#tab-tipo" class="nav-link active" data-bs-toggle="tab">Por Tipo</a></li>
                     <li class="nav-item"><a href="#tab-escritorio" class="nav-link" data-bs-toggle="tab">Por Escritório</a></li>
                     <li class="nav-item"><a href="#tab-cidade" class="nav-link" data-bs-toggle="tab">Por Cidade/Base</a></li>
@@ -186,6 +201,8 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
                     <li class="nav-item"><a href="#tab-conciliacao" class="nav-link" data-bs-toggle="tab">Conciliação</a></li>
                     <li class="nav-item"><a href="#tab-balanco" class="nav-link" data-bs-toggle="tab">Balan&ccedil;o</a></li>
                 </ul>
+                <button class="btn btn-sm" type="button" id="printTabButton">Imprimir esta aba</button>
+                </div>
             </div>
             <div class="card-body">
                 <div class="tab-content">
@@ -537,7 +554,67 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
 
     function apiUrl(path) {
         const query = filterQuery();
-        return `${path}${query ? `?${query}` : ''}`;
+        if (!query) {
+            return path;
+        }
+
+        return `${path}${path.includes('?') ? '&' : '?'}${query}`;
+    }
+
+    const ARRECADACAO_TAB_PRINT = {
+        'tab-tipo': 'tipo',
+        'tab-escritorio': 'escritorio',
+        'tab-cidade': 'cidade',
+        'tab-inadimplencia': 'inadimplencia',
+        'tab-lotes': 'lotes',
+        'tab-pagamentos': 'pagamentos',
+    };
+
+    const ARRECADACAO_TAB_NO_PRINT = new Set(['tab-extrato', 'tab-conciliacao']);
+
+    function activeArrecadacaoTabId() {
+        const active = document.querySelector('#arrecadacaoTabs .nav-link.active');
+        const href = active?.getAttribute('href') || '#tab-tipo';
+        return href.startsWith('#') ? href.slice(1) : href;
+    }
+
+    function updatePrintTabButton() {
+        const button = document.getElementById('printTabButton');
+        if (!button) {
+            return;
+        }
+
+        const tabId = activeArrecadacaoTabId();
+        if (tabId === 'tab-balanco') {
+            button.disabled = false;
+            button.textContent = 'Imprimir balanço';
+            return;
+        }
+
+        if (ARRECADACAO_TAB_NO_PRINT.has(tabId)) {
+            button.disabled = true;
+            button.textContent = 'Imprimir indisponível';
+            return;
+        }
+
+        button.disabled = false;
+        button.textContent = 'Imprimir esta aba';
+    }
+
+    function printActiveArrecadacaoTab() {
+        const tabId = activeArrecadacaoTabId();
+        if (tabId === 'tab-balanco') {
+            document.getElementById('balancPrintBtn')?.click();
+            return;
+        }
+
+        if (ARRECADACAO_TAB_NO_PRINT.has(tabId)) {
+            showToast('Nesta aba use a consulta ou exportação própria do extrato/conciliação.');
+            return;
+        }
+
+        const section = ARRECADACAO_TAB_PRINT[tabId] || 'full';
+        window.open(apiUrl(`/app/arrecadacao/imprimir?section=${encodeURIComponent(section)}`), '_blank', 'noopener');
     }
 
     function setEmpty(tbody, columns, message) {
@@ -1318,7 +1395,11 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
         window.location.href = apiUrl('/api/arrecadacao/export/');
     });
     document.getElementById('printButton').addEventListener('click', () => {
-        window.open(apiUrl('/app/arrecadacao/imprimir'), '_blank', 'noopener');
+        window.open(apiUrl('/app/arrecadacao/imprimir?section=full'), '_blank', 'noopener');
+    });
+    document.getElementById('printTabButton')?.addEventListener('click', printActiveArrecadacaoTab);
+    document.querySelectorAll('#arrecadacaoTabs [data-bs-toggle="tab"]').forEach((tab) => {
+        tab.addEventListener('shown.bs.tab', updatePrintTabButton);
     });
     document.getElementById('statementAccount')?.addEventListener('change', () => {
         activeStatementQueryId = null;
@@ -1390,6 +1471,7 @@ $canReconcile = in_array('tenant.arrecadacao.reconcile', $permissionList, true);
 
     document.addEventListener('DOMContentLoaded', () => {
         reconciliationModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('reconciliationResolveModal'));
+        updatePrintTabButton();
         runWithLoading(loadAll, 'Carregando arrecadação...');
     });
 </script>
